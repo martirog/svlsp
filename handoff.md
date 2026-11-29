@@ -402,6 +402,19 @@ Second follow-up:
    (`data_type`, `system_tf_argument`, `param_expression`; 2.6 s of LL
    prediction on UVM), which the walker reads. Profile with
    `tools/grammar_profile.sh -- --profile --where D`.
+10. **plan.md §6.43 planned** (2026-11-29, not started): one macro scope for
+   the project. A file shows "undefined macro" although definition/hover
+   find the `define in an earlier file of the same config (not included).
+   Navigation looks macros up project-wide (`findMacros` + `pickMacro`); the
+   check sees only the unit's defines, pre-includes and includer macros.
+   Reopens §6.40 D8's rejected carry-over; decided: compile-order
+   semantics. A macro exists from its `define on, in file-list order, for
+   `ifdef` and expansion alike, so a header's own guard holds. Macros have no
+   scope (a `define in a package outlives `endpackage`; package import
+   plays no part). Each unit records its macro effect (net defines/undefs)
+   and macro reads (inherited names it looked up, defined or not). A later
+   unit recompiles only when a read's answer changes, which covers several files sharing one guard name when
+   the order changes. Step 1 is confirming the user's case.
 
 What §6.42 changes for other work:
 - In `subroutine_call`, an undotted name with call parens or nothing after

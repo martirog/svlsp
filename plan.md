@@ -9343,6 +9343,207 @@ LL), on both typo files, and on all 113 ibex files (each preprocessed from
 `tools/grammar_profile` hadn't built since §6.40 D6 (`pp_dump` lacked
 `path_names.cpp`).
 
+### 6.43 One Macro Scope for the Project: the Undefined-Macro Check vs. Definition
+
+**Status:** planned 2026-11-29, not started.
+
+**Reported** (a big project): a file shows `` undefined macro `FOO` ``,
+yet hover shows `FOO`'s doc and go-to-definition jumps to the right
+`` `define ``. The defining file is not `` `include ``d by the reporting
+file (directly or through its includes); it is an earlier file of the same
+compile (filelist), so a simulator sees the macro.
+
+**Why the two disagree** (read 2026-11-29):
+- Definition / hover / signature help / references look a macro up
+  **project-wide**: `SymbolDatabase::findMacros(name)` returns every
+  `macros` row in the DB (project files plus attached library DBs), and
+  `pickMacro` (`src/lsp/macro_resolution.cpp`) prefers a definition earlier
+  in the same file, then **any other file**, then a later one in the same
+  file. Order and include reachability play no part.
+- The error comes from the **unit's own preprocessing**:
+  `expandMacroCall` (`src/compiler/sv_preprocessor.cpp`) flags a name not in
+  the unit's `MacroMap`. `CompilationController::prepare` seeds that map
+  only with the config's `defines`, its `preincludes` (§6.40 D8), and, for
+  an included file compiled alone, its includer's macros (§6.39,
+  `macrosOfUnit`). Each file of `config.files` is its own unit; nothing
+  carries over from the files before it.
+- So the navigation features already treat the whole project as one macro
+  scope, but the check doesn't. §6.40 D8 met this case
+  (`uvm_macros.svh` listed first, never included) and added `preincludes`
+  as the workaround. Carrying macros over in filelist order was rejected
+  there because "each file's result would depend on the files before it,
+  and an opened file's on the whole list". The user's view now: everything
+  in a project is one compile scope, so this decision is reopened.
+
+**What the standard says** (IEEE 1800-2017, the published text, read
+2026-11-29):
+- **Macros have no scope inside a compilation unit.** 22.5.1: "Once a
+  text macro name has been defined, it can be used anywhere in the
+  compilation unit where it is defined. There are no other scope
+  restrictions once inside the compilation unit." Also: `define "can be used
+  both inside and outside design elements". Package, module, interface
+  and class boundaries don't apply. A `` `define `` inside
+  `package ... endpackage` (or in a file a package includes) is still
+  defined after `endpackage`, in the rest of that file and in every later
+  file of the unit. Importing the package plays no part.
+- **From the point it is read, in order.** 5.6.4: a directive "shall take
+  effect as soon as the compiler reads the directive" and "remain in effect
+  for the rest of the compilation unless a different compiler directive
+  specifies otherwise. A compiler directive in one description file can,
+  therefore, control compilation behavior in multiple description files.
+  The effects of a compiler directive are limited to a compilation unit
+  (see 3.12.1)". 22.2: the scope "extends from the point where it is
+  processed, across all files processed in the current compilation unit,
+  to the point where another compiler directive supersedes it or the
+  processing of the compilation unit completes."
+- **Redefinition:** 22.5.1 c) "the latest definition of a particular text
+  macro read by the compiler prevails when the macro name is encountered".
+  `` `undef `` (22.5.2) and `` `undefineall `` (22.5.3) undo defines "within
+  the compilation unit". `` `resetall `` doesn't touch macros (22.3: "Not all
+  compiler directives have a default value (e.g., `define and `include).
+  Directives that do not have a default are not affected by `resetall.").
+- **Which files form a unit is the tool's choice** (3.12.1): "The exact
+  mechanism for defining which files constitute a compilation unit is
+  tool-specific". Tools shall support both "a) All files on a given
+  compilation command line make a single compilation unit" and "b) Each
+  file is a separate compilation unit". Under b), "compiler directives from
+  one separately compiled unit shall not affect other compilation units".
+  Included files "become part of the compilation unit of the file within
+  which they are included". svlsp takes a) (step 2): a project config is
+  one compilation unit, in file order. 3.12.1 also extends a unit across
+  files while a declaration is incomplete at a file's end (not needed
+  here).
+- The project config (`.svlsp.json`, `.f`) defines no compile scope today:
+  `ProjectConfig` has `files`, `defines`, `includeDirs` and `preincludes`,
+  but no unit or scope setting. Mode b) could be an opt-out later
+  (`"macroScope": "file"`), not part of this section.
+
+**Step 1 -- confirm the user's case first** (no code). Check that the
+reporting file and the defining file belong to the same project config
+(`ProjectRegistry`, the server log's `[parsed]` / `[context]` lines), that
+the defining file is in `files` (or included by one), and where it comes in
+the list. Also rule out the other two ways to get here: the reporting file
+opened outside any config (no config means no defines and no pre-includes),
+and a macro that only a library DB defines (definition finds library
+macros, the check never sees them).
+
+**Step 2 -- the scope: compile order, as a compiler has it** (decided with
+the user 2026-11-29). A project config is one compile, and its file
+order is the compile order. A macro exists from the point its `` `define ``
+is read: in the rest of its own file, and in every file after it in the
+order, until an `` `undef `` / `` `undefineall `` (not `` `resetall ``,
+22.3). Before that point it
+doesn't exist, for `` `ifdef `` / `` `ifndef `` / `` `elsif `` as much as for
+expansion. Each unit therefore starts with the macro state the files
+before it leave: the config's `defines` and `preincludes`, then each
+earlier unit's net effect, in order.
+- Include guards keep working. A header's own `` `ifndef FOO_SVH `` comes
+  before its `` `define FOO_SVH ``, so the file that first reads it sees
+  the guard undefined. A later unit that includes it again sees the guard
+  defined and skips the body, as the compiler would (its records are
+  already stored by the first reader).
+- A file's result depends on the files before it. D8 rejected that, and the
+  user accepts it: it is what the compiler sees. Navigation should follow
+  the same state. `pickMacro`, for a use the unit doesn't define, should
+  pick the definition in effect at that point in the compile order (the
+  last earlier `define` not undone), not "any other file".
+- Pass-through rules to settle:
+  - A file opened outside any config, or not in `files`: no
+    predecessors, as today.
+  - A file `` `include ``d by a unit, compiled alone: its includer's state
+    at the include site (§6.39 context), which now includes the
+    includer's predecessors.
+  - `-y` / `-v` library files resolved after the list: they come after the
+    last listed file.
+  - Library DBs: their macros come before the first file only if
+    their sources were compiled as part of the same compile. Decide
+    (probably not: a library DB is its own compile, and the config's
+    `preincludes` covers macros meant for every file).
+- Alternative kept for the record: a project-wide fallback, ignoring order,
+  used only for expansion. Rejected: not what a compiler does, and it would
+  hide a real error in the order.
+
+**Step 3 -- what each unit records** (macro dependencies only; this has
+nothing to do with package `import` / `export`, which macros ignore). Per
+unit, after its preprocessing:
+- **Macro effect**: its net macro effect, in order. These are the `define`s
+  (name, body, params, defaults, file and line) and `undef`s / an
+  `undefineall` still in effect at the end of the unit, including those of
+  its included files. The next unit's starting state is the fold of the
+  previous units' macro effects over the config's defines, read from the DB
+  without reparsing. Stored in a new table, or derived from the `macros`
+  rows plus new undef rows; decide when the schema is designed.
+- **Macro reads**: each name the unit looked up in its **inherited** state
+  (not one it defined itself first), with what it saw: defined (and a hash
+  of the definition) or not defined. This covers `` `ifdef `` /
+  `` `ifndef `` / `` `elsif `` tests, expansions, and `` `undef `` of an
+  inherited name. A lookup that saw "not defined" is a macro read too: that
+  is how a guard or a feature switch depends on the files before it.
+
+**Step 4 -- recompiles.** When a unit's macro effect changes (an edit, a file
+added, removed or moved in the order, a config define changed), each later
+unit's inherited state is recomputed, which is a fold, not a parse. A later
+unit recompiles only when one of its macro reads now gives a different answer
+(defined vs. not, or a different definition). Units whose macro reads still
+match stay cached. This handles the bad-but-real case that must work: several
+files sharing one guard name (or one switch macro), so that changing the
+compile order changes which file's body is taken. Reordering changes
+the inherited state, the `` `ifndef `` read of the shared name no longer
+matches, and the unit recompiles. Then:
+- A recompiled unit's macro effect may change in turn, so the check walks on
+  down the order until nothing changes (one pass in order, no fixpoint
+  needed, since a unit only depends on earlier ones).
+- The inherited state's fingerprint goes into the inputs key
+  (`inputsKeyFor`), so the existing cache check covers it, but only over
+  the names it read, so an unrelated `define` earlier in the order doesn't
+  recompile everything.
+- Load / `--build-db`: `ProjectRefresher` already compiles `config.files`
+  sequentially, in list order (`project_refresher.cpp`), so the first build
+  sees each unit's predecessors already compiled. The incremental refresh
+  has to compile in order too (changed units, then those whose macro reads
+  break), and pass each unit its inherited state.
+- Editing a file while typing: the edited unit's macro effect changes on each
+  keystroke that touches a `define`. The re-check of later units (closed
+  files) should run in the background, as §6.40 D9's one cross-file
+  re-check per load does, not on the edit's own path.
+- Cost to measure: the fold per unit over the `uvm_src` / ibex lists, and
+  the size of the macro-read and macro-effect rows (UVM defines thousands of
+  macros; mostly the effect of one unit, `uvm_macros.svh`'s includer).
+
+**Tests (to write before the change):**
+- Unit: a two-file config where b.sv uses `` `FOO `` defined only in a.sv
+  (listed first, never included): no undefined-macro error, and the macro
+  expands (the parse sees its body). With b.sv listed first it is still an
+  error.
+- Unit: a `` `define `` inside `package p; ... endpackage` in a.sv (or in a
+  file that package includes) is defined in b.sv, which doesn't import p,
+  and in a.sv after `endpackage`.
+- Unit: a header included by a.sv and again by b.sv: b.sv's copy is
+  skipped by its guard, and a.sv's records are intact; a.sv's own guard
+  isn't predefined.
+- Unit: `` `undef FOO `` in a.sv after its define, and b.sv's use is an
+  error again; `undefineall` likewise.
+- Unit, shared guard: x.sv and y.sv both start `` `ifndef SHARED `define
+  SHARED ``. With order x, y, x's body is taken and y's is skipped.
+  Swap the order in the config, and both recompile and the other body is
+  taken. Unrelated later units stay cached.
+- Unit: editing a.sv's `define body recompiles b.sv (which expands it) but
+  not c.sv (which doesn't use it). Removing the define makes b.sv's
+  error come back. Adding a define clears an error.
+- Unit: `pickMacro` picks the definition in effect at the use, when two
+  earlier files define the name (the later one wins).
+- Emacs: the reported case. Open b.sv: no diagnostic, and definition
+  still jumps to a.sv's define.
+- Corpus / `test-integration-uvm` / `perf-check` unchanged (UVM includes
+  its own macros), plus an ibex run comparing diagnostics before and after
+  (expected: only undefined-macro errors go away).
+
+**Docs:** `docs/usage.md` "Headers read before every file: `preincludes`".
+The claim there that "svlsp compiles each file on its own, so such a file
+shows undefined macro" changes: macros carry over in file-list order.
+Keep `preincludes` for headers in no file list, and say that order in
+`files` / the `.f` now matters, as it does for the compiler.
+
 ---
 
 ## Appendix A — Technology Stack Summary
