@@ -102,10 +102,15 @@ void Database::initSchema()
     int v = schemaVersion();
     if (v == 0) {
         execute(db::SCHEMA_DDL);
+        execute(db::VIEWS_DDL);
         execute("INSERT INTO schema_version VALUES ("
                 + std::to_string(db::SCHEMA_VERSION) + ")");
         return;
     }
+    // A migration below may change a column a view reads (plan.md §6.20):
+    // the views go first and come back, current, at the end.
+    const bool migrating = v < db::SCHEMA_VERSION;
+    if (migrating) execute(db::VIEWS_DROP);
     if (v < 2)
         execute(db::MIGRATION_V1_TO_V2);
     if (v < 3)
@@ -193,6 +198,14 @@ void Database::initSchema()
         execute(tbl.step() ? "UPDATE schema_version SET version = 21;"
                            : db::MIGRATION_V20_TO_V21);
     }
+    // v22: the external read-only views (plan.md §6.20), re-created on
+    // every migration.
+    // (Also when the v16 repair set back a current database.)
+    if (migrating || schemaVersion() < db::SCHEMA_VERSION) {
+        execute(db::VIEWS_DROP);
+        execute(db::VIEWS_DDL);
+        execute("UPDATE schema_version SET version = " + std::to_string(db::SCHEMA_VERSION));
+    }
 }
 
 void Database::execute(const std::string& sql)
@@ -272,6 +285,11 @@ bool Database::Statement::step()
 int64_t Database::Statement::columnInt(int idx) const
 {
     return sqlite3_column_int64(m_stmt, idx);
+}
+
+int Database::Statement::columnCount() const
+{
+    return sqlite3_column_count(m_stmt);
 }
 
 std::string Database::Statement::columnText(int idx) const

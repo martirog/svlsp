@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "db/database.h"
 #include "db/symbol_database.h"
+#include "db/schema.h"
 #include "db/compilation_controller.h"
 #include "compiler/parse_record.h"
 #include <algorithm>
@@ -1028,7 +1029,8 @@ TEST_CASE("memberAccess reads attached library DBs, with or without the column",
     {
         // Reshape into a v12 library: symbols without access.
         Database db(oldPath);
-        db.execute("ALTER TABLE symbols DROP COLUMN access; UPDATE schema_version SET version = 12;");
+        db.execute(std::string(db::VIEWS_DROP) +
+                   "ALTER TABLE symbols DROP COLUMN access; UPDATE schema_version SET version = 12;");
     }
 
     Fixture f;

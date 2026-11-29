@@ -65,6 +65,8 @@ public:
         // Read a column from the current row.
         int64_t     columnInt(int idx)  const;
         std::string columnText(int idx) const;
+        // The number of columns of the statement's result.
+        int         columnCount() const;
 
         // Reset the statement so it can be re-executed (bindings are cleared).
         void reset();

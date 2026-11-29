@@ -62,7 +62,7 @@ build: configure
 # Tests
 # ---------------------------------------------------------------------------
 
-.PHONY: test test-unit test-integration test-integration-uvm perf-lsp perf-check perf-baseline perf-emacs perf-refresh
+.PHONY: test test-unit test-integration test-tools test-integration-uvm perf-lsp perf-check perf-baseline perf-emacs perf-refresh
 
 test: test-unit test-integration
 
@@ -71,6 +71,10 @@ test-unit: build
 
 test-integration:
 	bash tools/emacs-test-daemon.sh
+
+# The external DB reader, tools/svlsp_graph.py (plan.md §6.20).
+test-tools: build
+	SVLSP_BIN=$(CURDIR)/build/release/svlsp python3 tests/tools/test_svlsp_graph.py -v
 
 # Opt-in: completion against the full UVM library DB (needs SVLSP_UVM_DB or
 # the default corpus uvm.db; see tests/integration/uvm_corpus/uvm_completion.sh).

@@ -4,7 +4,7 @@ namespace db {
 
 // Current schema version.  Increment and add a migration in Database::initSchema
 // whenever the schema changes.
-inline constexpr int SCHEMA_VERSION = 21;
+inline constexpr int SCHEMA_VERSION = 22;
 
 // DDL executed on a fresh (version-0) database — always reflects the latest schema.
 inline constexpr const char* SCHEMA_DDL = R"sql(
@@ -273,6 +273,116 @@ CREATE TABLE protected_regions (
 );
 
 CREATE INDEX idx_protected_regions_file ON protected_regions(file_id);
+)sql";
+
+// The external read-only interface (plan.md §6.20, schema v22): views a
+// tool outside svlsp reads instead of the raw tables, documented in
+// docs/db-schema.md. Their names and columns are a promise: a later schema
+// may add columns or views, never rename or remove one. Lines are 1-based,
+// as in the tables. initSchema drops and re-creates them whenever it
+// migrates, so a migration may change the columns they read (SQLite's
+// ALTER TABLE DROP COLUMN refuses a column a view reads: drop the views
+// first, VIEWS_DROP).
+inline constexpr const char* VIEWS_DROP = R"sql(
+DROP VIEW IF EXISTS v_design_units;
+DROP VIEW IF EXISTS v_instances;
+DROP VIEW IF EXISTS v_classes;
+DROP VIEW IF EXISTS v_class_members;
+DROP VIEW IF EXISTS v_imports;
+DROP VIEW IF EXISTS v_diagnostics;
+DROP VIEW IF EXISTS v_ports;
+)sql";
+
+inline constexpr const char* VIEWS_DDL = R"sql(
+-- Modules, interfaces, programs and packages: the top-level design units.
+CREATE VIEW IF NOT EXISTS v_design_units AS
+SELECT s.kind AS kind, s.name AS name, f.path AS file, s.line AS line,
+       s.end_line AS end_line
+FROM symbols s JOIN files f ON f.id = s.file_id
+WHERE s.kind IN ('Module', 'Interface', 'Program', 'Package') AND s.scope = '';
+
+-- One row per instance of a module, interface or program. parent is the
+-- design unit it is written in; scope adds the generate blocks it is in
+-- (top::gen_a::gen_b). type_name is the instantiated unit; is_array is 1
+-- for an instance array (u[4]); conditional is 1 inside an if/case
+-- generate branch.
+CREATE VIEW IF NOT EXISTS v_instances AS
+SELECT CASE WHEN instr(s.scope, '::') > 0
+            THEN substr(s.scope, 1, instr(s.scope, '::') - 1)
+            ELSE s.scope END AS parent,
+       s.scope AS scope, s.name AS inst_name,
+       replace(s.detail, '$fixed_array:', '') AS type_name,
+       CASE WHEN s.detail LIKE '$fixed_array:%' THEN 1 ELSE 0 END AS is_array,
+       COALESCE((SELECT MAX(i.conditional) FROM instantiations i
+                 WHERE i.file_id = s.file_id AND i.line = s.line
+                   AND i.inst_name = s.name), 0) AS conditional,
+       f.path AS file, s.line AS line
+FROM symbols s JOIN files f ON f.id = s.file_id
+WHERE s.kind = 'Instance';
+
+-- The ports of each module, interface and program (not of functions and
+-- tasks). direction is input, output, inout or ref, '' for an interface
+-- port; type is the rest as written (logic [31:0], intf.mp); a default
+-- value is left out.
+CREATE VIEW IF NOT EXISTS v_ports AS
+SELECT p.scope AS unit, p.name AS name,
+       CASE WHEN p.w IN ('input', 'output', 'inout', 'ref') THEN p.w ELSE '' END AS direction,
+       CASE WHEN p.w IN ('input', 'output', 'inout', 'ref')
+            THEN ltrim(substr(p.d, length(p.w) + 1)) ELSE p.d END AS type,
+       f.path AS file, p.line AS line
+FROM (SELECT q.*, CASE WHEN instr(q.d, ' ') > 0 THEN substr(q.d, 1, instr(q.d, ' ') - 1)
+                       ELSE q.d END AS w
+      FROM (SELECT s.file_id, s.scope, s.name, s.line,
+                   CASE WHEN instr(s.detail, char(31)) > 0
+                        THEN substr(s.detail, 1, instr(s.detail, char(31)) - 1)
+                        ELSE s.detail END AS d
+            FROM symbols s
+            WHERE s.kind = 'Port'
+              AND s.scope IN (SELECT u.name FROM symbols u WHERE u.scope = ''
+                              AND u.kind IN ('Module', 'Interface', 'Program'))) q) p
+JOIN files f ON f.id = p.file_id;
+
+-- Classes. scope is where the class is declared (a package, a module, ''
+-- for the compilation unit); qualified_name is scope::name. base is the
+-- class it extends, as written without parameters ('' for none).
+CREATE VIEW IF NOT EXISTS v_classes AS
+SELECT s.name AS name, s.scope AS scope,
+       CASE WHEN s.scope = '' THEN s.name ELSE s.scope || '::' || s.name END
+           AS qualified_name,
+       s.detail AS base, f.path AS file, s.line AS line, s.end_line AS end_line
+FROM symbols s JOIN files f ON f.id = s.file_id
+WHERE s.kind = 'Class';
+
+-- What each class declares itself (not what it inherits): properties
+-- (kind Signal), methods (Function, Task), typedefs, parameters,
+-- covergroups. type is the symbols.detail encoding: for a
+-- property its named type, ':'-joined outermost first with $-tags for
+-- containers ($queue:item), '' for a built-in one (int, logic); a virtual
+-- interface is its interface's name (intf or intf.mp); for a function its
+-- return type. access is 'local',
+-- 'protected' or ''.
+CREATE VIEW IF NOT EXISTS v_class_members AS
+SELECT c.qualified_name AS class_qualified_name, c.name AS class_name,
+       m.kind AS kind, m.name AS name, m.detail AS type, m.access AS access,
+       f.path AS file, m.line AS line
+FROM v_classes c
+JOIN symbols m ON m.scope = c.qualified_name
+JOIN files f ON f.id = m.file_id;
+
+-- Package imports and exports. scope is where the import is written (''
+-- for the compilation unit, else a package, module or module::function);
+-- item is a name or '*'.
+CREATE VIEW IF NOT EXISTS v_imports AS
+SELECT f.path AS file, i.scope AS scope, i.pkg_name AS package, i.item AS item,
+       i.is_export AS is_export
+FROM imports i JOIN files f ON f.id = i.file_id;
+
+-- Diagnostics. severity is LSP's: 1 error, 2 warning, 3 information.
+-- col and end_col are 0-based, end_col exclusive (0: one character).
+CREATE VIEW IF NOT EXISTS v_diagnostics AS
+SELECT f.path AS file, d.line AS line, d.col AS col, d.end_col AS end_col,
+       d.severity AS severity, d.message AS message, d.source AS source
+FROM diagnostics d JOIN files f ON f.id = d.file_id;
 )sql";
 
 // SQL applied when migrating an existing v20 database to v21: protected

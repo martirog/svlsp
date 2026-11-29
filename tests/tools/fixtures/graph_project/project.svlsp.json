@@ -1,0 +1,9 @@
+{
+  "files": [
+    "rtl/alu.sv",
+    "dv/uvm_stub/uvm_pkg.sv",
+    "dv/env/bus_if.sv",
+    "dv/env/tb_pkg.sv",
+    "dv/tb/tb_top.sv"
+  ]
+}

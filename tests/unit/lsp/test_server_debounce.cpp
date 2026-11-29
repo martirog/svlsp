@@ -944,6 +944,18 @@ TEST_CASE("a stale library archive is reported once (plan.md §6.34 S7)", "[lsp]
     client.shutdownAndExit();
 }
 
+TEST_CASE("the default database path is the documented formula (plan.md §6.20)",
+          "[lsp][server][s3b][db-views]")
+{
+    // docs/db-schema.md promises external tools this path (tools/svlsp_graph.py
+    // computes it): $XDG_CACHE_HOME/svlsp/ + the first 16 hex digits of the
+    // SHA-256 of the config's canonical path + .db.
+    const char* xdg = std::getenv("XDG_CACHE_HOME");
+    REQUIRE(xdg);
+    CHECK(ProjectRegistry::defaultDatabasePath("/tmp/svlsp_ext_dbpath/p/.svlsp.json") ==
+          std::string(xdg) + "/svlsp/c65d4a6e94c87816.db");
+}
+
 TEST_CASE("a project without a database gets one in the XDG cache; \":memory:\" opts out "
           "(plan.md §6.34 S3b)",
           "[lsp][server][s3b]")

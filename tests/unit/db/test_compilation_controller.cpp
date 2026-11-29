@@ -1649,3 +1649,82 @@ TEST_CASE("an included file whose stat matches and isn't recent is trusted unrea
     CHECK(f.compileHit(topPath, top));
     CHECK(f.has("id_t1"));
 }
+
+// plan.md §6.20: what the external read-only views show of a compiled unit.
+namespace {
+std::vector<std::string> viewRows(Database& db, const std::string& sql)
+{
+    std::vector<std::string> rows;
+    auto q = db.prepare(sql);
+    while (q.step()) {
+        std::string row;
+        for (int i = 0; i < q.columnCount(); ++i) {
+            if (i) row += "|";
+            row += q.columnText(i);
+        }
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+} // namespace
+
+TEST_CASE("the external views show design units, instances, classes and members",
+          "[db][ctrl][db-views]") {
+    Fixture f;
+    f.ctrl.compile("/a.sv",
+                   "package p;\n"                                 // 1
+                   "  class base_c; endclass\n"                   // 2
+                   "  class drv_c extends base_c;\n"              // 3
+                   "    local int count;\n"                       // 4
+                   "    base_c items[$];\n"                       // 5
+                   "    virtual bus_if vif;\n"                    // 6
+                   "    function void build(); endfunction\n"     // 7
+                   "  endclass\n"                                 // 8
+                   "endpackage\n"                                 // 9
+                   "interface bus_if; logic clk; endinterface\n"  // 10
+                   "module leaf(input logic a); endmodule\n"      // 11
+                   "module top;\n"                                // 12
+                   "  import p::*;\n"                             // 13
+                   "  bus_if bif();\n"                            // 14
+                   "  leaf u_a(.a(1'b0));\n"                      // 15
+                   "  leaf u_arr[2](.a(1'b0));\n"                 // 16
+                   "  if (1) begin : gen_g\n"                     // 17
+                   "    leaf u_g(.a(1'b0));\n"                    // 18
+                   "  end\n"                                      // 19
+                   "endmodule\n");                                // 20
+    f.ctrl.compile("/bad.sv", "module bad;\n  int = ;\nendmodule\n");
+
+    CHECK(viewRows(f.db, "SELECT kind, name, file, line FROM v_design_units ORDER BY file, line") ==
+          std::vector<std::string>{"Package|p|/a.sv|1", "Interface|bus_if|/a.sv|10",
+                                   "Module|leaf|/a.sv|11", "Module|top|/a.sv|12",
+                                   "Module|bad|/bad.sv|1"});
+    CHECK(viewRows(f.db, "SELECT parent, scope, inst_name, type_name, is_array, conditional, "
+                         "file, line FROM v_instances ORDER BY line") ==
+          std::vector<std::string>{"top|top|bif|bus_if|0|0|/a.sv|14",
+                                   "top|top|u_a|leaf|0|0|/a.sv|15",
+                                   "top|top|u_arr|leaf|1|0|/a.sv|16",
+                                   "top|top::gen_g|u_g|leaf|0|1|/a.sv|18"});
+    CHECK(viewRows(f.db, "SELECT name, scope, qualified_name, base, line FROM v_classes "
+                         "ORDER BY line") ==
+          std::vector<std::string>{"base_c|p|p::base_c||2", "drv_c|p|p::drv_c|base_c|3"});
+    CHECK(viewRows(f.db, "SELECT class_qualified_name, kind, name, type, access, line "
+                         "FROM v_class_members ORDER BY line") ==
+          std::vector<std::string>{"p::drv_c|Signal|count||local|4" /* built-in type: "" */,
+                                   "p::drv_c|Signal|items|$queue:base_c||5",
+                                   "p::drv_c|Signal|vif|bus_if||6",
+                                   "p::drv_c|Function|build|void||7"});
+    CHECK(viewRows(f.db, "SELECT unit, name, direction, type, line FROM v_ports "
+                         "WHERE file = '/a.sv'") ==
+          std::vector<std::string>{"leaf|a|input|logic|11"});
+    f.ctrl.compile("/c.sv", "module c(bus_if b, input logic [3:0] w = 4'd3);\n"
+                            "  function int f(int x); return x; endfunction\n"
+                            "endmodule\n");
+    CHECK(viewRows(f.db, "SELECT unit, name, direction, type FROM v_ports "
+                         "WHERE file = '/c.sv' ORDER BY line, name") ==
+          std::vector<std::string>{"c|b||bus_if", "c|w|input|logic [3:0]"});
+    CHECK(viewRows(f.db, "SELECT file, scope, package, item, is_export FROM v_imports") ==
+          std::vector<std::string>{"/a.sv|top|p|*|0"});
+    const auto diags = viewRows(f.db, "SELECT file, line, severity FROM v_diagnostics");
+    REQUIRE(!diags.empty());
+    CHECK(diags[0] == "/bad.sv|2|1");
+}
