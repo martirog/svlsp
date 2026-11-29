@@ -1,6 +1,6 @@
 # svlsp — Handoff Document
 
-**Last updated:** 2026-11-25 (§6.42: LL cost on files with a syntax error, 8.0 -> 2.1 s on UVM).
+**Last updated:** 2026-11-29 (§6.20 done: external read-only DB access, schema v22 views, tools/svlsp_graph.py; §6.43 planned).
 
 This file covers only **current state, what's next, and what you need to know
 to work in the repo**. The full design and implementation history of every
@@ -415,6 +415,17 @@ Second follow-up:
    and macro reads (inherited names it looked up, defined or not). A later
    unit recompiles only when a read's answer changes, which covers several files sharing one guard name when
    the order changes. Step 1 is confirming the user's case.
+11. **plan.md §6.20 done** (2026-11-29): external read-only DB access.
+   Schema **v22** adds seven `v_*` views (`v_design_units`, `v_instances`,
+   `v_ports`, `v_classes`, `v_class_members`, `v_imports`,
+   `v_diagnostics`), the stable interface for other programs, documented
+   in docs/db-schema.md. `tools/svlsp_graph.py` reads a DB or a project
+   config and writes one HTML page: RTL hierarchy, testbench, UVM
+   structure, class hierarchy. It classifies testbench vs RTL and each
+   class's UVM role, and shows why. Tests: unit `[db-views]`, `make
+   test-tools` (new target). Verified: unit 1308/1308, Emacs 356/357
+   (test_37 flaked once in the full run, 3/3 alone), corpus 1563 / 31. The DB holds no port connections, so the page
+   shows instantiation, not nets.
 
 What §6.42 changes for other work:
 - In `subroutine_call`, an undotted name with call parens or nothing after
@@ -426,6 +437,20 @@ What §6.42 changes for other work:
   `dynamic_array_variable_identifier` alternatives exist only with their
   `= new`; a bare name is always `variable_identifier`.
 - An undotted call with `with` (`f(1) with (...)`) is a syntax error.
+
+What §6.20 changes for other work:
+- Schema **v22**: `db::VIEWS_DDL` / `VIEWS_DROP` (schema.h). `initSchema`
+  drops the views before migrating and re-creates them after, so a
+  migration may change a column a view reads. A test that reshapes a DB
+  with `ALTER TABLE ... DROP COLUMN` must run `db::VIEWS_DROP` first
+  (SQLite refuses to drop a column a view reads).
+- The views' names and columns are a promise to external tools: add
+  columns at the end or new views, never rename or remove. A change to
+  `symbols`/`instantiations`/`files` that a view reads needs the view
+  updated in the same change; unit `[db-views]` pins their rows.
+- `ProjectRegistry::defaultDatabasePath`'s formula is now documented
+  (docs/db-schema.md) and pinned by a unit case; changing it breaks
+  external readers.
 
 What §6.41 changes for other work:
 - Schema **v21**: `protected_regions(file_id, line, end_line, scope)`,
@@ -969,7 +994,7 @@ What §6.29 changed that other work must know about:
 2. **§6.24** compiler warnings -- done 2026-11-02 (0 warnings; debug
    `-Werror` since 2026-11-03).
 3. **§6.12** configurable debounce interval (`debounceMs`) — not started.
-4. **§6.20** external read-only DB access — not started.
+4. **§6.20** external read-only DB access — done 2026-11-29 (v22 views, docs/db-schema.md, tools/svlsp_graph.py).
 5. **§6.22 follow-up**: UVM-corpus coverage for rename (references has
    it since §6.30 step B, `tests/uvm_corpus/test_references_uvm.cpp`).
 6. **§6.19** library-DB staleness detection (source changed since build) —
@@ -1028,6 +1053,8 @@ build/debug/unit_tests "[compiler][parser]"   # subset by tag
 DISPLAY=:99 make test-integration             # Emacs functional suite (needs Xvfb :99)
 bash tools/emacs-test-daemon.sh tests/integration/test_12_signature_help.sh
 make test-integration-uvm                     # opt-in Emacs UVM completion + timings (SVLSP_BIN to profile release)
+make test-tools                               # tools/svlsp_graph.py against a --build-db fixture (release binary)
+python3 tools/svlsp_graph.py <.svlsp.json|db> -o page.html   # RTL / testbench / UVM page from a DB (docs/db-schema.md)
 make perf-lsp [SCENARIO=uvm|small|uvm_src]   # latency + memory benchmark, svlsp alone (tests/perf/README.md)
 make perf-check [PERF_SCENARIOS="small uvm"] # regression check vs tests/perf/baselines/ (code reviews)
 make perf-baseline SCENARIO=...              # refresh a baseline (on the base commit)
@@ -1148,12 +1175,12 @@ uses `SymbolDatabase::pickSameFilePreferred` (the simpler half of
 - `""` as a *scope* means top level — `findSymbolsInScope("")` returns every
   top-level symbol, so guard against an empty resolved type.
 
-### Database (`src/db/`, schema v21)
+### Database (`src/db/`, schema v22)
 
 Tables: `files` (identity since v17: `content_hash` SHA-256, `size`, `mtime_ns`, `stat_ns`, `inputs_fp`), `include_directives`, `symbols (kind, name, line, col, parent, detail, end_line,
 scope, access)`, `diagnostics (… source, subject)`, `symbol_docs`, `imports (pkg_name, item, is_export, scope)`,
 `instantiations`, `library_include_dirs`, `library_build_info`,
-`file_includes`, `macros`. Migrations run automatically in `database.cpp`.
+`file_includes`, `macros`; the external read-only `v_*` views (v22, docs/db-schema.md). Migrations run automatically in `database.cpp`.
 
 Key queries: `findSymbolsByName`/`ByNamePrefix`/`InScope` (union across attached
 library DBs), `findSymbolsVisibleAt` (local scope chain + top-level + wildcard/

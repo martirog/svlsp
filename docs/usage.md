@@ -564,6 +564,22 @@ Other notes:
 - A server uses one database. A second project with a different
   `database` setting shares the first one, and a message is logged.
 
+## Reading the database from other tools
+
+A project's database, and a library's, is a plain SQLite file. Other
+programs can read it, read-only, while svlsp runs. Read it through its
+`v_*` views (schema 22 and later): design units, instances, ports, classes,
+class members, imports, diagnostics. [db-schema.md](db-schema.md)
+describes them, with example queries.
+
+`tools/svlsp_graph.py` is one such reader. Give it a project's config, and
+it writes an HTML page of the design's module hierarchy and the
+testbench's UVM structure:
+
+```sh
+python3 tools/svlsp_graph.py .svlsp.json -o design.html
+```
+
 ## Branch switches: file watching and `svlsp.refresh`
 
 When files change outside the editor, as on a `git checkout`, the server

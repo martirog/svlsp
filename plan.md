@@ -2788,8 +2788,9 @@ reach-through, dedup, multiple attached DBs, and an end-to-end
 
 ### 6.20 External Read-Only Database Access (structural analysis by non-editor tools)
 
-**Status:** not started. Added to the plan 2026-09-11, per explicit user
-direction.
+**Status:** done 2026-11-29 (schema v22: the `v_*` views; docs/db-schema.md;
+`tools/svlsp_graph.py` as the first reader). See "Outcome" at the end of
+this section. Added to the plan 2026-09-11, per explicit user direction.
 
 **Why this is needed:** every query surface this project has built so far
 (hover, definition, completion, document/workspace symbols, §6.19's own
@@ -2908,6 +2909,73 @@ a real external consumer exists to learn what it actually needs.
 work, done once and shared by both motivations) — if that's ever decided
 against for restart-persistence reasons, this section's item 1 still needs to
 happen independently for external access to be possible at all.
+
+**Outcome (2026-11-29).** Items 1-2 were done meanwhile by §6.34 S3/S5:
+a project's DB is a file by default
+(`$XDG_CACHE_HOME/svlsp/<16 hex of SHA-256(canonical config path)>.db`,
+or the config's `database`), in WAL mode. This section added the rest:
+- **The views (schema v22)** answer the "open question" above in favour
+  of a view layer, now that a real consumer exists. There are seven:
+  `v_design_units`, `v_instances` (`parent` = the design unit, `scope`
+  with generate blocks, `is_array`, `conditional`), `v_ports` (direction
+  split off, function arguments and defaults left out), `v_classes`
+  (`qualified_name`, `base` as written), `v_class_members` (own members,
+  `type` in the `symbols.detail` encoding), `v_imports`, `v_diagnostics`.
+  Their names and columns are the promise: a later schema may add, never
+  rename or remove. `initSchema` creates them on a new DB, and on every
+  migration drops them first and re-creates them last (`VIEWS_DROP` /
+  `VIEWS_DDL`). SQLite's `ALTER TABLE DROP COLUMN` refuses a column a
+  view reads, so the test reshapes that drop columns drop the views first.
+  A view in an attached library DB reads that DB's tables (checked), so
+  `lib0.v_classes` works.
+- **`Statement::columnCount()`** (for the view test helper).
+- **docs/db-schema.md**: where the DB is (with the default path's
+  formula), opening read-only (`?mode=ro`, WAL: read while svlsp
+  writes), the version check, each view's columns, example queries
+  (a recursive hierarchy CTE, who instantiates X, tops, class -> base,
+  virtual interface holders). docs/usage.md links it.
+- **tools/svlsp_graph.py** (Python 3.6+, stdlib only), the worked
+  example and test case: a DB or a project config in, one self-contained
+  HTML page out. Its tabs are Design (RTL) hierarchy, Testbench, UVM
+  structure and Class hierarchy; `--json` writes the model. It attaches
+  the config's library DBs, reading pre-v22 ones through raw `symbols`.
+  - Testbench vs RTL, each with its reason shown. **Testbench:** imports
+    `uvm_pkg` or a testbench package; a program; an interface some class
+    uses as a virtual interface; a top with no ports; an interface a
+    testbench module creates. **RTL:** what a testbench module
+    instantiates (the DUT) and everything below it. **Neither:** a
+    directory hint (`dv/`, `tb/`, ...) relative to the project's common
+    root, else RTL.
+  - UVM role: the nearest UVM base class in the `extends` chain (through
+    the library DB; a sequence is a sequence, not an item). Classes in
+    `uvm_pkg` count as library even when UVM is compiled with the project.
+  - UVM structure comes from class properties, own and inherited. A
+    component held by a sequence or object is a "handle", not a part.
+    Library-typed properties (TLM ports, events) are listed only in the
+    detail panel.
+  - On ibex (113 files): DUT `ibex_top_tracing` under `core_ibex_tb_top`;
+    16 testbench units (tb_top, fcov bind, 14 interfaces), 70 RTL (19
+    unused prim cells listed apart). `core_ibex_base_test` -> env -> 4
+    agents -> driver / sequencer / monitor -> virtual interfaces. 125 UVM
+    classes, 35 tests.
+- **Not in the DB, so not on the page:** which signal connects to which
+  port (instances record no port connections), bind targets as edges,
+  and parameter values (each `if` generate branch is shown, tagged).
+  The page shows instantiation, not netlist connectivity.
+
+**Verified:** unit `[db-views]` (views on a new DB, created by the v21 ->
+v22 migration, a migration past a view-read column, each view's rows for
+a compiled unit, the default DB path formula); `make test-tools` 10/10
+(tests/tools/test_svlsp_graph.py on fixtures/graph_project, built with
+`--build-db`: RTL/testbench split and reasons, roots, generate scope,
+UVM roles, structure, handles and TLM ports, self-contained page, the DB
+unchanged, a live WAL DB read during an uncommitted write, a config's
+`database` and the default cache path, schema 21 refused); unit
+1308/1308 (release and debug); Emacs 356/357 (test_37's
+included-file diagnostics missed once in the full run, a timing flake:
+3/3 alone on the same binary); corpus 1563 / 31 (log
+`build/release/corpus_2026-11-29.log`). Rendered in headless Chrome on
+ibex.
 
 ### 6.21 Semantic Reference-Resolution Diagnostics (unresolved type/import usage)
 
