@@ -148,6 +148,91 @@ lsp::TextDocument_CompletionResult buildCompletionItems(
     return items;
 }
 
+// The members of class `classScope` (qualified; `$unit::C` for a top-level
+// one) and its `extends` ancestors that a cursor inside `cursorClasses`
+// (enclosingClassScopesAt) may name, nearest declaration of each name only.
+// `seenNames` gets every member name, accessible or not. nullopt when
+// `classScope` isn't a class. Shared by `obj.` and `C::` completion.
+//
+// Access (LRM 8.18): a `local` member is reachable only from inside its own
+// class, a `protected` one from its class or a subclass. A nested class has
+// its containing class's access rights (LRM 8.23), so every enclosing class
+// counts. Applied after the first-name-wins dedup: if the nearest `x` up the
+// chain is inaccessible, `obj.x` names it all the same, so a farther `x`
+// isn't offered in its place.
+std::optional<std::vector<SymbolRow>> accessibleClassMembers(
+    SymbolDatabase& db, const std::string& classScope, const std::string& curPath,
+    const std::vector<std::string>& cursorClasses, std::unordered_set<std::string>& seenNames)
+{
+    const auto chain = db.baseClassChain(classScope, curPath);
+    if (chain.empty()) return std::nullopt;
+
+    std::unordered_set<std::string> protectedVisible;
+    for (const auto& cls : cursorClasses)
+        for (auto& scope : db.baseClassChain(cls.find("::") == std::string::npos
+                                                 ? "$unit::" + cls : cls, curPath))
+            protectedVisible.insert(std::move(scope));
+    auto accessible = [&](const std::string& scope, const std::string& access) {
+        if (access == "local")
+            return std::find(cursorClasses.begin(), cursorClasses.end(), scope) !=
+                   cursorClasses.end();
+        if (access == "protected") return protectedVisible.count(scope) > 0;
+        return true;
+    };
+
+    std::vector<SymbolRow> memberRows;
+    for (auto& scope : chain) {
+        const auto access = db.memberAccess(scope);
+        for (auto& row : db.findSymbolsInScope(scope)) {
+            if (!seenNames.insert(row.name).second) continue;
+            const auto it = access.find(row.name);
+            if (it == access.end() || accessible(scope, it->second)) memberRows.push_back(row);
+        }
+    }
+    return memberRows;
+}
+
+// What `A::B::` offers (plan.md §6.44 S1), or nullopt when the qualifier
+// names nothing -- never the bare-name list, which would be wrong rather
+// than empty.
+//   - `std::` -- the built-in package's items (no DB rows);
+//   - `$unit::` -- compilation-unit declarations (the top level, minus
+//     design units and packages, which live in their own name spaces);
+//   - a package -- its own declarations (26.3: `p::x` never reaches what
+//     `p` imports);
+//   - a class -- its and its ancestors' members, access applied as for
+//     `obj.` (no built-in methods: `randomize` and friends are instance
+//     methods). Every member is offered until `static` is recorded
+//     (§6.44 S2).
+std::optional<std::vector<Candidate>> candidatesForQualifier(
+    SymbolDatabase& db, const std::string& path, const std::string& docText,
+    const std::vector<std::string>& qualifier, SrcPos at)
+{
+    if (qualifier.size() == 1 && qualifier[0] == "std")
+        return candidatesFromMethods(STD_PACKAGE_ITEMS);
+
+    const auto q = resolveQualifier(db, path, docText, qualifier, at);
+    if (!q) return std::nullopt;
+
+    if (q->isClass) {
+        std::unordered_set<std::string> seenNames;
+        const std::string classScope =
+            q->scope.find("::") == std::string::npos ? "$unit::" + q->scope : q->scope;
+        auto rows = accessibleClassMembers(db, classScope, path,
+                                           db.enclosingClassScopesAt(path, at), seenNames);
+        if (!rows) return std::nullopt;
+        return candidatesFromRows(*rows);
+    }
+
+    auto rows = db.findSymbolsInScope(q->scope);
+    if (q->scope.empty())
+        std::erase_if(rows, [](const SymbolRow& r) {
+            return r.kind == "Module" || r.kind == "Interface" || r.kind == "Program" ||
+                   r.kind == "Package";
+        });
+    return candidatesFromRows(rows);
+}
+
 // Builds the candidate list for whatever a dot-completion chain resolved
 // to -- shared by every chain length (a 1-segment chain reproduces
 // §6.10/§6.13's original single-hop behavior exactly; this is the only
@@ -183,39 +268,10 @@ std::vector<Candidate> candidatesForResolvedType(SymbolDatabase& db, const std::
     // already proves `detail` names a genuine Class, so it doubles as the
     // gate for unioning in the randomize-family methods below -- no
     // separate findSymbolsByName scan needed for that.
-    auto chain = db.baseClassChain(detail, curPath);
-    if (chain.empty()) return {};
-
-    // Access (LRM 8.18): a `local` member is reachable only from inside its
-    // own class, a `protected` one from its class or a subclass. A nested
-    // class has its containing class's access rights (LRM 8.23), so every
-    // enclosing class counts. Applied after the first-name-wins dedup: if
-    // the nearest `x` up the chain is inaccessible, `obj.x` names it all
-    // the same, so a farther `x` isn't offered in its place.
-    std::unordered_set<std::string> protectedVisible;
-    for (const auto& cls : cursorClasses)
-        for (auto& scope : db.baseClassChain(cls.find("::") == std::string::npos
-                                                 ? "$unit::" + cls : cls, curPath))
-            protectedVisible.insert(std::move(scope));
-    auto accessible = [&](const std::string& scope, const std::string& access) {
-        if (access == "local")
-            return std::find(cursorClasses.begin(), cursorClasses.end(), scope) !=
-                   cursorClasses.end();
-        if (access == "protected") return protectedVisible.count(scope) > 0;
-        return true;
-    };
-
-    std::vector<SymbolRow> memberRows;
     std::unordered_set<std::string> seenNames;
-    for (auto& scope : chain) {
-        const auto access = db.memberAccess(scope);
-        for (auto& row : db.findSymbolsInScope(scope)) {
-            if (!seenNames.insert(row.name).second) continue;
-            const auto it = access.find(row.name);
-            if (it == access.end() || accessible(scope, it->second)) memberRows.push_back(row);
-        }
-    }
-    auto candidates = candidatesFromRows(memberRows);
+    auto memberRows = accessibleClassMembers(db, detail, curPath, cursorClasses, seenNames);
+    if (!memberRows) return {};
+    auto candidates = candidatesFromRows(*memberRows);
 
     // Union the randomize-family methods the LRM implicitly grants every
     // class. A user class that declares its own `randomize` override
@@ -277,6 +333,12 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
     // `obj.|get_name` the rest of the word is not part of the prefix.
     const std::string prefix =
         wordBeforePosition(docText, params.position.line, params.position.character);
+
+    if (auto sc = scopeCompletionContext(docText, params.position.line, params.position.character)) {
+        auto candidates = candidatesForQualifier(db, path, docText, sc->qualifier, at);
+        if (!candidates) return nullptr;
+        return buildCompletionItems(*candidates, prefix, fuzzyEnabled);
+    }
 
     if (auto dot = dotCompletionContext(docText, params.position.line, params.position.character)) {
         auto recv = resolveReceiverType(db, path, docText, dot->segments, at);

@@ -1,0 +1,259 @@
+// `::` scope completion (plan.md §6.44 S1): `pkg::`, `C::`, `pkg::C::`,
+// `C#(...)::`, `C::type_id::`, `$unit::`, `std::`.
+//
+// The source is compiled clean; each case then types `<text>` on a blank
+// line marked `// @name` (the document text only -- the DB still holds the
+// clean compile) and asks for completion at the end of it.
+
+#include <catch2/catch_test_macros.hpp>
+#include "lsp/completion.h"
+#include "db/database.h"
+#include "db/symbol_database.h"
+#include "db/compilation_controller.h"
+#include <algorithm>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct Fixture {
+    Database              db{":memory:"};
+    SymbolDatabase        sdb{db};
+    CompilationController ctrl{sdb};
+    Fixture() { db.initSchema(); }
+};
+
+lsp::CompletionParams makeParams(std::string_view path, unsigned line, unsigned col)
+{
+    lsp::CompletionParams p;
+    p.textDocument.uri   = lsp::DocumentUri::fromPath(path);
+    p.position.line      = line;
+    p.position.character = col;
+    return p;
+}
+
+// Completion after typing `typed` on the line holding `marker` (replacing
+// that line). nullopt when the server returns null.
+std::optional<std::vector<std::string>> labelsAfter(Fixture& f, const std::string& path,
+                                                    const std::string& text,
+                                                    const std::string& marker,
+                                                    const std::string& typed)
+{
+    const size_t at = text.find(marker);
+    REQUIRE(at != std::string::npos);
+    const size_t lineStart = text.rfind('\n', at) + 1;
+    const size_t lineEnd   = text.find('\n', at);
+    const std::string doc  = text.substr(0, lineStart) + typed + text.substr(lineEnd);
+    const auto line = static_cast<unsigned>(std::count(text.begin(), text.begin() + at, '\n'));
+    const auto lastNl = typed.rfind('\n');
+    const auto col = static_cast<unsigned>(
+        lastNl == std::string::npos ? typed.size() : typed.size() - lastNl - 1);
+    const auto rows = static_cast<unsigned>(std::count(typed.begin(), typed.end(), '\n'));
+
+    auto result = CompletionProvider::getCompletion(makeParams(path, line + rows, col), f.sdb, doc);
+    if (result.isNull()) return std::nullopt;
+    std::vector<std::string> labels;
+    for (auto& item : result.get<lsp::Array<lsp::CompletionItem>>())
+        labels.emplace_back(item.label);
+    return labels;
+}
+
+bool has(const std::vector<std::string>& labels, const std::string& name)
+{
+    return std::find(labels.begin(), labels.end(), name) != labels.end();
+}
+
+const std::string kSrc =
+    "package sc_other;\n"
+    "  function int sc_of(); return 0; endfunction\n"
+    "endpackage\n"
+    "package sc_p;\n"
+    "  import sc_other::*;\n"
+    "  function int sc_pf(); return 0; endfunction\n"
+    "  task sc_pt(); endtask\n"
+    "  class ScReg;\n"
+    "    static function int create(); return 0; endfunction\n"
+    "  endclass\n"
+    "  class ScBase;\n"
+    "    int sc_bpub;\n"
+    "    local int sc_bloc;\n"
+    "    protected int sc_bprot;\n"
+    "    static function ScBase sc_get(); return null; endfunction\n"
+    "    typedef int sc_bint_t;\n"
+    "  endclass\n"
+    "  class ScDer extends ScBase;\n"
+    "    typedef ScReg type_id;\n"
+    "    int sc_dpub;\n"
+    "    function void sc_dm();\n"
+    "                // @in_der\n"
+    "    endfunction\n"
+    "  endclass\n"
+    "  int sc_pv;\n"
+    "  typedef enum {SC_A, SC_B} sc_e;\n"
+    "endpackage\n"
+    "class ScTop;\n"
+    "  static int sc_tcount;\n"
+    "endclass\n"
+    "class ScParam #(type T = int);\n"
+    "  static int sc_ppv;\n"
+    "endclass\n"
+    "function int sc_unitf(); return 0; endfunction\n"
+    "module sc_m;\n"
+    "  import sc_p::*;\n"
+    "  int x;\n"
+    "  initial begin\n"
+    "                // @m\n"
+    "  end\n"
+    "endmodule\n";
+
+} // namespace
+
+TEST_CASE("Scope completion: pkg:: offers the package's own declarations only",
+          "[completion][scope_completion]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    auto l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = sc_p::");
+    REQUIRE(l);
+    CHECK(has(*l, "sc_pf"));
+    CHECK(has(*l, "sc_pt"));
+    CHECK(has(*l, "ScBase"));
+    CHECK(has(*l, "ScDer"));
+    CHECK(has(*l, "sc_pv"));
+    CHECK(has(*l, "sc_e"));
+    CHECK(has(*l, "SC_A"));
+    // What sc_p imports isn't reachable through sc_p:: (26.3).
+    CHECK_FALSE(has(*l, "sc_of"));
+    // No class members, no other scope's names, no keywords.
+    CHECK_FALSE(has(*l, "sc_bpub"));
+    CHECK_FALSE(has(*l, "sc_unitf"));
+    CHECK_FALSE(has(*l, "x"));
+    CHECK_FALSE(has(*l, "begin"));
+    CHECK_FALSE(has(*l, "module"));
+}
+
+TEST_CASE("Scope completion: the typed prefix after :: filters", "[completion][scope_completion]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    auto l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = sc_p::sc_pf");
+    REQUIRE(l);
+    CHECK(has(*l, "sc_pf"));
+    CHECK_FALSE(has(*l, "ScBase"));
+}
+
+TEST_CASE("Scope completion: C:: from outside the class hierarchy skips local and protected "
+          "members",
+          "[completion][scope_completion]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    for (const std::string typed : {"    x = sc_p::ScBase::", "    x = ScBase::"}) {
+        INFO(typed);
+        auto l = labelsAfter(f, "/sc.sv", kSrc, "@m", typed);
+        REQUIRE(l);
+        CHECK(has(*l, "sc_bpub")); // until §6.44 S2 records `static`
+        CHECK(has(*l, "sc_get"));
+        CHECK(has(*l, "sc_bint_t"));
+        CHECK_FALSE(has(*l, "sc_bloc"));
+        CHECK_FALSE(has(*l, "sc_bprot"));
+        CHECK_FALSE(has(*l, "randomize")); // an instance method, not via ::
+        CHECK_FALSE(has(*l, "new"));
+        CHECK_FALSE(has(*l, "sc_pf"));
+    }
+}
+
+TEST_CASE("Scope completion: Base:: inside a subclass offers protected members, and C:: "
+          "includes inherited ones",
+          "[completion][scope_completion]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    auto l = labelsAfter(f, "/sc.sv", kSrc, "@in_der", "      ScBase::");
+    REQUIRE(l);
+    CHECK(has(*l, "sc_bprot"));
+    CHECK(has(*l, "sc_bpub"));
+    CHECK_FALSE(has(*l, "sc_bloc"));
+
+    l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = sc_p::ScDer::");
+    REQUIRE(l);
+    CHECK(has(*l, "sc_dpub"));
+    CHECK(has(*l, "type_id"));
+    CHECK(has(*l, "sc_get")); // inherited
+    CHECK_FALSE(has(*l, "sc_bprot"));
+}
+
+TEST_CASE("Scope completion: a class-scoped typedef is followed (C::type_id::)",
+          "[completion][scope_completion]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    auto l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = sc_p::ScDer::type_id::");
+    REQUIRE(l);
+    CHECK(has(*l, "create"));
+    CHECK_FALSE(has(*l, "sc_dpub"));
+}
+
+TEST_CASE("Scope completion: C#(...):: skips the parameters, across spaces and a line break",
+          "[completion][scope_completion]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    auto l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = ScParam #(.T(byte)) ::\n      ");
+    REQUIRE(l);
+    CHECK(has(*l, "sc_ppv"));
+    CHECK(has(*l, "T"));
+}
+
+TEST_CASE("Scope completion: $unit:: offers compilation-unit declarations, not design units "
+          "or packages",
+          "[completion][scope_completion]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    auto l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = $unit::");
+    REQUIRE(l);
+    CHECK(has(*l, "ScTop"));
+    CHECK(has(*l, "sc_unitf"));
+    CHECK_FALSE(has(*l, "sc_m"));
+    CHECK_FALSE(has(*l, "sc_p"));
+    CHECK_FALSE(has(*l, "sc_pf"));
+
+    l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = $unit::ScTop::");
+    REQUIRE(l);
+    CHECK(has(*l, "sc_tcount"));
+}
+
+TEST_CASE("Scope completion: std:: offers the built-in package", "[completion][scope_completion]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    auto l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    void'(std::");
+    REQUIRE(l);
+    CHECK(has(*l, "randomize"));
+    CHECK(has(*l, "process"));
+    CHECK(has(*l, "semaphore"));
+    CHECK(has(*l, "mailbox"));
+}
+
+TEST_CASE("Scope completion: an unknown qualifier or member gives nothing, not the bare list",
+          "[completion][scope_completion]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = no_such_pkg::"));
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = sc_p::NoClass::"));
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = sc_p::sc_pv::"));
+    // Inside a comment: prose.
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    // sc_p::"));
+}
+
+TEST_CASE("Scope completion: a single colon still gets bare-name completion",
+          "[completion][scope_completion]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    auto l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = x ? x : s");
+    REQUIRE(l);
+    CHECK(has(*l, "sc_pf")); // imported into sc_m: a bare name here
+}

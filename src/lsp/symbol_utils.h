@@ -111,6 +111,22 @@ struct DotCompletion {
 std::optional<DotCompletion> dotCompletionContext(
     const std::string& text, unsigned line, unsigned character);
 
+// A `::` scope completion context (plan.md §6.44 S1): `qualifier` is the
+// `A::B` chain before the last `::` (leftmost first; `$unit`, `std` and a
+// specialized `C#(...)` kept as their bare names), `prefix` the partial
+// name typed after it (possibly empty).
+struct ScopeCompletion {
+    std::vector<std::string> qualifier;
+    std::string              prefix;
+};
+
+// Detects `pkg::he|`, `C::|`, `pkg::C#(int)::|`, `$unit::|` at (line,
+// character). Whitespace and line breaks are allowed around each `::`, a
+// segment's `#(...)` parameters are skipped. nullopt for anything else,
+// notably a single `:` (`a ? b : c`, `begin : lbl`, `[3:0]`).
+std::optional<ScopeCompletion> scopeCompletionContext(
+    const std::string& text, unsigned line, unsigned character);
+
 // Inverse of a position->offset conversion (each LSP feature provider that
 // needs one keeps its own local `toOffset`, e.g. signature_help.cpp): converts
 // a flat 0-based byte offset into `text` back to a 0-based (line, character)

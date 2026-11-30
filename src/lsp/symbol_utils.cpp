@@ -283,6 +283,53 @@ std::optional<DotCompletion> dotCompletionContext(
     return DotCompletion{std::move(segments), prefix};
 }
 
+std::optional<ScopeCompletion> scopeCompletionContext(
+    const std::string& text, unsigned line, unsigned character)
+{
+    const auto cursor = offsetForPosition(text, line, character);
+    if (!cursor) return std::nullopt;
+
+    size_t i = *cursor;
+    while (i > 0 && isIdChar(text[i - 1])) --i;
+    std::string prefix = text.substr(i, *cursor - i);
+
+    auto skipWs = [&](size_t& k) {
+        while (k > 0 && std::isspace(static_cast<unsigned char>(text[k - 1]))) --k;
+    };
+    // `::` ending at k, not the tail of a longer colon run.
+    auto scopeOpAt = [&](size_t k) {
+        return k >= 2 && text[k - 1] == ':' && text[k - 2] == ':' && (k < 3 || text[k - 3] != ':');
+    };
+
+    skipWs(i);
+    if (!scopeOpAt(i)) return std::nullopt;
+
+    std::vector<std::string> qualifier;
+    while (true) {
+        i -= 2; // over the `::`
+        skipWs(i);
+        if (i > 0 && text[i - 1] == ')') { // `C#(params)::`
+            const size_t open = matchingOpenDelim(text, 0, i - 1, '(', ')');
+            if (open == std::string::npos) return std::nullopt;
+            i = open;
+            skipWs(i);
+            if (i == 0 || text[i - 1] != '#') return std::nullopt;
+            --i;
+            skipWs(i);
+        }
+        const size_t segEnd = i;
+        while (i > 0 && isIdChar(text[i - 1])) --i;
+        if (i == segEnd || std::isdigit(static_cast<unsigned char>(text[i]))) return std::nullopt;
+        qualifier.push_back(text.substr(i, segEnd - i));
+        size_t k = i;
+        skipWs(k);
+        if (!scopeOpAt(k)) break;
+        i = k;
+    }
+    std::reverse(qualifier.begin(), qualifier.end());
+    return ScopeCompletion{std::move(qualifier), std::move(prefix)};
+}
+
 std::vector<TextOccurrence> findIdentifierOccurrences(
     const std::string& text, const std::string& name)
 {

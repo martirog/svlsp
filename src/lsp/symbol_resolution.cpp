@@ -187,6 +187,15 @@ public:
                                       KindFilter prefer) const;
     // The top-level design unit `$root.<name>` names.
     std::optional<SymbolRow> rootMember(const std::string& name) const;
+    // resolveQualifier's entry point.
+    std::optional<QualifierScope> qualifierScopeOf(const std::vector<std::string>& segs,
+                                                   SrcPos at) const
+    {
+        auto scope = resolveQualifierScope(segs, m_path, at);
+        if (!scope) return std::nullopt;
+        const bool isClass = classRowForScope(*scope).has_value();
+        return QualifierScope{std::move(*scope), isClass};
+    }
 
     Resolver(SymbolDatabase& db, const std::string& path, const std::string& text)
         : m_db(db), m_path(path), m_text(blankCommentsAndStrings(text)) {}
@@ -1066,6 +1075,13 @@ std::optional<ReceiverType> resolveReceiverType(SymbolDatabase& db, const std::s
                                                 SrcPos at)
 {
     return Resolver(db, path, text).receiverTypeOf(segments, at);
+}
+
+std::optional<QualifierScope> resolveQualifier(SymbolDatabase& db, const std::string& path,
+                                               const std::string& text,
+                                               const std::vector<std::string>& qualifier, SrcPos at)
+{
+    return Resolver(db, path, text).qualifierScopeOf(qualifier, at);
 }
 
 std::vector<SymbolRow> topLevelDesignUnits(SymbolDatabase& db)

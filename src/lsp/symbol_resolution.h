@@ -109,6 +109,21 @@ std::optional<ReceiverType> resolveReceiverType(SymbolDatabase& db, const std::s
                                                 const std::vector<ChainSegment>& segments,
                                                 SrcPos at);
 
+// The scope a `A::B::` qualifier (scopeCompletionContext's) names at `at`
+// (1-based line) in `path`, whose source is `text`, as hover/definition
+// resolve it (plan.md §6.44 S1): a package's name, a class's qualified
+// scope (`isClass`; a nested typedef such as `C::type_id` followed to its
+// class), or "" for `$unit`. The first segment is a package if one has that
+// name, else a type resolved from the cursor's context (so an imported
+// class needs no `pkg::`). nullopt when a segment names nothing.
+struct QualifierScope {
+    std::string scope;
+    bool        isClass;
+};
+std::optional<QualifierScope> resolveQualifier(SymbolDatabase& db, const std::string& path,
+                                               const std::string& text,
+                                               const std::vector<std::string>& qualifier, SrcPos at);
+
 // Every Module/Interface/Program declared at the top level -- what
 // `$root.` names.
 std::vector<SymbolRow> topLevelDesignUnits(SymbolDatabase& db);

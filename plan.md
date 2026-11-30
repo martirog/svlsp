@@ -9684,7 +9684,7 @@ perf-check` small / uvm no regression; ibex rebuilt and diffed as above.
 
 ### 6.44 Completion After `::` (`pkg::`, `Class::`, `uvm_factory::get().`)
 
-**Status:** planned 2026-11-30. Asked for by the user: "is completion for
+**Status:** S1 done 2026-11-30 (see "S1 outcome"); S2-S6 planned. Asked for by the user: "is completion for
 static variables, functions or package scope supported, aka
 `uvm_factory::get()` or `pkg_a::helper()`". It isn't. Decisions taken
 2026-11-30 (the user took the recommendations, with S5 and S6 required, not
@@ -9778,6 +9778,27 @@ but keeps only `local` / `protected` (`m_itemAccess`, stored as
   package (resolveQualifierScope's order).
 - The prefix stays `wordBeforePosition`. `::` isn't an identifier
   character, so `pkg::he|` filters on `he`.
+
+*S1 outcome (2026-11-30):* done as above.
+- `scopeCompletionContext` (`symbol_utils`) reads the qualifier over the
+  whole text, not one line: whitespace and line breaks around `::` are
+  allowed, as in `resolveAt`. A call before `::` (`f(1)::`) is not a
+  qualifier; only `C#(...)` is.
+- `resolveQualifier` (`symbol_resolution.h`) wraps
+  `resolveQualifierScope` and says whether the scope is a class.
+- `accessibleClassMembers` (`completion.cpp`) is the access filter
+  factored out of `candidatesForResolvedType`. `obj.` and `C::` share it.
+- `candidatesForQualifier`: `std::` from `STD_PACKAGE_ITEMS`
+  (`sv_builtin_methods.h`); `$unit::` is the top level minus
+  Module/Interface/Program/Package rows; a package gives its own rows; a
+  class gives its accessible members (no `randomize` family, no `new`). An
+  unresolved qualifier, or one naming a non-class member (`p::v::`),
+  returns null.
+- Tests: unit +13 cases (`test_completion_scope.cpp`, 10;
+  `scopeCompletionContext` in `test_symbol_utils.cpp`, 3); unit 1331/1331,
+  Emacs 360/360 (one unidentified failure in the first full run, then 360/360
+  twice). Emacs `test_66` and the UVM corpus wait for the later steps, per
+  "Tests".
 
 **S2 -- record `static`, apply 8.23.** Schema **v24**.
 - `ParseRecord::isStatic` (true for a class property or method declared

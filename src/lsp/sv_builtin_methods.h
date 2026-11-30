@@ -176,6 +176,15 @@ inline constexpr BuiltinMethod PROCESS_METHODS[] = {
     {"set_randstate", "set_randstate(state)",  lsp::CompletionItemKind::Method},
 };
 
+// The built-in `std` package's items (LRM 18.12, 15, 9.7), for `std::`
+// completion (plan.md §6.44 S1).
+inline constexpr BuiltinMethod STD_PACKAGE_ITEMS[] = {
+    {"randomize", "std::randomize(vars...)", lsp::CompletionItemKind::Function},
+    {"process",   "class process",           lsp::CompletionItemKind::Class},
+    {"semaphore", "class semaphore",         lsp::CompletionItemKind::Class},
+    {"mailbox",   "class mailbox",           lsp::CompletionItemKind::Class},
+};
+
 // Unioned onto a genuine user-declared Class scope only (never a standalone
 // container/type lookup) -- see CompletionProvider::getCompletion.
 inline constexpr BuiltinMethod RANDOMIZE_METHODS[] = {

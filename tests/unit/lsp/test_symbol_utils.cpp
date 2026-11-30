@@ -503,3 +503,53 @@ TEST_CASE("pathToUri keeps the path as given: absolute, symlinks not resolved",
     fs::remove(link);
     fs::remove_all(real);
 }
+
+// ---------------------------------------------------------------------------
+// scopeCompletionContext (plan.md §6.44 S1)
+// ---------------------------------------------------------------------------
+
+TEST_CASE("scopeCompletionContext: pkg::he| and pkg::| give the qualifier and prefix",
+          "[symbol_utils][scope_completion]")
+{
+    auto ctx = scopeCompletionContext("x = pkg::he", 0, 11);
+    REQUIRE(ctx.has_value());
+    CHECK(ctx->qualifier == std::vector<std::string>{"pkg"});
+    CHECK(ctx->prefix == "he");
+
+    ctx = scopeCompletionContext("x = pkg::", 0, 9);
+    REQUIRE(ctx.has_value());
+    CHECK(ctx->qualifier == std::vector<std::string>{"pkg"});
+    CHECK(ctx->prefix.empty());
+}
+
+TEST_CASE("scopeCompletionContext: a multi-segment qualifier, spaces, a line break and #(...)",
+          "[symbol_utils][scope_completion]")
+{
+    auto ctx = scopeCompletionContext("p::C::type_id::cr", 0, 17);
+    REQUIRE(ctx.has_value());
+    CHECK(ctx->qualifier == std::vector<std::string>{"p", "C", "type_id"});
+    CHECK(ctx->prefix == "cr");
+
+    const std::string text = "y = p :: C #(.T(int), .N(f(2))) ::\n    g";
+    ctx = scopeCompletionContext(text, 1, 5);
+    REQUIRE(ctx.has_value());
+    CHECK(ctx->qualifier == std::vector<std::string>{"p", "C"});
+    CHECK(ctx->prefix == "g");
+
+    ctx = scopeCompletionContext("$unit::", 0, 7);
+    REQUIRE(ctx.has_value());
+    CHECK(ctx->qualifier == std::vector<std::string>{"$unit"});
+}
+
+TEST_CASE("scopeCompletionContext: a single colon or a bare :: is not a scope context",
+          "[symbol_utils][scope_completion]")
+{
+    CHECK_FALSE(scopeCompletionContext("a = c ? b : ", 0, 12).has_value());
+    CHECK_FALSE(scopeCompletionContext("begin : lb", 0, 10).has_value());
+    CHECK_FALSE(scopeCompletionContext("logic [3:0", 0, 10).has_value());
+    CHECK_FALSE(scopeCompletionContext("::x", 0, 3).has_value());
+    CHECK_FALSE(scopeCompletionContext("a :::x", 0, 6).has_value());
+    CHECK_FALSE(scopeCompletionContext("3::x", 0, 4).has_value());
+    CHECK_FALSE(scopeCompletionContext("foo.ba", 0, 6).has_value());
+    CHECK_FALSE(scopeCompletionContext("f(1)::x", 0, 7).has_value()); // a call, not C#(...)
+}
