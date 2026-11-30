@@ -203,6 +203,51 @@ size_t matchingOpenDelim(const std::string& text, size_t lineStart, size_t close
 }
 } // namespace
 
+namespace {
+// The `A::B` qualifier that ends just before `pos` (whitespace and line
+// breaks allowed around each `::`, a segment's `#(...)` skipped), leftmost
+// first. Empty when no `::` precedes `pos`; nullopt when one does but what
+// comes before it isn't a qualifier (`f(1)::`, `3::`, a bare `::`).
+std::optional<std::vector<std::string>> qualifierBefore(const std::string& text, size_t pos)
+{
+    auto skipWs = [&](size_t& k) {
+        while (k > 0 && std::isspace(static_cast<unsigned char>(text[k - 1]))) --k;
+    };
+    // `::` ending at k, not the tail of a longer colon run.
+    auto scopeOpAt = [&](size_t k) {
+        return k >= 2 && text[k - 1] == ':' && text[k - 2] == ':' && (k < 3 || text[k - 3] != ':');
+    };
+
+    size_t i = pos;
+    skipWs(i);
+    std::vector<std::string> qualifier;
+    if (!scopeOpAt(i)) return qualifier;
+    while (true) {
+        i -= 2; // over the `::`
+        skipWs(i);
+        if (i > 0 && text[i - 1] == ')') { // `C#(params)::`
+            const size_t open = matchingOpenDelim(text, 0, i - 1, '(', ')');
+            if (open == std::string::npos) return std::nullopt;
+            i = open;
+            skipWs(i);
+            if (i == 0 || text[i - 1] != '#') return std::nullopt;
+            --i;
+            skipWs(i);
+        }
+        const size_t segEnd = i;
+        while (i > 0 && isIdChar(text[i - 1])) --i;
+        if (i == segEnd || std::isdigit(static_cast<unsigned char>(text[i]))) return std::nullopt;
+        qualifier.push_back(text.substr(i, segEnd - i));
+        size_t k = i;
+        skipWs(k);
+        if (!scopeOpAt(k)) break;
+        i = k;
+    }
+    std::reverse(qualifier.begin(), qualifier.end());
+    return qualifier;
+}
+} // namespace
+
 std::optional<DotCompletion> dotCompletionContext(
     const std::string& text, unsigned line, unsigned character)
 {
@@ -275,7 +320,13 @@ std::optional<DotCompletion> dotCompletionContext(
 
         segments.push_back({std::move(name), isCall, indexDepth});
 
-        if (segStart == lineStart || text[segStart - 1] != '.') break; // segment 0 reached
+        if (segStart == lineStart || text[segStart - 1] != '.') { // segment 0 reached
+            // `uvm_factory::get().`, `pkg::cfg.` (plan.md §6.44 S4).
+            auto qualifier = qualifierBefore(text, segStart);
+            if (!qualifier) return std::nullopt;
+            segments.back().qualifier = std::move(*qualifier);
+            break;
+        }
         dotPos = segStart - 1;
     }
 
@@ -293,41 +344,9 @@ std::optional<ScopeCompletion> scopeCompletionContext(
     while (i > 0 && isIdChar(text[i - 1])) --i;
     std::string prefix = text.substr(i, *cursor - i);
 
-    auto skipWs = [&](size_t& k) {
-        while (k > 0 && std::isspace(static_cast<unsigned char>(text[k - 1]))) --k;
-    };
-    // `::` ending at k, not the tail of a longer colon run.
-    auto scopeOpAt = [&](size_t k) {
-        return k >= 2 && text[k - 1] == ':' && text[k - 2] == ':' && (k < 3 || text[k - 3] != ':');
-    };
-
-    skipWs(i);
-    if (!scopeOpAt(i)) return std::nullopt;
-
-    std::vector<std::string> qualifier;
-    while (true) {
-        i -= 2; // over the `::`
-        skipWs(i);
-        if (i > 0 && text[i - 1] == ')') { // `C#(params)::`
-            const size_t open = matchingOpenDelim(text, 0, i - 1, '(', ')');
-            if (open == std::string::npos) return std::nullopt;
-            i = open;
-            skipWs(i);
-            if (i == 0 || text[i - 1] != '#') return std::nullopt;
-            --i;
-            skipWs(i);
-        }
-        const size_t segEnd = i;
-        while (i > 0 && isIdChar(text[i - 1])) --i;
-        if (i == segEnd || std::isdigit(static_cast<unsigned char>(text[i]))) return std::nullopt;
-        qualifier.push_back(text.substr(i, segEnd - i));
-        size_t k = i;
-        skipWs(k);
-        if (!scopeOpAt(k)) break;
-        i = k;
-    }
-    std::reverse(qualifier.begin(), qualifier.end());
-    return ScopeCompletion{std::move(qualifier), std::move(prefix)};
+    auto qualifier = qualifierBefore(text, i);
+    if (!qualifier || qualifier->empty()) return std::nullopt;
+    return ScopeCompletion{std::move(*qualifier), std::move(prefix)};
 }
 
 std::vector<TextOccurrence> findIdentifierOccurrences(

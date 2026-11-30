@@ -7,6 +7,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include "lsp/completion.h"
+#include "lsp/symbol_resolution.h"
 #include "db/database.h"
 #include "db/symbol_database.h"
 #include "db/compilation_controller.h"
@@ -90,6 +91,7 @@ const std::string kSrc =
     "    function static int sc_blife(); return 0; endfunction\n"
     "    extern static function int sc_bext();\n"
     "    local static int sc_blocs;\n"
+    "    static ScBase sc_binst;\n"
     "  endclass\n"
     "  function int ScBase::sc_bext(); return 0; endfunction\n"
     "  class ScDer extends ScBase;\n"
@@ -100,6 +102,7 @@ const std::string kSrc =
     "    endfunction\n"
     "  endclass\n"
     "  int sc_pv;\n"
+    "  ScDer sc_pobj;\n"
     "  typedef enum {SC_A, SC_B} sc_e;\n"
     "endpackage\n"
     "class ScTop;\n"
@@ -304,4 +307,67 @@ TEST_CASE("Scope completion: a trigger character opens :: and member completion 
     l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = x ? x :");
     REQUIRE(l);
     CHECK(has(*l, "sc_pf"));
+}
+
+// ---------------------------------------------------------------------------
+// A `::`-qualified head in a dot chain (plan.md §6.44 S4)
+// ---------------------------------------------------------------------------
+
+TEST_CASE("Dot completion: a ::-qualified call or variable heads the chain",
+          "[completion][scope_completion][qualified_head]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    for (const std::string typed :
+         {"    x = ScBase::sc_get().", "    x = sc_p::ScBase::sc_get().", "    x = ScBase::sc_binst.",
+          "    x = sc_p::ScDer::sc_get().", "    x = sc_p::ScBase::sc_get().sc_get().",
+          "    x = ScBase :: sc_get()."}) {
+        INFO(typed);
+        auto l = labelsAfter(f, "/sc.sv", kSrc, "@m", typed);
+        REQUIRE(l);
+        CHECK(has(*l, "sc_bpub")); // an instance member, through an instance
+        CHECK(has(*l, "randomize"));
+        CHECK_FALSE(has(*l, "sc_bprot"));
+        CHECK_FALSE(has(*l, "sc_pf")); // not the bare-name list
+    }
+
+    auto l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = sc_p::sc_pobj.");
+    REQUIRE(l);
+    CHECK(has(*l, "sc_dpub"));
+    CHECK(has(*l, "sc_bpub"));
+
+    // Triggered by the `.`, too.
+    l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = ScBase::sc_get().", ".");
+    REQUIRE(l);
+    CHECK(has(*l, "sc_bpub"));
+}
+
+TEST_CASE("Dot completion: a qualified head that names nothing gives nothing",
+          "[completion][scope_completion][qualified_head]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = ScBase::no_such().", "."));
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = no_pkg::sc_get().", "."));
+    // sc_pf is a bare name in sc_m, but ScBase has no sc_pf: not the bare one.
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = ScBase::sc_pf().", "."));
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = f(1)::sc_get().", "."));
+}
+
+TEST_CASE("Resolution: a member after a ::-qualified head resolves exactly",
+          "[completion][scope_completion][qualified_head]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    const std::string marker = "                // @m";
+    std::string doc = kSrc;
+    const std::string typed = "    x = sc_p::ScBase::sc_get().sc_bpub;";
+    doc.replace(doc.find(marker), marker.size(), typed);
+    const auto line = static_cast<unsigned>(
+        std::count(doc.begin(), doc.begin() + doc.find(typed), '\n'));
+    auto r = resolveSymbolAt(f.sdb, "/sc.sv", doc, line, static_cast<unsigned>(typed.find("sc_bpub")));
+    REQUIRE(r);
+    CHECK(r->exact);
+    CHECK(r->row.name == "sc_bpub");
+    CHECK(r->row.scope == "sc_p::ScBase");
 }

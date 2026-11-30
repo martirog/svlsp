@@ -9684,7 +9684,7 @@ perf-check` small / uvm no regression; ibex rebuilt and diffed as above.
 
 ### 6.44 Completion After `::` (`pkg::`, `Class::`, `uvm_factory::get().`)
 
-**Status:** S1-S3 done 2026-11-30 (see each step's "outcome"); S4-S6 planned. Asked for by the user: "is completion for
+**Status:** S1-S4 done 2026-11-30 (see each step's "outcome"); S5-S6 planned. Asked for by the user: "is completion for
 static variables, functions or package scope supported, aka
 `uvm_factory::get()` or `pkg_a::helper()`". It isn't. Decisions taken
 2026-11-30 (the user took the recommendations, with S5 and S6 required, not
@@ -9890,6 +9890,24 @@ suite stays green.
   Check `test_references_uvm` on the corpus.
 - A call whose return type is a class type parameter
   (`C::type_id::create(...).`) is S6.
+
+*S4 outcome (2026-11-30):* done.
+- `ChainSegment::qualifier` (segment 0 only). `dotCompletionContext`
+  reads it with `qualifierBefore` (`symbol_utils.cpp`), the reader
+  `scopeCompletionContext` now shares. A `::` before segment 0 that isn't
+  a readable qualifier (`f(1)::g().`) fails closed.
+- `Resolver::receiverType`: a qualified segment 0 resolves through
+  `resolveQualifierScope` + `memberInScope` (Callable for a call, Value
+  otherwise), never `lookupBare`. A name the scope lacks gives nullopt even
+  when a same-named bare one is visible.
+- Through the shared paths, hover / definition / references / rename on
+  `C::f().m` are exact now, and so are dotted signature help
+  (`uvm_factory::get().print(`) and `pkg::C::inst = new`.
+- Tests: unit +4 (`dotCompletionContext` with a qualifier; completion
+  through `C::f().`, `pkg::C::f().f().`, `C::inst.`, `pkg::v.`, with a
+  trigger; nothing for a qualified head that names nothing; exact
+  resolution). Unit 1341/1341, Emacs 360/360. The corpus
+  (`test_references_uvm` counts) runs once after S6.
 
 **S5 -- out-of-block bodies** (required; the user, 2026-11-30). The UVM
 style keeps prototypes in the class and bodies after it:

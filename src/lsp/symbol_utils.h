@@ -67,6 +67,9 @@ struct ChainSegment {
     std::string name;
     bool        isCall;
     int         indexDepth = 0;
+    // Segment 0 only: the `A::B` it is written under (`uvm_factory::get()`,
+    // `pkg::cfg`; plan.md §6.44 S4), leftmost first. Empty for a bare name.
+    std::vector<std::string> qualifier{};
 };
 
 // A dot/member-access completion context: `segments` is the chain of
@@ -107,7 +110,9 @@ struct DotCompletion {
 // a preceding '.' to decide whether to continue the chain leftward or stop
 // (segment 0 reached). Whitespace before a call's own '(' is tolerated;
 // whitespace around the chain's '.'s is not (matches this function's
-// pre-existing convention).
+// pre-existing convention). Segment 0 may be `::`-qualified
+// (ChainSegment::qualifier, read as scopeCompletionContext reads one); a
+// `::` before it that isn't a readable qualifier fails closed.
 std::optional<DotCompletion> dotCompletionContext(
     const std::string& text, unsigned line, unsigned character);
 

@@ -672,7 +672,16 @@ std::optional<ReceiverType> Resolver::receiverType(const std::vector<ChainSegmen
     if (segs.empty()) return std::nullopt;
     const auto& first = segs[0];
     ReceiverType type;
-    if (!first.isCall && first.indexDepth == 0 && first.name == "this") {
+    if (!first.qualifier.empty()) {
+        // `uvm_factory::get().`, `pkg::cfg.` (plan.md §6.44 S4): the member
+        // of the scope the qualifier names, as `A::B::name` resolves.
+        auto scope = resolveQualifierScope(first.qualifier, m_path, at);
+        if (!scope) return std::nullopt;
+        auto row = memberInScope(*scope, first.name,
+                                 first.isCall ? KindFilter::Callable : KindFilter::Value);
+        if (!row) return std::nullopt;
+        type = typeOfRow(*row, first.indexDepth);
+    } else if (!first.isCall && first.indexDepth == 0 && first.name == "this") {
         type.owner = enclosingClassRow(at);
     } else if (!first.isCall && first.indexDepth == 0 && first.name == "$root") {
         type.builtin = "$root";

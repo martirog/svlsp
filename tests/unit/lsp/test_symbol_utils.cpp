@@ -553,3 +553,28 @@ TEST_CASE("scopeCompletionContext: a single colon or a bare :: is not a scope co
     CHECK_FALSE(scopeCompletionContext("foo.ba", 0, 6).has_value());
     CHECK_FALSE(scopeCompletionContext("f(1)::x", 0, 7).has_value()); // a call, not C#(...)
 }
+
+TEST_CASE("dotCompletionContext: a ::-qualified segment 0 records its qualifier (plan.md §6.44 S4)",
+          "[symbol_utils][qualified_head]")
+{
+    auto ctx = dotCompletionContext("x = uvm_factory::get().cr", 0, 25);
+    REQUIRE(ctx.has_value());
+    REQUIRE(ctx->segments.size() == 1);
+    CHECK(ctx->segments[0].name == "get");
+    CHECK(ctx->segments[0].isCall);
+    CHECK(ctx->segments[0].qualifier == std::vector<std::string>{"uvm_factory"});
+    CHECK(ctx->prefix == "cr");
+
+    ctx = dotCompletionContext("p::C#(int)::s.f().", 0, 18);
+    REQUIRE(ctx.has_value());
+    REQUIRE(ctx->segments.size() == 2);
+    CHECK(ctx->segments[0].qualifier == std::vector<std::string>{"p", "C"});
+    CHECK(ctx->segments[1].qualifier.empty());
+
+    ctx = dotCompletionContext("a.b", 0, 3);
+    REQUIRE(ctx.has_value());
+    CHECK(ctx->segments[0].qualifier.empty());
+
+    // A `::` before segment 0 that isn't a qualifier fails closed.
+    CHECK_FALSE(dotCompletionContext("f(1)::g().", 0, 10).has_value());
+}
