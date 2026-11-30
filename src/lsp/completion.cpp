@@ -22,6 +22,7 @@ struct Candidate {
     lsp::CompletionItemKind  kind;
     std::string              detail; // empty = omit item.detail
     std::optional<SymbolRow> row{};  // the DB symbol, for resolve's `data`
+    int                      rank = 0; // lower sorts first, before the score
 };
 
 // One candidate per (name, kind): an extern method's prototype and its
@@ -110,10 +111,20 @@ lsp::TextDocument_CompletionResult buildCompletionItems(
     }
     if (scored.empty()) return nullptr;
 
+    // A rank (plan.md §6.44 S5) groups before the score does, and needs a
+    // sortText even with no prefix: clients sort by label otherwise.
+    const bool ranked = std::any_of(scored.begin(), scored.end(),
+                                    [](const Scored& s) { return s.candidate->rank != 0; });
     if (fuzzyEnabled) {
         std::sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) {
+            if (a.candidate->rank != b.candidate->rank)
+                return a.candidate->rank < b.candidate->rank;
             if (a.score != b.score) return a.score > b.score;
             return a.candidate->name < b.candidate->name;
+        });
+    } else if (ranked) {
+        std::stable_sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) {
+            return a.candidate->rank < b.candidate->rank;
         });
     }
 
@@ -136,7 +147,7 @@ lsp::TextDocument_CompletionResult buildCompletionItems(
             data["scope"] = lsp::json::String(c.row->scope);
             item.data = lsp::json::Value(std::move(data));
         }
-        if (fuzzyEnabled && !prefix.empty()) {
+        if ((fuzzyEnabled && !prefix.empty()) || ranked) {
             // Zero-padded rank so clients that re-sort by sortText (rather
             // than trusting response order) preserve our fuzzy ranking.
             char buf[24];
@@ -218,15 +229,49 @@ std::optional<std::vector<SymbolRow>> accessibleClassMembers(
 //     parameters and enum constants. From inside it (the class itself, a
 //     subclass, a class nested in either), every accessible member:
 //     `Base::method()` calls the base version.
+// The methods an out-of-block body may define (plan.md §6.44 S5; LRM 8.24):
+// `classScope`'s own prototypes (not an ancestor's), Function rows (with
+// `new`) after `function`, Task rows after `task`. A prototype is a leaf row
+// (endLine 0: extern, pure virtual, `extern function new`); a name with no
+// prototype is defined in the class and can't be defined again. A name with
+// no body row yet ranks first, the rest after it: a body may be in a file
+// not compiled yet, so none are hidden. Pure virtual prototypes can't be
+// told from extern ones and are offered too.
+std::vector<Candidate> candidatesForOutOfBlockBody(SymbolDatabase& db,
+                                                   const std::string& classScope,
+                                                   const std::string& keyword)
+{
+    const std::string kind = keyword == "task" ? "Task" : "Function";
+    std::vector<SymbolRow> prototypes;
+    std::unordered_set<std::string> bodies;
+    for (auto& row : db.findSymbolsInScope(classScope)) {
+        if (row.kind != kind) continue;
+        if (row.endLine == 0) prototypes.push_back(std::move(row));
+        else bodies.insert(row.name);
+    }
+    std::vector<Candidate> out;
+    std::unordered_set<std::string> seen;
+    for (auto& row : prototypes) {
+        if (!seen.insert(row.name).second) continue;
+        const int rank = bodies.count(row.name) ? 1 : 0;
+        std::string name = row.name;
+        out.push_back({std::move(name), completionKindFor(row), displayDetail(row), row, rank});
+    }
+    return out;
+}
+
 std::optional<std::vector<Candidate>> candidatesForQualifier(
     SymbolDatabase& db, const std::string& path, const std::string& docText,
-    const std::vector<std::string>& qualifier, SrcPos at)
+    const std::vector<std::string>& qualifier, SrcPos at, const std::string& outOfBlock)
 {
     if (qualifier.size() == 1 && qualifier[0] == "std")
         return candidatesFromMethods(STD_PACKAGE_ITEMS);
 
     const auto q = resolveQualifier(db, path, docText, qualifier, at);
     if (!q) return std::nullopt;
+
+    if (q->isClass && !outOfBlock.empty())
+        return candidatesForOutOfBlockBody(db, q->scope, outOfBlock);
 
     if (q->isClass) {
         std::unordered_set<std::string> seenNames;
@@ -362,7 +407,8 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
         wordBeforePosition(docText, params.position.line, params.position.character);
 
     if (auto sc = scopeCompletionContext(docText, params.position.line, params.position.character)) {
-        auto candidates = candidatesForQualifier(db, path, docText, sc->qualifier, at);
+        auto candidates =
+            candidatesForQualifier(db, path, docText, sc->qualifier, at, sc->outOfBlock);
         if (!candidates) return nullptr;
         return buildCompletionItems(*candidates, prefix, fuzzyEnabled);
     }

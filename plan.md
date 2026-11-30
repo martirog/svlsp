@@ -9684,7 +9684,7 @@ perf-check` small / uvm no regression; ibex rebuilt and diffed as above.
 
 ### 6.44 Completion After `::` (`pkg::`, `Class::`, `uvm_factory::get().`)
 
-**Status:** S1-S4 done 2026-11-30 (see each step's "outcome"); S5-S6 planned. Asked for by the user: "is completion for
+**Status:** S1-S5 done 2026-11-30 (see each step's "outcome"); S6 planned. Asked for by the user: "is completion for
 static variables, functions or package scope supported, aka
 `uvm_factory::get()` or `pkg_a::helper()`". It isn't. Decisions taken
 2026-11-30 (the user took the recommendations, with S5 and S6 required, not
@@ -9932,6 +9932,27 @@ style keeps prototypes in the class and bodies after it:
 - After the name is chosen nothing else changes: hover/definition there
   already resolve to the prototype.
 - No `static` filter here (S2's rule is for references, not definitions).
+
+*S5 outcome (2026-11-30):* done.
+- `outOfBlockKeywordBefore` (`symbol_utils`) reads backwards from where
+  the qualifier starts, over at most 16 tokens: identifiers (qualifiers,
+  keyword types, a type name), `::`, `#(...)`, packed `[...]`, until it
+  finds `function` / `task`. Any other character (`=`, `;`, `(`) means a
+  statement, not a header. `ScopeCompletion::outOfBlock` carries the
+  keyword.
+- `candidatesForOutOfBlockBody` (`completion.cpp`): the class's own
+  prototypes, meaning leaf rows (endLine 0) of kind Function (with `new`)
+  after `function`, or Task after `task`. A name with only a body row is
+  defined in the class and isn't offered. A prototype with no body row yet
+  ranks first.
+- `Candidate::rank`: sorts before the fuzzy score, and gets a `sortText`
+  even with an empty prefix (clients sort by label otherwise).
+- Not distinguished: a `pure virtual` prototype looks like an `extern` one
+  (both leaf rows) and is offered. Telling them apart needs a recorded
+  flag; not worth a schema change unless it shows up as noise.
+- Tests: unit +4 (the header detector; function/task/subclass/packaged
+  class lists and order; a statement's `C::` isn't a header). Unit
+  1345/1345, Emacs 360/360.
 
 **S6 -- a class type parameter as a return or member type: `C::type_id::
 create(...)`** (required; the user, 2026-11-30: "a common pattern and needs

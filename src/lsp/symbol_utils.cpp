@@ -208,7 +208,8 @@ namespace {
 // breaks allowed around each `::`, a segment's `#(...)` skipped), leftmost
 // first. Empty when no `::` precedes `pos`; nullopt when one does but what
 // comes before it isn't a qualifier (`f(1)::`, `3::`, a bare `::`).
-std::optional<std::vector<std::string>> qualifierBefore(const std::string& text, size_t pos)
+std::optional<std::vector<std::string>> qualifierBefore(const std::string& text, size_t pos,
+                                                        size_t* start = nullptr)
 {
     auto skipWs = [&](size_t& k) {
         while (k > 0 && std::isspace(static_cast<unsigned char>(text[k - 1]))) --k;
@@ -244,6 +245,7 @@ std::optional<std::vector<std::string>> qualifierBefore(const std::string& text,
         i = k;
     }
     std::reverse(qualifier.begin(), qualifier.end());
+    if (start) *start = i;
     return qualifier;
 }
 } // namespace
@@ -344,9 +346,49 @@ std::optional<ScopeCompletion> scopeCompletionContext(
     while (i > 0 && isIdChar(text[i - 1])) --i;
     std::string prefix = text.substr(i, *cursor - i);
 
-    auto qualifier = qualifierBefore(text, i);
+    size_t start = 0;
+    auto qualifier = qualifierBefore(text, i, &start);
     if (!qualifier || qualifier->empty()) return std::nullopt;
-    return ScopeCompletion{std::move(*qualifier), std::move(prefix)};
+    return ScopeCompletion{std::move(*qualifier), std::move(prefix),
+                           outOfBlockKeywordBefore(text, start)};
+}
+
+std::string outOfBlockKeywordBefore(const std::string& text, size_t pos)
+{
+    auto skipWs = [&](size_t& k) {
+        while (k > 0 && std::isspace(static_cast<unsigned char>(text[k - 1]))) --k;
+    };
+    size_t i = pos;
+    // A return type is a few tokens at most (`logic signed [7:0]`,
+    // `pkg::C#(T)::t`, `automatic`); anything longer isn't a header.
+    for (int tokens = 0; tokens < 16; ++tokens) {
+        skipWs(i);
+        if (i == 0) return "";
+        const char c = text[i - 1];
+        if (c == ']') { // packed dimensions
+            const size_t open = matchingOpenDelim(text, 0, i - 1, '[', ']');
+            if (open == std::string::npos) return "";
+            i = open;
+        } else if (c == ')') { // a return type's `#(...)`
+            const size_t open = matchingOpenDelim(text, 0, i - 1, '(', ')');
+            if (open == std::string::npos) return "";
+            i = open;
+            skipWs(i);
+            if (i == 0 || text[i - 1] != '#') return "";
+            --i;
+        } else if (c == ':') { // a qualified return type, `pkg::t`
+            if (i < 2 || text[i - 2] != ':') return "";
+            i -= 2;
+        } else if (isIdChar(c)) {
+            const size_t end = i;
+            while (i > 0 && isIdChar(text[i - 1])) --i;
+            const std::string word = text.substr(i, end - i);
+            if (word == "function" || word == "task") return word;
+        } else {
+            return "";
+        }
+    }
+    return "";
 }
 
 std::vector<TextOccurrence> findIdentifierOccurrences(

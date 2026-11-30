@@ -578,3 +578,24 @@ TEST_CASE("dotCompletionContext: a ::-qualified segment 0 records its qualifier 
     // A `::` before segment 0 that isn't a qualifier fails closed.
     CHECK_FALSE(dotCompletionContext("f(1)::g().", 0, 10).has_value());
 }
+
+TEST_CASE("scopeCompletionContext: an out-of-block method header (plan.md §6.44 S5)",
+          "[symbol_utils][out_of_block]")
+{
+    auto header = [](const std::string& text) {
+        auto ctx = scopeCompletionContext(text, 0, static_cast<unsigned>(text.size()));
+        REQUIRE(ctx.has_value());
+        return ctx->outOfBlock;
+    };
+    CHECK(header("function void C::") == "function");
+    CHECK(header("function C::n") == "function");
+    CHECK(header("static function automatic logic signed [7:0] C::") == "function");
+    CHECK(header("function pkg::T#(int, 2) C::") == "function");
+    CHECK(header("function C::D::") == "function");
+    CHECK(header("task C::") == "task");
+    CHECK(header("task automatic C::") == "task");
+    CHECK(header("x = C::").empty());
+    CHECK(header("function int f(); return C::").empty());
+    CHECK(header("function void f(); C::").empty());
+    CHECK(header("foo(C::").empty());
+}

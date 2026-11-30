@@ -123,6 +123,9 @@ std::optional<DotCompletion> dotCompletionContext(
 struct ScopeCompletion {
     std::vector<std::string> qualifier;
     std::string              prefix;
+    // "function" / "task" when the qualifier is an out-of-block method
+    // header's (`function void C::|`, plan.md §6.44 S5), else "".
+    std::string              outOfBlock{};
 };
 
 // Detects `pkg::he|`, `C::|`, `pkg::C#(int)::|`, `$unit::|` at (line,
@@ -131,6 +134,14 @@ struct ScopeCompletion {
 // notably a single `:` (`a ? b : c`, `begin : lbl`, `[3:0]`).
 std::optional<ScopeCompletion> scopeCompletionContext(
     const std::string& text, unsigned line, unsigned character);
+
+// "function" or "task" when the text before offset `pos` (where a method
+// name's `C::` qualifier starts) is an out-of-block method header's start:
+// that keyword, then optional qualifiers (`static`, `automatic`, `virtual`)
+// and a return type (keywords, a possibly `::`-qualified or `#(...)`-
+// specialized type name, packed dimensions). "" otherwise -- a statement
+// (`x = C::`, `return C::`) is never a header.
+std::string outOfBlockKeywordBefore(const std::string& text, size_t pos);
 
 // Inverse of a position->offset conversion (each LSP feature provider that
 // needs one keeps its own local `toOffset`, e.g. signature_help.cpp): converts

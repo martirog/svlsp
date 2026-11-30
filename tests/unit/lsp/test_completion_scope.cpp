@@ -118,7 +118,20 @@ const std::string kSrc =
     "  initial begin\n"
     "                // @m\n"
     "  end\n"
-    "endmodule\n";
+    "endmodule\n"
+    "virtual class ScOob;\n"
+    "  extern function void oob_a();\n"
+    "  extern function void oob_b();\n"
+    "  extern task oob_t();\n"
+    "  extern function new();\n"
+    "  function void oob_in(); endfunction\n"
+    "  pure virtual function void oob_pv();\n"
+    "endclass\n"
+    "function void ScOob::oob_b(); endfunction\n"
+    "class ScOobD extends ScOob;\n"
+    "  extern function void oob_d();\n"
+    "endclass\n"
+    "                // @top\n";
 
 } // namespace
 
@@ -370,4 +383,73 @@ TEST_CASE("Resolution: a member after a ::-qualified head resolves exactly",
     CHECK(r->exact);
     CHECK(r->row.name == "sc_bpub");
     CHECK(r->row.scope == "sc_p::ScBase");
+}
+
+// ---------------------------------------------------------------------------
+// Out-of-block method bodies (plan.md §6.44 S5)
+// ---------------------------------------------------------------------------
+
+namespace {
+long indexOf(const std::vector<std::string>& labels, const std::string& name)
+{
+    auto it = std::find(labels.begin(), labels.end(), name);
+    return it == labels.end() ? -1 : static_cast<long>(it - labels.begin());
+}
+} // namespace
+
+TEST_CASE("Out-of-block body: function C:: offers C's own function prototypes, bodiless first",
+          "[completion][scope_completion][out_of_block]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    for (const std::string typed :
+         {"function void ScOob::", "function automatic void ScOob::", "function ScOob::",
+          "function logic signed [7:0]\n  ScOob::", "function sc_p::ScBase ScOob::"}) {
+        INFO(typed);
+        auto l = labelsAfter(f, "/sc.sv", kSrc, "@top", typed);
+        REQUIRE(l);
+        CHECK(has(*l, "oob_a"));
+        CHECK(has(*l, "oob_b"));
+        CHECK(has(*l, "new"));
+        CHECK(has(*l, "oob_pv")); // can't be told from extern; offered
+        CHECK_FALSE(has(*l, "oob_t"));  // a task
+        CHECK_FALSE(has(*l, "oob_in")); // defined in the class
+        CHECK_FALSE(has(*l, "oob_d"));  // a subclass's
+        // oob_b already has a body: after the bodiless ones.
+        CHECK(indexOf(*l, "oob_a") < indexOf(*l, "oob_b"));
+        CHECK(indexOf(*l, "new") < indexOf(*l, "oob_b"));
+    }
+}
+
+TEST_CASE("Out-of-block body: task C:: offers tasks; a subclass offers its own only",
+          "[completion][scope_completion][out_of_block]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    auto l = labelsAfter(f, "/sc.sv", kSrc, "@top", "task ScOob::");
+    REQUIRE(l);
+    CHECK(*l == std::vector<std::string>{"oob_t"});
+
+    l = labelsAfter(f, "/sc.sv", kSrc, "@top", "function void ScOobD::");
+    REQUIRE(l);
+    CHECK(*l == std::vector<std::string>{"oob_d"});
+
+    // A packaged class, a static extern prototype with its body written.
+    l = labelsAfter(f, "/sc.sv", kSrc, "@top", "function int sc_p::ScBase::", ":");
+    REQUIRE(l);
+    CHECK(has(*l, "sc_bext"));
+    CHECK_FALSE(has(*l, "sc_get"));
+}
+
+TEST_CASE("Out-of-block body: a statement's C:: is not a header",
+          "[completion][scope_completion][out_of_block]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    // In sc_m: ScOob:: from outside its hierarchy, the S2 rule (no statics
+    // here, so nothing).
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = ScOob::"));
+    auto l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = sc_p::ScBase::");
+    REQUIRE(l);
+    CHECK(has(*l, "sc_get"));
 }
