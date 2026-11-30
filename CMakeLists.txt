@@ -353,6 +353,7 @@ add_executable(unit_tests
     tests/unit/db/test_include_diagnostics.cpp
     tests/unit/db/test_preinclude.cpp
     tests/unit/db/test_db_lock.cpp
+    tests/unit/db/test_macro_scope.cpp
 )
 target_compile_definitions(unit_tests PRIVATE
     SV_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"

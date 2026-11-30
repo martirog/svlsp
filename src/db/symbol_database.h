@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <map>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -487,6 +488,18 @@ public:
     // A unit's stored check inputs (unit_checks): replaced per kind; "" data
     // deletes the row.
     void replaceUnitChecks(int64_t fileId, const std::string& kind, const std::string& data);
+    // A unit's macro reads (plan.md §6.43): name -> what it found ("" = none).
+    void replaceMacroReads(int64_t fileId, const std::map<std::string, MacroRead>& reads);
+    std::map<std::string, std::string> macroReadsOf(int64_t fileId) const;
+    // Where the `define of `name` that `path`'s compile inherited is: the
+    // file and 1-based line, from the reads of `path`'s own unit, or of the
+    // unit it is `include'd in. nullopt when the compile didn't inherit it.
+    std::optional<std::pair<std::string, int>> inheritedMacroAt(const std::string& path,
+                                                               const std::string& name) const;
+    // The units that read any of `names` (all units with reads when `all`),
+    // by path, sorted.
+    std::vector<std::string> unitsReadingMacros(const std::vector<std::string>& names,
+                                                bool all = false) const;
     // Every unit with stored check inputs, by primary path, sorted by path.
     std::vector<std::string> unitsWithChecks() const;
     // `fileId`'s stored `kind` data, "" if none.

@@ -185,6 +185,12 @@ std::optional<LanguageServer::CompileOutcome> LanguageServer::compileCurrent(
                                                    &refreshedFiles,
                                                    /*deferRefresh=*/loadOf() != nullptr);
     if (!job->cached) ++m_commitGeneration;
+    // The files after this one that read a macro whose meaning this commit
+    // changed (plan.md §6.43): queued like a save's includers, but not
+    // forced -- each recompiles only when what it read changed.
+    for (const auto& dep : m_compiler.takeMacroDependents())
+        if (dep != path) enqueueCompile(dep, CompileQueue::kRest, /*force=*/false,
+                                        /*openOnly=*/false);
     if (ProjectLoad* load = loadOf()) {
         ProjectRefresher::unitCompiled(load->progress, load->plan, path, declarationsBefore,
                                        m_symbolDb);

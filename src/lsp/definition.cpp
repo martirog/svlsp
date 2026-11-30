@@ -10,7 +10,7 @@ lsp::TextDocument_DefinitionResult DefinitionProvider::getDefinition(
     // A macro name lands on its `define, never on a same-named symbol.
     if (auto at = macroNameAt(docText, params.position.line, params.position.character)) {
         const auto macro =
-            pickMacro(db.findMacros(at->name), curPath, static_cast<int>(at->line) + 1);
+            pickMacro(db, at->name, curPath, static_cast<int>(at->line) + 1);
         if (!macro) return nullptr;
         lsp::Location loc;
         loc.uri   = clientUri(macro->filePath);

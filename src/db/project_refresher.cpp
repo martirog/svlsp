@@ -144,6 +144,22 @@ ProjectRefresher::Plan ProjectRefresher::plan(const std::string& projectKey,
         if (!contains(p.remove, file)) p.remove.push_back(file);
     std::sort(p.remove.begin(), p.remove.end());
 
+    // Whoever read a macro a removed unit defined or undefined compiles
+    // again: the macros the files after it start from change (plan.md
+    // §6.43). (A reordering shows in their reads; a removal must be told.)
+    for (const auto& file : p.remove) {
+        const int64_t fid = sdb.fileIdFor(file);
+        if (fid < 0) continue;
+        bool all = false;
+        const auto names =
+            CompilationController::macroEffectNames(sdb.unitChecks(fid, "macro_effect"), all);
+        if (names.empty() && !all) continue;
+        for (const auto& reader : sdb.unitsReadingMacros(names, all)) {
+            if (contains(p.remove, reader) || !listed.count(reader)) continue;
+            schedule(reader, "config");
+        }
+    }
+
     // Whoever included a removed file compiles again, even if what it read
     // can't tell: the file may still be on disk (dropped from the config,
     // now only `include'd).
@@ -263,11 +279,36 @@ ProjectRefresher::Result ProjectRefresher::finish(Progress&& pr, const Plan& pla
     return r;
 }
 
-ProjectRefresher::Result ProjectRefresher::apply(const Plan& plan, const ProjectConfig& config,
+ProjectRefresher::Result ProjectRefresher::apply(const Plan& planIn, const ProjectConfig& config,
                                                  CompilationController& controller,
                                                  SymbolDatabase& sdb, int jobs)
 {
+    // The plan grows by the units a commit's macros make stale (plan.md
+    // §6.43): each later in the config's order than the unit committed.
+    Plan plan = planIn;
     auto pr = begin(plan, sdb);
+    std::unordered_map<std::string, size_t> position;  // in the config's list
+    for (size_t i = 0; i < config.files.size(); ++i) position.emplace(config.files[i], i);
+    size_t next = 0;
+    auto addDependents = [&](const std::string& committed) {
+        const auto at = position.find(committed);
+        for (const auto& dep : controller.takeMacroDependents()) {
+            const auto dp = position.find(dep);
+            if (at == position.end() || dp == position.end() || dp->second <= at->second) continue;
+            if (std::find(plan.compile.begin() + static_cast<long>(next), plan.compile.end(), dep) !=
+                plan.compile.end())
+                continue;
+            // Before the first later one still to compile.
+            size_t k = next;
+            while (k < plan.compile.size()) {
+                const auto kp = position.find(plan.compile[k]);
+                if (kp == position.end() || kp->second > dp->second) break;
+                ++k;
+            }
+            plan.compile.insert(plan.compile.begin() + static_cast<long>(k), dep);
+            plan.origins.insert(plan.origins.begin() + static_cast<long>(k), "config");
+        }
+    };
 
     // Up to `jobs` units in flight: prepared here, in plan order, and
     // parsed on another thread; committed here, in the same order.
@@ -277,7 +318,6 @@ ProjectRefresher::Result ProjectRefresher::apply(const Plan& plan, const Project
         std::optional<std::future<CompilationController::Parsed>> parse; // none: cached
     };
     std::deque<InFlight> window;
-    size_t next = 0;
     const size_t width = static_cast<size_t>(std::max(1, jobs));
     auto fill = [&] {
         while (window.size() < width && next < plan.compile.size()) {
@@ -317,6 +357,7 @@ ProjectRefresher::Result ProjectRefresher::apply(const Plan& plan, const Project
                     controller.commit(controller.parse(std::move(job)), nullptr, nullptr,
                                       /*deferRefresh=*/true);
             }
+            addDependents(f.unit);
         }
         unitCompiled(pr, plan, f.unit, before, sdb);
         fill();

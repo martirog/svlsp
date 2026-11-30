@@ -6,7 +6,9 @@
 #include "compiler/sv_tree_walker.h"
 #include <functional>
 #include <iosfwd>
+#include <map>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 #include <string>
 #include <vector>
@@ -87,6 +89,11 @@ public:
         // What the result depends on besides the files' contents: the
         // config and include context (plan.md §6.34 S1).
         std::string inputsKey{};
+        // A file of the config's list (plan.md §6.43): it starts from the
+        // macros the files before it left, and `inputsKey` is `baseKey` plus
+        // what its last compile read of them, as they are now.
+        bool macroOrder{false};
+        std::string baseKey{};
     };
     struct Parsed {
         std::string path;
@@ -102,6 +109,9 @@ public:
         // What the parse logged, when it was asked to buffer it (a parse on
         // another thread, plan.md §6.34 S8); commit() writes it.
         std::string bufferedLog{};
+        bool macroOrder{false}; // as Prepared's
+        std::string baseKey{};
+        std::optional<MacroScopeResult> macroScope{}; // with macroOrder
     };
     Prepared prepare(const std::string& path, const std::string& text,
                      const ProjectConfig* config = nullptr, bool forceRecompile = false);
@@ -127,6 +137,22 @@ public:
                                    std::vector<std::string>* includedFiles = nullptr,
                                    std::vector<std::string>* refreshedFiles = nullptr,
                                    bool deferRefresh = false);
+
+    // The units to re-check after commits that changed what a unit leaves
+    // of the macros (plan.md §6.43): the units that read a name whose
+    // meaning changed. Each is up to date unless what it read changed;
+    // compiling it (a cache check first) settles that. Cleared by the call.
+    std::vector<std::string> takeMacroDependents();
+    // The names a stored macro effect (unit_checks 'macro_effect') defines or
+    // undefines; `all` for an `undefineall`.
+    static std::vector<std::string> macroEffectNames(const std::string& stored, bool& all);
+
+    // The macros `path`, a file of `config`'s list, starts from (plan.md
+    // §6.43): the config's defines, then what each file before it left, in
+    // order -- without those `path` defines itself. nullopt for a file not
+    // in the list.
+    std::optional<std::map<std::string, MacroRecord>> inheritedMacros(
+        const std::string& path, const ProjectConfig* config) const;
 
     // Re-checks, once, the other files' 'reference' / 'import' warnings that
     // the deferred commits since the last call can clear; their files go to
@@ -238,6 +264,21 @@ private:
     std::string inputsKeyFor(const std::string& path, const ProjectConfig* config,
                              std::optional<IncludeSiteRow>* context,
                              std::vector<MacroRow>* contextMacros) const;
+    // inputsKeyFor's parts (plan.md §6.43): the key without the macro reads,
+    // whether `path` is compiled in the config's order, and the macros it
+    // inherits then.
+    struct KeyParts {
+        std::string base;
+        bool macroOrder{false};
+        std::map<std::string, MacroRecord> inherited;
+    };
+    KeyParts keyParts(const std::string& path, const ProjectConfig* config,
+                      std::optional<IncludeSiteRow>* context,
+                      std::vector<MacroRow>* contextMacros) const;
+    // What each unit's commit left of the macros (unit_checks 'macro_effect'),
+    // parsed, by file id; dropped when the unit commits again.
+    mutable std::unordered_map<int64_t, MacroEffect> m_effects;
+    std::vector<std::string> m_macroDependents;
     // The names a commit declared, whose warnings elsewhere it may clear;
     // `all`: every warning (a unit with an `export`).
     struct DeclaredNames {

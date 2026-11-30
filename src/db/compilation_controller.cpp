@@ -13,6 +13,8 @@
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <iterator>
 
 namespace {
 
@@ -438,6 +440,125 @@ bool namesOneOf(const std::unordered_set<std::string>& names, const std::string&
     return names.count(name) > 0;
 }
 
+// --- Macros in compile order (plan.md §6.43) -------------------------------
+// A unit's MacroEffect, stored as unit_checks 'macro_effect': records split
+// by U+001D, fields by U+001F, a list's items by U+001E; a missing default
+// is U+001C. Bodies are one line (continuations are spliced).
+
+std::string serializeEffect(const MacroEffect& e)
+{
+    std::string out = e.clearAll ? "C1" : "C0";
+    for (const auto& d : e.defines) {
+        std::string params, defaults;
+        for (size_t i = 0; i < d.params.size(); ++i) {
+            if (i) { params += '\x1e'; defaults += '\x1e'; }
+            params += d.params[i];
+            defaults += i < d.defaults.size() && d.defaults[i] ? "=" + *d.defaults[i]
+                                                             : std::string("\x1c");
+        }
+        out += '\x1d';
+        out += "D\x1f" + d.name + '\x1f' + (d.isFunctionLike ? "1" : "0") + '\x1f' + params +
+               '\x1f' + defaults + '\x1f' + d.body + '\x1f' + d.file + '\x1f' +
+               std::to_string(d.line) + '\x1f' + std::to_string(d.column);
+    }
+    for (const auto& u : e.undefs) out += "\x1dU\x1f" + u;
+    return out;
+}
+
+MacroEffect parseEffect(const std::string& data)
+{
+    MacroEffect e;
+    if (data.empty()) return e;
+    for (const auto& rec : splitOn(data, '\x1d')) {
+        if (rec == "C1") { e.clearAll = true; continue; }
+        if (rec.empty() || rec[0] == 'C') continue;
+        const auto f = splitOn(rec, '\x1f');
+        if (f[0] == "U" && f.size() >= 2) {
+            e.undefs.push_back(f[1]);
+        } else if (f[0] == "D" && f.size() >= 9) {
+            MacroRecord m{f[1], f[5], toInt(f[7])};
+            m.column = toInt(f[8]);
+            m.file = f[6];
+            m.isFunctionLike = f[2] == "1";
+            if (!f[3].empty() || m.isFunctionLike) {
+                if (!f[3].empty()) m.params = splitOn(f[3], '\x1e');
+                const auto defs = f[4].empty() ? std::vector<std::string>{} : splitOn(f[4], '\x1e');
+                for (size_t i = 0; i < m.params.size(); ++i)
+                    m.defaults.push_back(i < defs.size() && !defs[i].empty() && defs[i][0] == '='
+                                             ? std::optional<std::string>(defs[i].substr(1))
+                                             : std::nullopt);
+            }
+            e.defines.push_back(std::move(m));
+        }
+    }
+    return e;
+}
+
+void applyEffect(std::map<std::string, MacroRecord>& macros, const MacroEffect& e)
+{
+    if (e.clearAll) macros.clear();
+    for (const auto& u : e.undefs) macros.erase(u);
+    for (const auto& d : e.defines) macros[d.name] = d;
+}
+
+// What `name` means among `macros`, as a macro read records it.
+std::string macroAnswer(const std::map<std::string, MacroRecord>& macros, const std::string& name)
+{
+    const auto it = macros.find(name);
+    return it == macros.end() ? std::string{} : macroFingerprint(it->second);
+}
+
+// The part of an inputs key a unit's macro reads make: each name and what
+// it means (as read then, or as the macros are now).
+std::string readsKey(const std::map<std::string, std::string>& reads)
+{
+    std::string key = "|macro-reads";
+    for (const auto& [name, seen] : reads) {
+        addField(key, name);
+        addField(key, seen);
+    }
+    return key;
+}
+
+std::string readsKey(const std::map<std::string, MacroRead>& reads)
+{
+    std::map<std::string, std::string> seen;
+    for (const auto& [name, r] : reads) seen.emplace(name, r.seen);
+    return readsKey(seen);
+}
+
+// The names whose meaning differs between two effects (all: an
+// `undefineall came or went).
+std::vector<std::string> changedMacroNames(const MacroEffect& a, const MacroEffect& b, bool& all)
+{
+    all = a.clearAll != b.clearAll;
+    std::map<std::string, std::string> ma, mb;  // name -> fingerprint, "-" = undefined
+    for (const auto& d : a.defines) ma[d.name] = macroFingerprint(d);
+    for (const auto& u : a.undefs) ma[u] = "-";
+    for (const auto& d : b.defines) mb[d.name] = macroFingerprint(d);
+    for (const auto& u : b.undefs) mb[u] = "-";
+    std::vector<std::string> names;
+    for (const auto& [n, v] : ma) {
+        const auto it = mb.find(n);
+        if (it == mb.end() || it->second != v) names.push_back(n);
+    }
+    for (const auto& [n, v] : mb)
+        if (!ma.count(n)) names.push_back(n);
+    return names;
+}
+
+// `path`'s position in `config`'s file list.
+std::optional<size_t> listPosition(const ProjectConfig* config, const std::string& path)
+{
+    if (!config) return std::nullopt;
+    for (size_t i = 0; i < config->files.size(); ++i)
+        if (config->files[i] == path) return i;
+    const std::string norm = std::filesystem::path(path).lexically_normal().string();
+    for (size_t i = 0; i < config->files.size(); ++i)
+        if (std::filesystem::path(config->files[i]).lexically_normal().string() == norm) return i;
+    return std::nullopt;
+}
+
 } // namespace
 
 CompilationController::CompilationController(SymbolDatabase& sdb, std::ostream* logStream)
@@ -464,20 +585,88 @@ std::string CompilationController::configFingerprint(const ProjectConfig* config
                      m_sdb.protectedNotes()));
 }
 
+std::optional<std::map<std::string, MacroRecord>> CompilationController::inheritedMacros(
+    const std::string& path, const ProjectConfig* config) const
+{
+    const auto pos = listPosition(config, path);
+    if (!pos) return std::nullopt;
+    std::map<std::string, MacroRecord> macros;
+    for (const auto& [name, value] : config->defines) macros[name] = MacroRecord{name, value, 0};
+    for (size_t i = 0; i < *pos; ++i) {
+        const int64_t fid = m_sdb.fileIdFor(config->files[i]);
+        if (fid < 0) continue;
+        auto it = m_effects.find(fid);
+        if (it == m_effects.end())
+            it = m_effects.emplace(fid, parseEffect(m_sdb.unitChecks(fid, "macro_effect"))).first;
+        applyEffect(macros, it->second);
+    }
+    // Not what `path` defines itself: its own include guard, defined by an
+    // earlier file that `include'd it, would skip its text.
+    for (auto it = macros.begin(); it != macros.end();)
+        it = it->second.file == path ? macros.erase(it) : std::next(it);
+    return macros;
+}
+
+CompilationController::KeyParts CompilationController::keyParts(
+    const std::string& path, const ProjectConfig* config, std::optional<IncludeSiteRow>* context,
+    std::vector<MacroRow>* contextMacros) const
+{
+    KeyParts parts;
+    auto ctx = m_sdb.includeContextOf(path);
+    std::vector<MacroRow> macros;
+    if (ctx) {
+        // An included file compiled on its own starts where its includer's
+        // unit was at the `include: the macros that unit inherited, then
+        // its own (plan.md §6.43).
+        if (auto inherited = inheritedMacros(ctx->primaryPath, config))
+            for (const auto& [name, m] : *inherited) {
+                if (m.file == path) continue;
+                macros.push_back({m.name, m.line, m.column, m.isFunctionLike, m.params,
+                                  m.defaults, m.file, m.body, ""});
+            }
+        auto own = m_sdb.macrosOfUnit(*ctx, path);
+        macros.insert(macros.end(), std::make_move_iterator(own.begin()),
+                      std::make_move_iterator(own.end()));
+    } else if (auto inherited = inheritedMacros(path, config)) {
+        parts.macroOrder = true;
+        parts.inherited = std::move(*inherited);
+    }
+    parts.base = configKey(config, m_collectDocs, bool(m_calleeResolver), bool(m_typeChecker),
+                           m_sdb.protectedNotes());
+    addContext(parts.base, ctx, macros);
+    if (parts.macroOrder) addField(parts.base, "|macro-order");
+    if (context) *context = std::move(ctx);
+    if (contextMacros) *contextMacros = std::move(macros);
+    return parts;
+}
+
 std::string CompilationController::inputsKeyFor(const std::string& path,
                                                 const ProjectConfig* config,
                                                 std::optional<IncludeSiteRow>* context,
                                                 std::vector<MacroRow>* contextMacros) const
 {
-    auto ctx = m_sdb.includeContextOf(path);
-    std::vector<MacroRow> macros;
-    if (ctx) macros = m_sdb.macrosOfUnit(*ctx, path);
-    std::string key = configKey(config, m_collectDocs, bool(m_calleeResolver), bool(m_typeChecker),
-                     m_sdb.protectedNotes());
-    addContext(key, ctx, macros);
-    if (context) *context = std::move(ctx);
-    if (contextMacros) *contextMacros = std::move(macros);
-    return key;
+    auto parts = keyParts(path, config, context, contextMacros);
+    if (!parts.macroOrder) return parts.base;
+    // What the last compile read of the inherited macros, as they are now.
+    std::map<std::string, std::string> reads;
+    if (const int64_t fid = m_sdb.fileIdFor(path); fid >= 0)
+        for (const auto& [name, seen] : m_sdb.macroReadsOf(fid))
+            reads.emplace(name, macroAnswer(parts.inherited, name));
+    return parts.base + readsKey(reads);
+}
+
+std::vector<std::string> CompilationController::macroEffectNames(const std::string& stored,
+                                                                 bool& all)
+{
+    return changedMacroNames(MacroEffect{}, parseEffect(stored), all);
+}
+
+std::vector<std::string> CompilationController::takeMacroDependents()
+{
+    std::sort(m_macroDependents.begin(), m_macroDependents.end());
+    m_macroDependents.erase(std::unique(m_macroDependents.begin(), m_macroDependents.end()),
+                            m_macroDependents.end());
+    return std::exchange(m_macroDependents, {});
 }
 
 bool CompilationController::isUpToDate(const std::string& path, const ProjectConfig* config) const
@@ -521,7 +710,17 @@ CompilationController::Prepared CompilationController::prepare(const std::string
     // `uvm_component`).
     std::optional<IncludeSiteRow> context;
     std::vector<MacroRow> contextMacros;
-    job.inputsKey = inputsKeyFor(path, config, &context, &contextMacros);
+    auto parts = keyParts(path, config, &context, &contextMacros);
+    job.macroOrder = parts.macroOrder;
+    job.baseKey = parts.base;
+    job.inputsKey = parts.base;
+    if (parts.macroOrder) {
+        std::map<std::string, std::string> reads;
+        if (const int64_t fid = m_sdb.fileIdFor(path); fid >= 0)
+            for (const auto& [name, seen] : m_sdb.macroReadsOf(fid))
+                reads.emplace(name, macroAnswer(parts.inherited, name));
+        job.inputsKey += readsKey(reads);
+    }
 
     // Cache hit: return diagnostics from DB without re-parsing, when every
     // input of the last compile is unchanged (plan.md §6.34 S1): this text,
@@ -544,7 +743,13 @@ CompilationController::Prepared CompilationController::prepare(const std::string
     if (m_log) { *m_log << "[parsed] " << path << "\n"; m_log->flush(); }
 
     // Cache miss: the full pipeline runs in parse().
-    if (config) {
+    if (job.macroOrder) {
+        // The config's defines are among the inherited macros (plan.md §6.43).
+        std::vector<MacroRecord> inherited;
+        inherited.reserve(parts.inherited.size());
+        for (auto& [name, m] : parts.inherited) inherited.push_back(std::move(m));
+        job.preprocessor.inherit(std::move(inherited));
+    } else if (config) {
         for (const auto& [name, value] : config->defines) job.preprocessor.define(name, value);
     }
     if (context) {
@@ -572,7 +777,16 @@ CompilationController::Parsed CompilationController::parseBuffered(Prepared&& jo
 bool CompilationController::parseStillValid(const Parsed& parsed,
                                             const ProjectConfig* config) const
 {
-    return inputsKeyFor(parsed.path, config, nullptr, nullptr) == parsed.inputsKey;
+    if (!parsed.macroOrder)
+        return inputsKeyFor(parsed.path, config, nullptr, nullptr) == parsed.inputsKey;
+    // In order (plan.md §6.43): each inherited macro the parse read still
+    // means what it found.
+    const auto parts = keyParts(parsed.path, config, nullptr, nullptr);
+    if (!parts.macroOrder || parts.base != parsed.baseKey) return false;
+    if (parsed.macroScope)
+        for (const auto& [name, read] : parsed.macroScope->inheritedReads)
+            if (macroAnswer(parts.inherited, name) != read.seen) return false;
+    return true;
 }
 
 CompilationController::Parsed CompilationController::parse(Prepared&& job) const
@@ -608,9 +822,13 @@ CompilationController::Parsed CompilationController::parseTo(Prepared&& job,
                        job.initialScope);
     if (!m_collectDocs)
         for (auto& mac : preprocessed.macros) mac.doc.clear();
-    return {std::move(job.path), std::move(job.text), std::move(job.hash),
-            std::move(preprocessed), std::move(walked), job.checkTypes,
-            std::move(job.inputsKey), std::move(primary)};
+    Parsed parsed{std::move(job.path), std::move(job.text), std::move(job.hash),
+                  std::move(preprocessed), std::move(walked), job.checkTypes,
+                  std::move(job.inputsKey), std::move(primary)};
+    parsed.macroOrder = job.macroOrder;
+    parsed.baseKey = std::move(job.baseKey);
+    parsed.macroScope = job.preprocessor.macroScope();
+    return parsed;
 }
 
 std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
@@ -885,10 +1103,38 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
                               {s.hash, s.size, s.mtimeNs, s.statNs, ""});
         readHashes.emplace_back(s.file, s.hash);
     }
+    // What the unit read of the inherited macros, and what it leaves of
+    // them (plan.md §6.43). The units that read a name whose meaning
+    // changed are re-checked by the caller (takeMacroDependents).
+    {
+        MacroEffect effect;
+        const bool inOrder = parsed.macroOrder && parsed.macroScope;
+        if (inOrder) {
+            effect = parsed.macroScope->effect;
+            for (auto& d : effect.defines)
+                if (d.file.empty()) d.file = path;
+        }
+        const std::string blob = inOrder ? serializeEffect(effect) : std::string{};
+        const std::string oldBlob = m_sdb.unitChecks(fid, "macro_effect");
+        m_sdb.replaceMacroReads(fid, inOrder ? parsed.macroScope->inheritedReads
+                                             : std::map<std::string, MacroRead>{});
+        if (blob != oldBlob) {
+            m_sdb.replaceUnitChecks(fid, "macro_effect", blob);
+            bool all = false;
+            const auto names = changedMacroNames(parseEffect(oldBlob), effect, all);
+            if (all || !names.empty())
+                for (auto& u : m_sdb.unitsReadingMacros(names, all))
+                    if (u != path) m_macroDependents.push_back(std::move(u));
+        }
+        m_effects.erase(fid);
+    }
     auto primaryIdentity = parsed.primary;
+    const std::string fpKey = parsed.macroOrder && parsed.macroScope
+        ? parsed.baseKey + readsKey(parsed.macroScope->inheritedReads)
+        : parsed.inputsKey;
     primaryIdentity.inputsFp = includeFailed(preprocessed)
         ? std::string{}
-        : unitFingerprint(parsed.inputsKey, hash, std::move(readHashes));
+        : unitFingerprint(fpKey, hash, std::move(readHashes));
     m_sdb.setFileIdentity(fid, primaryIdentity);
 
     txn.commit();

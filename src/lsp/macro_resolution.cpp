@@ -92,18 +92,27 @@ std::optional<MacroNameAt> macroNameAt(const std::string& text, unsigned line,
 }
 
 std::optional<MacroRow> pickMacro(const std::vector<MacroRow>& rows, const std::string& curPath,
-                                  int line1)
+                                  int line1,
+                                  const std::optional<std::pair<std::string, int>>& inherited)
 {
-    std::optional<MacroRow> before, other, after;
+    std::optional<MacroRow> before, fromOrder, other, after;
     for (const auto& r : rows) {
         if (r.filePath == curPath) {
             if (r.line <= line1) before = r;
             else if (!after) after = r;
-        } else if (!other) {
-            other = r;
+        } else {
+            if (inherited && r.filePath == inherited->first && r.line == inherited->second)
+                fromOrder = r;
+            if (!other) other = r;
         }
     }
-    return before ? before : other ? other : after;
+    return before ? before : fromOrder ? fromOrder : other ? other : after;
+}
+
+std::optional<MacroRow> pickMacro(const SymbolDatabase& db, const std::string& name,
+                                  const std::string& curPath, int line1)
+{
+    return pickMacro(db.findMacros(name), curPath, line1, db.inheritedMacroAt(curPath, name));
 }
 
 std::string macroSignature(const MacroRow& macro)

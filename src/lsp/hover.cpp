@@ -11,7 +11,7 @@ constexpr size_t kMaxMacroBody = 400;
 lsp::TextDocument_HoverResult macroHover(const MacroNameAt& at, SymbolDatabase& db,
                                          const std::string& curPath)
 {
-    const auto macro = pickMacro(db.findMacros(at.name), curPath, static_cast<int>(at.line) + 1);
+    const auto macro = pickMacro(db, at.name, curPath, static_cast<int>(at.line) + 1);
     if (!macro) return nullptr;
 
     std::string content = "**Macro** `` " + macroSignature(*macro) + " ``";

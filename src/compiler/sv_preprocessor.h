@@ -2,6 +2,7 @@
 #include "compiler/compiler_directive_stripper.h"
 #include "compiler/parse_record.h"
 #include <iosfwd>
+#include <map>
 #include <optional>
 #include <cstdint>
 #include <string>
@@ -19,6 +20,23 @@ struct MacroRecord {
     std::vector<std::optional<std::string>> defaults{};
     std::string doc{};  // cleaned doc comment above/after the `define (plan.md §6.31)
 };
+
+// What a compile leaves behind of the macros (plan.md §6.43): the next file
+// of the project starts from the macros the files before it left defined.
+// Relative to the macros it started with: `clearAll` (an `undefineall), then
+// each `define whose definition is still in effect at the end, and each
+// name it left undefined (`undef).
+struct MacroEffect {
+    bool clearAll{false};
+    std::vector<MacroRecord> defines{};  // sorted by name
+    std::vector<std::string> undefs{};   // sorted
+    bool operator==(const MacroEffect& o) const;
+};
+
+// A definition's identity, for comparing what a name meant at two times
+// (plan.md §6.43): 16 hex digits over its form, parameters, defaults and
+// body. Where it is defined doesn't count.
+std::string macroFingerprint(const MacroRecord& macro);
 
 // Where an `include pulled a file in: the directive's file (empty = the
 // compiled file) and 1-based line. One per `include resolved, in order.
@@ -102,6 +120,21 @@ struct PreprocessorResult {
     std::vector<ProtectedRegion> protectedRegions{};
 };
 
+// With inherited macros (SvPreprocessor::inherit, plan.md §6.43), what a
+// process() call did with them: each name it looked up while the name still
+// meant what the files before it left -- `ifdef / `ifndef / `elsif, an
+// expansion, an `include `MACRO -- with what it found (macroFingerprint of
+// the definition, "" for none), and its effect on the macros.
+struct MacroRead {
+    std::string seen{};  // macroFingerprint of what the name meant, "" = undefined
+    std::string file{};  // where that `define is ("" = undefined, or a config define)
+    int line{0};
+};
+struct MacroScopeResult {
+    std::map<std::string, MacroRead> inheritedReads{};
+    MacroEffect effect{};
+};
+
 // The error at a protected envelope with no end (plan.md §6.41).
 inline std::string unclosedProtectedMessage()
 {
@@ -144,6 +177,15 @@ public:
     // a file compiled on its own. Not reported in PreprocessorResult::macros.
     void define(const MacroRecord& macro);
 
+    // The macros the files compiled before this one left defined (plan.md
+    // §6.43): the starting macros, as define(MacroRecord) gives them, and
+    // the compile reports what it read of them and its own effect
+    // (macroScope()). Called once, possibly
+    // with none (the first file still reports both).
+    void inherit(std::vector<MacroRecord> macros);
+    // The last process() call's, with inherited macros; nullopt without.
+    const std::optional<MacroScopeResult>& macroScope() const { return m_macroScope; }
+
     // A header read before the source, as an `include at its start (plan.md
     // §6.40 D8, like gcc -include): an absolute path, or a name resolved
     // beside the file and then through the include paths. Its IncludeSite
@@ -173,4 +215,6 @@ private:
     std::vector<std::pair<std::string, std::string>> m_predefined;
     std::vector<MacroRecord> m_seeded;
     std::vector<std::string> m_preincludes;
+    std::optional<std::vector<MacroRecord>> m_inherited;
+    std::optional<MacroScopeResult> m_macroScope;
 };

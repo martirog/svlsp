@@ -1818,6 +1818,67 @@ void SymbolDatabase::replaceUnitChecks(int64_t fileId, const std::string& kind,
     ins.step();
 }
 
+void SymbolDatabase::replaceMacroReads(int64_t fileId,
+                                       const std::map<std::string, MacroRead>& reads)
+{
+    auto del = m_db.prepare("DELETE FROM macro_reads WHERE file_id = ?");
+    del.bind(1, fileId);
+    del.step();
+    auto ins = m_db.prepare("INSERT INTO macro_reads (file_id, name, seen, def_file, def_line) "
+                            "VALUES (?, ?, ?, ?, ?)");
+    for (const auto& [name, r] : reads) {
+        ins.reset();
+        ins.bind(1, fileId).bind(2, name).bind(3, r.seen).bind(4, r.file).bind(5, r.line);
+        ins.step();
+    }
+}
+
+std::optional<std::pair<std::string, int>> SymbolDatabase::inheritedMacroAt(
+    const std::string& path, const std::string& name) const
+{
+    auto lookup = [&](const std::string& unit) -> std::optional<std::pair<std::string, int>> {
+        auto stmt = m_db.prepare("SELECT r.def_file, r.def_line FROM macro_reads r "
+                                 "JOIN files f ON f.id = r.file_id "
+                                 "WHERE f.path = ? AND r.name = ? AND r.def_file != ''");
+        stmt.bind(1, unit).bind(2, name);
+        if (!stmt.step()) return std::nullopt;
+        return std::pair{stmt.columnText(0), static_cast<int>(stmt.columnInt(1))};
+    };
+    if (auto own = lookup(path)) return own;
+    if (const auto ctx = includeContextOf(path); ctx && ctx->schema.empty())
+        return lookup(ctx->primaryPath);
+    return std::nullopt;
+}
+
+std::map<std::string, std::string> SymbolDatabase::macroReadsOf(int64_t fileId) const
+{
+    auto stmt = m_db.prepare("SELECT name, seen FROM macro_reads WHERE file_id = ?");
+    stmt.bind(1, fileId);
+    std::map<std::string, std::string> reads;
+    while (stmt.step()) reads.emplace(stmt.columnText(0), stmt.columnText(1));
+    return reads;
+}
+
+std::vector<std::string> SymbolDatabase::unitsReadingMacros(const std::vector<std::string>& names,
+                                                            bool all) const
+{
+    std::set<std::string> paths;
+    if (all) {
+        auto stmt = m_db.prepare("SELECT DISTINCT f.path FROM macro_reads r "
+                                 "JOIN files f ON f.id = r.file_id");
+        while (stmt.step()) paths.insert(stmt.columnText(0));
+    } else {
+        auto stmt = m_db.prepare("SELECT DISTINCT f.path FROM macro_reads r "
+                                 "JOIN files f ON f.id = r.file_id WHERE r.name = ?");
+        for (const auto& n : names) {
+            stmt.reset();
+            stmt.bind(1, n);
+            while (stmt.step()) paths.insert(stmt.columnText(0));
+        }
+    }
+    return {paths.begin(), paths.end()};
+}
+
 std::vector<std::string> SymbolDatabase::unitsWithChecks() const
 {
     auto stmt = m_db.prepare("SELECT DISTINCT f.path FROM unit_checks c "

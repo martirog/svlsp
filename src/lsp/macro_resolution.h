@@ -33,10 +33,18 @@ bool isMacroOccurrence(const std::string& blankedText, size_t offset);
 
 // Which of a (possibly redefined) macro's definitions a use in `curPath` at
 // 1-based `line1` sees: the last one at or before it in the same file, else
-// the first from another file (path order -- which of several other files'
-// definitions is in effect isn't tracked), else a same-file one after it.
+// the one the file's compile inherited from the files before it (plan.md
+// §6.43, `inherited`: SymbolDatabase::inheritedMacroAt), else the first from
+// another file (path order), else a same-file one after it.
 std::optional<MacroRow> pickMacro(const std::vector<MacroRow>& rows, const std::string& curPath,
-                                  int line1);
+                                  int line1,
+                                  const std::optional<std::pair<std::string, int>>& inherited =
+                                      std::nullopt);
+
+// pickMacro over `db`'s definitions of `name`, with the one `curPath`'s
+// compile inherited.
+std::optional<MacroRow> pickMacro(const SymbolDatabase& db, const std::string& name,
+                                  const std::string& curPath, int line1);
 
 // `` `NAME(A, B = 1) `` for a function-like macro, `` `NAME `` otherwise.
 std::string macroSignature(const MacroRow& macro);

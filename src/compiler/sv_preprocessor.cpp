@@ -13,6 +13,9 @@
 #include <ostream>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
+#include <map>
+#include <set>
 
 namespace fs = std::filesystem;
 
@@ -27,9 +30,67 @@ struct MacroDef {
     // must be supplied at every invocation (e.g. `define M(A, B=default_expr)).
     std::vector<std::optional<std::string>> defaults{};
     std::string body{};
+    // An inherited macro's `define (plan.md §6.43); empty otherwise.
+    std::string file{};
+    int line{0};
 };
 
-using MacroMap = std::unordered_map<std::string, MacroDef>;
+// The macros defined at a point of the compile. With inherited macros
+// (plan.md §6.43), it also notes each lookup of a name the compile hasn't
+// defined or undefined itself (nor cleared all, with `undefineall): the
+// result depends on what the files before it left for that name.
+class MacroMap {
+public:
+    struct Tracking {
+        std::unordered_set<std::string> touched; // defined / undefined here
+        bool cleared{false};                     // `undefineall seen
+        std::map<std::string, MacroRead> reads;
+    };
+
+    const MacroDef* find(const std::string& name) const
+    {
+        const auto it = m_map.find(name);
+        const MacroDef* def = it == m_map.end() ? nullptr : &it->second;
+        if (m_tracking && !m_tracking->cleared && !m_tracking->touched.count(name) &&
+            !m_tracking->reads.count(name))
+            m_tracking->reads.emplace(
+                name, def ? MacroRead{fingerprint(name, *def), def->file, def->line} : MacroRead{});
+        return def;
+    }
+    size_t count(const std::string& name) const { return find(name) ? 1 : 0; }
+    void set(const std::string& name, MacroDef def)
+    {
+        if (m_tracking) m_tracking->touched.insert(name);
+        m_map[name] = std::move(def);
+    }
+    void erase(const std::string& name)
+    {
+        if (m_tracking) m_tracking->touched.insert(name);
+        m_map.erase(name);
+    }
+    void clear()
+    {
+        if (m_tracking) m_tracking->cleared = true;
+        m_map.clear();
+    }
+    // A starting macro: neither a definition of the compile's nor a lookup.
+    void seed(const std::string& name, MacroDef def) { m_map[name] = std::move(def); }
+    void track(Tracking* t) { m_tracking = t; }
+    const std::unordered_map<std::string, MacroDef>& all() const { return m_map; }
+
+    static std::string fingerprint(const std::string& name, const MacroDef& def)
+    {
+        MacroRecord r{name, def.body, 0};
+        r.isFunctionLike = def.isFunctionLike;
+        r.params = def.params;
+        r.defaults = def.defaults;
+        return macroFingerprint(r);
+    }
+
+private:
+    std::unordered_map<std::string, MacroDef> m_map;
+    Tracking* m_tracking{nullptr};
+};
 
 struct CondEntry {
     bool active;    // should the current branch emit code?
@@ -53,6 +114,7 @@ struct Ctx {
     std::ostream* progressLog{nullptr}; // real-time `include` progress, see sv_preprocessor.h
     std::string output{};
     std::vector<MacroRecord> macroRecords{};
+    std::unordered_map<std::string, MacroRecord> lastDefine{}; // by name (plan.md §6.43)
     std::vector<SourceLine> sourceMap{};
     std::vector<IncludeSite> includeSites{};
     std::vector<IncludeDirective> includeDirectives{};
@@ -372,12 +434,12 @@ static std::string expandMacroCall(const std::string& name,
         errors.push_back("macro expansion depth exceeded (recursive macro?)");
         return "";
     }
-    auto it = macros.find(name);
-    if (it == macros.end()) {
+    const MacroDef* found = macros.find(name);
+    if (!found) {
         errors.push_back("undefined macro `" + name + "`");
         return "";
     }
-    const MacroDef& def = it->second;
+    const MacroDef& def = *found;
 
     if (!def.isFunctionLike) {
         return expandStr(resolveTokenPaste(evalConditionals(def.body, name, macros, errors)),
@@ -592,7 +654,7 @@ static std::optional<ParsedMacro> parseMacroDefinition(std::string_view rest, Ma
     skipSpaces(line, i);
     def.body = std::string(stripLineComment(std::string_view(line).substr(i)));
     ParsedMacro parsed{name, def.body, nameOffset, def.isFunctionLike, def.params, def.defaults};
-    macros[name] = std::move(def);
+    macros.set(name, std::move(def));
     return parsed;
 }
 
@@ -654,8 +716,8 @@ static bool hasUnterminatedInvocation(const std::string& line, const MacroMap& m
         ++i;
         if (i >= line.size() || !isIdentChar(line[i])) continue;
         std::string name = readIdent(line, i);
-        auto it = macros.find(name);
-        if (it == macros.end() || !it->second.isFunctionLike) continue;
+        const MacroDef* def = macros.find(name);
+        if (!def || !def->isFunctionLike) continue;
         size_t j = i;
         skipSpaces(line, j);
         if (j >= line.size() || line[j] != '(') continue;
@@ -1033,6 +1095,7 @@ static void processSource(const std::string& source, const std::string& filepath
                 ctx.macroRecords.push_back({opt->name, opt->body, defineLine, column, mapFile,
                                             opt->isFunctionLike, std::move(opt->params),
                                             std::move(opt->defaults), std::move(doc)});
+                ctx.lastDefine[ctx.macroRecords.back().name] = ctx.macroRecords.back();
             }
         } else if (dir == "undef") {
             ctx.macros.erase(std::string(trimSV(stripLineComment(rest))));
@@ -1133,10 +1196,20 @@ PreprocessorResult SvPreprocessor::process(const std::string& source,
 
     // Seed macro table from predefined macros
     for (const auto& [name, value] : m_predefined)
-        ctx.macros[name] = MacroDef{.isFunctionLike = false, .body = value};
+        ctx.macros.seed(name, MacroDef{.isFunctionLike = false, .body = value});
     for (const auto& m : m_seeded)
-        ctx.macros[m.name] = MacroDef{.isFunctionLike = m.isFunctionLike, .params = m.params,
-                                      .defaults = m.defaults, .body = m.body};
+        ctx.macros.seed(m.name, MacroDef{.isFunctionLike = m.isFunctionLike, .params = m.params,
+                                         .defaults = m.defaults, .body = m.body});
+    // Inherited macros (plan.md §6.43): seeded last, and tracked from here
+    // on -- the pre-includes below are the compile's own.
+    MacroMap::Tracking tracking;
+    if (m_inherited) {
+        for (const auto& m : *m_inherited)
+            ctx.macros.seed(m.name, MacroDef{.isFunctionLike = m.isFunctionLike, .params = m.params,
+                                             .defaults = m.defaults, .body = m.body,
+                                             .file = m.file, .line = m.line});
+        ctx.macros.track(&tracking);
+    }
 
     for (const auto& name : m_preincludes) {
         if (resolveInclude(name, filepath, ctx.includePaths).empty()) {
@@ -1159,7 +1232,69 @@ PreprocessorResult SvPreprocessor::process(const std::string& source,
                   open.file, open.line, open.column, open.endColumn);
     }
 
-    return {std::move(ctx.output), std::move(ctx.errors), std::move(ctx.macroRecords),
-            std::move(ctx.sourceMap), std::move(ctx.includeSites),
-            std::move(ctx.includeDirectives), std::move(ctx.protectedRegions)};
+    PreprocessorResult result{std::move(ctx.output), std::move(ctx.errors),
+                              std::move(ctx.macroRecords), std::move(ctx.sourceMap),
+                              std::move(ctx.includeSites), std::move(ctx.includeDirectives),
+                              std::move(ctx.protectedRegions)};
+    m_macroScope.reset();
+    if (m_inherited) {
+        ctx.macros.track(nullptr);
+        MacroScopeResult scope;
+        scope.inheritedReads = std::move(tracking.reads);
+        // The effect: what the compile defined or undefined that is still
+        // so at its end, as its last `define of each name recorded it.
+        MacroEffect effect;
+        effect.clearAll = tracking.cleared;
+        std::set<std::string> names(tracking.touched.begin(), tracking.touched.end());
+        if (tracking.cleared)
+            for (const auto& [name, def] : ctx.macros.all()) names.insert(name);
+        for (const auto& name : names) {
+            const auto& all = ctx.macros.all();
+            if (!all.count(name)) {
+                if (!tracking.cleared) effect.undefs.push_back(name);
+                continue;
+            }
+            const auto rec = ctx.lastDefine.find(name);
+            if (rec != ctx.lastDefine.end()) {
+                effect.defines.push_back(rec->second);
+            } else {  // defined by a seed after `undefineall: can't be
+                const MacroDef& def = all.at(name);
+                MacroRecord r{name, def.body, 0};
+                r.isFunctionLike = def.isFunctionLike;
+                r.params = def.params;
+                r.defaults = def.defaults;
+                effect.defines.push_back(std::move(r));
+            }
+        }
+        scope.effect = std::move(effect);
+        m_macroScope = std::move(scope);
+    }
+    return result;
+}
+
+void SvPreprocessor::inherit(std::vector<MacroRecord> macros) {
+    m_inherited = std::move(macros);
+}
+
+bool MacroEffect::operator==(const MacroEffect& o) const {
+    if (clearAll != o.clearAll || undefs != o.undefs || defines.size() != o.defines.size())
+        return false;
+    for (size_t i = 0; i < defines.size(); ++i) {
+        const auto& a = defines[i];
+        const auto& b = o.defines[i];
+        if (a.name != b.name || a.file != b.file || a.line != b.line || a.column != b.column ||
+            macroFingerprint(a) != macroFingerprint(b))
+            return false;
+    }
+    return true;
+}
+
+std::string macroFingerprint(const MacroRecord& m) {
+    std::string key = m.isFunctionLike ? "f" : "o";
+    for (size_t i = 0; i < m.params.size(); ++i) {
+        key += '\x1f' + m.params[i];
+        key += i < m.defaults.size() && m.defaults[i] ? "=" + *m.defaults[i] : std::string("\x1e");
+    }
+    key += '\x1d' + m.body;
+    return contentHash(key).substr(0, 16);
 }

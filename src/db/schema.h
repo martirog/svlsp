@@ -4,7 +4,7 @@ namespace db {
 
 // Current schema version.  Increment and add a migration in Database::initSchema
 // whenever the schema changes.
-inline constexpr int SCHEMA_VERSION = 22;
+inline constexpr int SCHEMA_VERSION = 23;
 
 // DDL executed on a fresh (version-0) database — always reflects the latest schema.
 inline constexpr const char* SCHEMA_DDL = R"sql(
@@ -190,6 +190,22 @@ CREATE TABLE unit_checks (
     data    TEXT    NOT NULL,
     PRIMARY KEY (file_id, kind)
 );
+
+-- What each unit read of the macros the files before it left (plan.md
+-- §6.43, schema v23): a name it looked up before defining or undefining
+-- it, and what it found -- a definition's fingerprint, '' for none, and
+-- where that `define is (what go-to-definition opens there). A unit
+-- recompiles when a name it read means something else now, and the units
+-- reading a name are found by it when an earlier unit's macros change.
+CREATE TABLE macro_reads (
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    name    TEXT    NOT NULL,
+    seen    TEXT    NOT NULL DEFAULT '',
+    def_file TEXT   NOT NULL DEFAULT '',
+    def_line INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_macro_reads_name ON macro_reads(name);
+CREATE INDEX idx_macro_reads_file ON macro_reads(file_id);
 
 -- One row per (includer, included) pair: `includer_file_id`'s own compiled
 -- unit transitively `` `include ``s `included_file_id`'s text (plan.md
@@ -383,6 +399,21 @@ CREATE VIEW IF NOT EXISTS v_diagnostics AS
 SELECT f.path AS file, d.line AS line, d.col AS col, d.end_col AS end_col,
        d.severity AS severity, d.message AS message, d.source AS source
 FROM diagnostics d JOIN files f ON f.id = d.file_id;
+)sql";
+
+// SQL applied when migrating an existing v22 database to v23: the units'
+// macro reads (plan.md §6.43).
+inline constexpr const char* MIGRATION_V22_TO_V23 = R"sql(
+CREATE TABLE IF NOT EXISTS macro_reads (
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    name    TEXT    NOT NULL,
+    seen    TEXT    NOT NULL DEFAULT '',
+    def_file TEXT   NOT NULL DEFAULT '',
+    def_line INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_macro_reads_name ON macro_reads(name);
+CREATE INDEX IF NOT EXISTS idx_macro_reads_file ON macro_reads(file_id);
+UPDATE schema_version SET version = 23;
 )sql";
 
 // SQL applied when migrating an existing v20 database to v21: protected

@@ -385,7 +385,7 @@ lsp::TextDocument_SignatureHelpResult SignatureHelpProvider::getSignatureHelp(
     // object-like macro gets nothing.
     const std::string macroName = macroCallName(docText, *parenOffset);
     if (!macroName.empty()) {
-        auto macro = pickMacro(db.findMacros(macroName), curPath, line1);
+        auto macro = pickMacro(db, macroName, curPath, line1);
         if (!macro || !macro->isFunctionLike) return nullptr;
         return macroHelp(*macro, docText, *parenOffset, *cursorOffset);
     }
