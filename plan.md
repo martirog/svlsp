@@ -9682,6 +9682,280 @@ perf-check` small / uvm no regression; ibex rebuilt and diffed as above.
 
 ---
 
+### 6.44 Completion After `::` (`pkg::`, `Class::`, `uvm_factory::get().`)
+
+**Status:** planned 2026-11-30. Asked for by the user: "is completion for
+static variables, functions or package scope supported, aka
+`uvm_factory::get()` or `pkg_a::helper()`". It isn't. Decisions taken
+2026-11-30 (the user took the recommendations, with S5 and S6 required, not
+optional): see "Decisions" below.
+
+**What happens today** (read 2026-11-30):
+- `CompletionProvider::getCompletion` (`src/lsp/completion.cpp`) has two
+  paths. Dot completion (`dotCompletionContext`, `src/lsp/symbol_utils.cpp`)
+  accepts only `.` as a separator. Everything else is bare-name completion.
+- `pkg_a::he|` therefore takes the bare-name path with prefix `he`: every
+  visible symbol and keyword matching `he`, not `pkg_a`'s items. The list
+  is wrong, not empty. `pkg_a::|` (empty prefix) offers the whole visible
+  set.
+- `uvm_factory::get().|`: the dot walk stops at `get()` because a `:`, not
+  a `.`, comes before it. Segment 0 is then the bare name `get`, resolved
+  from the cursor's scope. It finds nothing, or a different `get`.
+  plan.md §6.27 left this open ("Static/class-scoped calls ... as segment
+  0 ... left as a follow-up").
+- `completionProvider` declares no `triggerCharacters`
+  (`src/lsp/server_state.cpp`). Neither `.` nor `::` opens the popup on its
+  own; the client opens it only when an identifier character is typed or
+  completion is requested by hand.
+- §6.30 and §6.32 both note the gap: "there is no `::` scope completion yet
+  (when there is, `C::` should apply the same rule)"; "`::` completion
+  doesn't exist yet, so `p::` isn't covered".
+
+**What exists to build on:** hover/definition already resolve
+`A::B::name`. `Resolver::resolveQualifierScope`
+(`src/lsp/symbol_resolution.cpp`) walks a qualifier: package first, then
+a class resolved as a type from the context, `$unit`, nested classes, and a
+nested typedef followed to its class (`C::type_id::`). It skips `#(...)`
+on a segment. `memberInScope` / `classChainRows` cover inheritance;
+`memberAccess` and `baseClassChain` give the `local` / `protected` rule dot
+completion already applies (`candidatesForResolvedType`).
+
+**What the standard says** (IEEE 1800-2017):
+- 26.3: `p::x` names an item **declared** in package `p`. Imports into
+  `p` are not reachable through `p::`. Exports (26.6) only matter for
+  `import`. So `p::` offers `p`'s own declarations only, the same set as
+  `memberInScope(p, ...)`.
+- 8.23, the class scope resolution operator, allows:
+  - from outside the class hierarchy, **static** public members
+    (properties and methods);
+  - from within a derived class, public or protected members of a
+    superclass, static or not (`Base::method()` calls the base version);
+  - from anywhere, the class's type declarations (typedefs, nested
+    classes), enum named constants, parameters / localparams, and
+    constraints.
+- `local` members are never visible outside their own class (8.18),
+  through `::` either.
+- `function C::m` / `task C::m` (out-of-block body, 8.24): the name after
+  `::` must be one of `C`'s own `extern` prototypes.
+- `std::` is the built-in package (`randomize`, `process`, `semaphore`,
+  `mailbox`). It has no DB rows.
+
+**Missing data: `static` isn't recorded.** The walker reads
+`class_item_qualifier` in `beginClassItem` (`src/compiler/sv_tree_walker.cpp`)
+but keeps only `local` / `protected` (`m_itemAccess`, stored as
+`symbols.access`). Without it, `C::` can't tell `uvm_factory::get`
+(static) from an instance method. Only the class-item qualifier counts.
+`function static int f` (a method's *lifetime*, `lifetime` in
+`function_declaration`) is something else and must not set it.
+
+#### Steps (each ships alone, in this order)
+
+**S1 -- `::` context and member listing (no `static` filter yet).**
+- `scopeCompletionContext(text, line, character)` in `symbol_utils`, next to
+  `dotCompletionContext`. The typed prefix, then the `::`-separated
+  qualifier segments to its left, as `resolveAt` step 1 collects them:
+  whitespace allowed around `::`, `C#(...)::` with its parameters skipped.
+  It returns nullopt for a single `:` (`a ? b : c`, `begin : lbl`,
+  `[3:0]`).
+- `getCompletion`: when that context is found, before the dot check:
+  - `std` -> a small built-in table (`randomize`, `process`, `semaphore`,
+    `mailbox`), like `sv_builtin_methods.h`.
+  - `$unit` -> top-level rows (scope "").
+  - Otherwise `resolveQualifierScope` (expose it, or a
+    `resolveQualifier(db, path, text, segs, at)` wrapper next to
+    `resolveReceiverType`). An unresolved qualifier -> null, never the bare
+    list.
+  - Package scope -> `findSymbolsInScope(p)`, through
+    `candidatesFromRows`.
+  - Class scope -> the class's and its ancestors' rows, minus `local` ones
+    outside the class and `protected` ones outside the hierarchy (the
+    `accessible` rule of `candidatesForResolvedType`, factored out and
+    shared). No built-in methods (`randomize` etc. are instance methods)
+    and no keywords.
+- The left side is resolved as a type from the cursor's context, as
+  hover does. With an imported `uvm_pkg::*`, `uvm_factory::` works without
+  `uvm_pkg::`. A name that is both a package and a class resolves to the
+  package (resolveQualifierScope's order).
+- The prefix stays `wordBeforePosition`. `::` isn't an identifier
+  character, so `pkg::he|` filters on `he`.
+
+**S2 -- record `static`, apply 8.23.** Schema **v24**.
+- `ParseRecord::isStatic` (true for a class property or method declared
+  `static`), set in `beginClassItem` next to `m_itemAccess`, for the rows
+  the item declares in the class scope only (as access is).
+  Serialized by `parse_worker` (worker format bump) and the parse cache
+  (key bump, so cached records are re-walked).
+- `symbols.is_static INTEGER NOT NULL DEFAULT 0` (migration v23 -> v24) and
+  `SymbolRow::isStatic`. The v22 views stay as they are unless
+  `v_class_members` should show it. Decide when writing it; it is
+  additive either way.
+- `C::` from **outside** `C`'s hierarchy offers: static Signal / Function
+  / Task rows, plus Typedef, Class, Parameter / LocalParam /
+  TypeParameter, EnumLiteral and Constraint rows (always allowed).
+  From **inside** `C` or a subclass (`enclosingClassScopesAt` holds `C`
+  or a class whose `baseClassChain` holds `C`), everything that isn't
+  `local` to another class.
+- Attached library DBs built at an older schema have no `is_static`. Treat
+  their class members as "unknown": offer them (S1 behaviour) rather than
+  hide them. Rebuilding the library fixes it. Check how §6.34 S7 / the
+  library check handle a schema mismatch before relying on this.
+
+**S3 -- trigger characters.** `completionProvider.triggerCharacters =
+{".", ":"}`.
+- With `context.triggerKind == TriggerCharacter`, return null unless the
+  cursor is a member context: `::` (S1) or a dot chain
+  (`dotCompletionContext`). Without that guard a single `:`, a named
+  connection `.port(` or `1.5` would pop up the whole bare list.
+- Check the Emacs test client and lsp-mode's company backend: `:` shouldn't
+  produce visible noise, and the null comes back quickly. Measure with
+  `test_completion_latency`.
+
+**S4 -- a `::`-qualified head in a dot chain.**
+`uvm_factory::get().|`, `pkg::cfg.|`, `C::s_inst.|`, `C::f().g.|`.
+- `ChainSegment` gains `qualifier` (the `A::B` segments before segment 0,
+  empty for a bare head). `dotCompletionContext` reads it when segment 0
+  is preceded by `::`, with the same walk as S1.
+- `Resolver::receiverType`: a qualified segment 0 resolves through
+  `resolveQualifierScope` + `memberInScope(scope, name, Callable/Value)`
+  instead of `lookupBare`. The rest of the chain is unchanged.
+- Knock-on effect: `resolveAt` step 3 uses `dotCompletionContext`, so
+  hover / definition / references / rename on
+  `uvm_factory::get().create_object_by_name` become exact instead of
+  falling back. Dotted signature help (§6.27) gets
+  `uvm_factory::get().print(` too. References/rename counts can change.
+  Check `test_references_uvm` on the corpus.
+- A call whose return type is a class type parameter
+  (`C::type_id::create(...).`) is S6.
+
+**S5 -- out-of-block bodies** (required; the user, 2026-11-30). The UVM
+style keeps prototypes in the class and bodies after it:
+`function void my_env::build_phase(uvm_phase phase);`,
+`task my_drv::run_phase(...)`, `function my_seq::new(string name = "")`.
+- Context: the `::` qualifier is preceded by `function` / `task` (after
+  optional `extern`-less qualifiers: `virtual`, `static`, a lifetime) and
+  an optional return type (a keyword type, a `pkg::`/`C::` type name,
+  `#(...)`, packed dimensions). Detect it from the blanked text before the
+  qualifier, the same way `resolveAt` reads backwards. Write a small token
+  reader for it, not a regex. A return type like `pkg::T` must not be
+  mistaken for the method's own qualifier: the method's qualifier is the
+  *last* `A::B::` before the cursor, and `function` / `task` comes before
+  the return type.
+- Offer `C`'s **own** Function / Task rows (not ancestors': 8.24, the body
+  defines a prototype of `C`), plus `new` when `C` declares an
+  `extern function new`. Prefer prototypes that have no body yet: a
+  Function/Task row of `C` whose out-of-block body isn't recorded
+  (`scopeAtPosition` gives `p::C::m` inside a body, so the bodies are
+  known). Sort them first rather than hide the others, since a body may be
+  in another file not yet compiled.
+- After the name is chosen nothing else changes: hover/definition there
+  already resolve to the prototype.
+- No `static` filter here (S2's rule is for references, not definitions).
+
+**S6 -- a class type parameter as a return or member type: `C::type_id::
+create(...)`** (required; the user, 2026-11-30: "a common pattern and needs
+to be handled").
+- The shape: `` `uvm_component_utils(my_comp) `` expands to `typedef
+  uvm_component_registry #(my_comp, "my_comp") type_id;`, and
+  `uvm_component_registry #(type T = uvm_component, string Tname = ...)`
+  declares `static function T create(string name, uvm_component parent,
+  ...)`. The same goes for `uvm_object_registry #(T, Tname)` (`create(string
+  name = "", ...)`), and for `uvm_config_db #(T)` (`get(..., inout T
+  value)`), `uvm_resource_db #(T)`, `uvm_tlm_fifo #(T)`, `uvm_sequencer
+  #(REQ, RSP)`, `uvm_driver #(REQ)`. The type of `create(...)` is
+  `my_comp`, not `T`.
+- What breaks today: `T`'s Signal/Function detail is the text `T`.
+  `resolveTypeName("T")` finds the TypeParameter and resolves its
+  **default** (`uvm_component`), because §6.21 step 1 decided a visible
+  type parameter is its default. So `my_comp::type_id::create("c",
+  this).|` would complete `uvm_component`'s members, not `my_comp`'s. Wrong
+  rather than empty. The same applies to `req.` inside a
+  `uvm_driver #(my_item)` subclass (`REQ req;` declared in the base).
+- **Data that's missing:** parameter values are dropped from every type
+  detail. `classTypeName` / `dataTypeName` (`src/compiler/sv_tree_walker.cpp`)
+  keep the name and qualifier only, and a Class row's `extends` detail is
+  the bare parent name. Record the specialization:
+  - typedef / Signal / Port / Function return type: the `#(...)` actuals
+    as a list of type texts, by position or by `.T(x)` name. Values (not
+    types) aren't needed for member lookup and can be skipped.
+  - a class's `extends B #(X)`: the same, for the inherited-member case
+    (`req` in a `uvm_driver #(my_item)` subclass).
+  - Where to store it: a new detail suffix after a separator (as Port uses
+    `\x1F`), or a small `type_args(symbol_id, pos, name, type)` table.
+    Choose when writing it. A suffix keeps every reader that splits the
+    detail compatible if they cut at the separator; check them all
+    (`handoff.md` "Encodings in `symbols.detail`" lists them). Schema bump
+    (v25, or folded into S2's v24 if done together).
+- **Resolution:** a "binding" travels with a resolved class:
+  `{class row, map<type param name, actual type text + the context it was
+  written in>}`.
+  - `resolveQualifierScope` / `classInScope` / `followTypedef` return the
+    binding from `C#(X)::` text and from a typedef's recorded actuals
+    (`type_id` -> `uvm_component_registry` with `T = my_comp`, the context
+    being `my_comp`'s class body, where the macro expanded).
+  - `typeOfRow` / `receiverType`: a member whose type text is one of the
+    owner's type parameters resolves to the bound actual, resolved in *its*
+    context, falling back to the default only when unbound. An inherited
+    member uses the binding the `extends #(...)` chain gives.
+  - Positional actuals map to the class's TypeParameter rows in
+    declaration order (needs their order: line/col is enough). Named
+    actuals by name. A value parameter in between keeps the positions
+    aligned.
+- What it enables, besides `create(...).`: completion on `req.` / `rsp.`
+  in a driver / sequencer subclass; `uvm_config_db #(my_cfg)::get(..., cfg)`
+  is unchanged (its value is an argument, not a return), but signature help
+  can show `inout my_cfg value` instead of `inout T value`; hover on
+  `create` can show `my_comp create(...)`.
+- Limits: no substitution inside expressions (`T::some_static`) beyond
+  the member-type rule; no deduction from arguments; nested bindings
+  (`A #(B #(C))`) resolve one level at a time, recursively, depth-capped
+  like `m_typeDepth`.
+
+#### Decisions (taken 2026-11-30)
+1. **`C::` from outside the hierarchy offers static members only (8.23)**,
+   plus types, parameters, enum constants and constraints. Until S2 lands,
+   S1 shows everything with access applied.
+2. **Trigger characters `.` and `:`** (S3), with the guard.
+3. **S5 is required**, not optional, and so is **S6** (`type_id::create`).
+   Order: S1, S2, S3, S4, S5, S6. S6 needs S4 (a qualified head in a dot
+   chain) to be reachable from `C::type_id::create(...).`.
+
+#### Tests
+- Unit, `tests/unit/lsp/test_completion.cpp`:
+  - `pkg::` (own items only; an item `pkg` imports is absent);
+  - `pkg::C::`; `C#(int)::`; `C::type_id::` (the typedef followed);
+  - `$unit::`; `std::`;
+  - an unknown qualifier -> null;
+  - `pkg::he` filtered;
+  - `a ? b :|` and `begin :|` -> not a scope context.
+- Unit, `test_completion_visibility.cpp` (negatives):
+  - outside the hierarchy: `local` and `protected` members absent from
+    `C::`, instance members absent after S2;
+  - inside a subclass: `Base::` offers protected and instance members,
+    never `local` ones.
+- Unit: `scopeCompletionContext` cases in the symbol_utils tests; the walker
+  records `is_static` (`test_sv_listener.cpp`); the v23 -> v24 migration
+  (`test_database.cpp`).
+- Unit (S4): `resolveReceiverType` with a qualified head; hover/definition
+  on `uvm_factory::get().x` exact.
+- Unit (S5): `function void C::|` offers `C`'s own methods only (an
+  ancestor's absent), a bodiless prototype first; `function pkg::T C::|`
+  takes `C`, not `pkg`, as the qualifier; `task C::|`; `function C::|`
+  offers `new` when it is declared `extern`.
+- Unit (S6): the walker records `#(...)` actuals on a typedef, a variable
+  and `extends`; `C::type_id::create("x").|` completes `C`'s members (not
+  the registry default's); a positional and a named actual; an unbound
+  parameter falls back to its default; `req.|` in a `uvm_driver #(item)`
+  subclass completes `item`'s members; `A #(B #(C))` one level each.
+- Emacs: `test_66_scope_completion.sh` (fixture `scope_completion.sv`):
+  `pkg::`, `C::` static-only, `C::get().`, a `:`-triggered request that
+  returns nothing, `function void C::|`, `C::type_id::create("c").|`.
+- UVM corpus, once at the end (not per step): `uvm_factory::`,
+  `uvm_config_db#(int)::`, `uvm_factory::get().`,
+  `my_comp::type_id::create("c", this).` and `req.` in a driver, against
+  UVM's own classes. Check `test_references_uvm` counts after S4 and S6.
+
+---
+
 ## Appendix A — Technology Stack Summary
 
 | Concern | Choice | Rationale |

@@ -1001,6 +1001,14 @@ What §6.29 changed that other work must know about:
 
 ## Other open work (priority roughly top-down)
 
+- **§6.44** completion after `::` (`pkg::`, `C::`, `uvm_factory::get().`)
+  -- planned 2026-11-30, not started. S1 `::` context, S2 `static`
+  recorded (schema v24), S3 trigger characters `.`/`:`, S4 qualified head
+  in dot chains, S5 out-of-block `function C::` bodies, S6 class type
+  parameters bound from `#(...)` (`C::type_id::create(...).`, `req.` in a
+  driver). Decisions taken: static-only `C::` outside the hierarchy,
+  trigger characters on, S5 and S6 required.
+
 0. **§6.30 leftovers** -- done 2026-10-27 but an unnamed generate
    block's `genblk<n>` and a typedef's unpacked dimensions; no upward
    search by an ancestor's instance name (`$root` only, by decision).
