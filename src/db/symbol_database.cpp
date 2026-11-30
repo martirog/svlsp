@@ -439,8 +439,8 @@ void SymbolDatabase::replaceSymbols(int64_t fileId,
 
     auto ins = m_db.prepare(
         "INSERT INTO symbols "
-        "(file_id,kind,name,line,col,parent,detail,end_line,scope,access,end_col) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?)");
+        "(file_id,kind,name,line,col,parent,detail,end_line,scope,access,end_col,is_static) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
     for (const auto& r : records) {
         ins.reset();
         ins.bind(1, fileId)
@@ -453,7 +453,8 @@ void SymbolDatabase::replaceSymbols(int64_t fileId,
            .bind(8, r.endLine)
            .bind(9, r.scope)
            .bind(10, r.access)
-           .bind(11, r.endCol);
+           .bind(11, r.endCol)
+           .bind(12, r.isStatic ? 1 : 0);
         ins.step();
     }
 
@@ -506,6 +507,25 @@ std::unordered_map<std::string, std::string> SymbolDatabase::memberAccess(
         while (stmt.step()) access.emplace(stmt.columnText(0), stmt.columnText(1));
     }
     return access;
+}
+
+std::unordered_set<std::string> SymbolDatabase::staticMembers(const std::string& scope) const
+{
+    std::unordered_set<std::string> names;
+    for (size_t i = 0; i <= m_attachedLibraryPaths.size(); ++i) {
+        const std::string schema = i == 0 ? "main" : "lib" + std::to_string(i - 1);
+        bool known = true;
+        if (i > 0) {
+            auto chk = m_db.prepare("SELECT 1 FROM pragma_table_info('symbols', '" + schema +
+                                    "') WHERE name = 'is_static'");
+            known = chk.step(); // built before schema v24: every member counts
+        }
+        auto stmt = m_db.prepare("SELECT name FROM " + schema + ".symbols WHERE scope = ?" +
+                                 (known ? " AND is_static = 1" : ""));
+        stmt.bind(1, scope);
+        while (stmt.step()) names.insert(stmt.columnText(0));
+    }
+    return names;
 }
 
 void SymbolDatabase::replaceDiagnostics(int64_t fileId,

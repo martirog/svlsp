@@ -8,6 +8,7 @@
 #include <optional>
 #include <cstdio>
 #include <set>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -160,6 +161,20 @@ lsp::TextDocument_CompletionResult buildCompletionItems(
 // counts. Applied after the first-name-wins dedup: if the nearest `x` up the
 // chain is inaccessible, `obj.x` names it all the same, so a farther `x`
 // isn't offered in its place.
+// Every class scope on the cursor's class hierarchy: each enclosing class
+// (`cursorClasses`) and its `extends` ancestors.
+std::unordered_set<std::string> cursorHierarchy(SymbolDatabase& db,
+                                                const std::vector<std::string>& cursorClasses,
+                                                const std::string& curPath)
+{
+    std::unordered_set<std::string> scopes;
+    for (const auto& cls : cursorClasses)
+        for (auto& scope : db.baseClassChain(cls.find("::") == std::string::npos
+                                                 ? "$unit::" + cls : cls, curPath))
+            scopes.insert(std::move(scope));
+    return scopes;
+}
+
 std::optional<std::vector<SymbolRow>> accessibleClassMembers(
     SymbolDatabase& db, const std::string& classScope, const std::string& curPath,
     const std::vector<std::string>& cursorClasses, std::unordered_set<std::string>& seenNames)
@@ -167,11 +182,7 @@ std::optional<std::vector<SymbolRow>> accessibleClassMembers(
     const auto chain = db.baseClassChain(classScope, curPath);
     if (chain.empty()) return std::nullopt;
 
-    std::unordered_set<std::string> protectedVisible;
-    for (const auto& cls : cursorClasses)
-        for (auto& scope : db.baseClassChain(cls.find("::") == std::string::npos
-                                                 ? "$unit::" + cls : cls, curPath))
-            protectedVisible.insert(std::move(scope));
+    const auto protectedVisible = cursorHierarchy(db, cursorClasses, curPath);
     auto accessible = [&](const std::string& scope, const std::string& access) {
         if (access == "local")
             return std::find(cursorClasses.begin(), cursorClasses.end(), scope) !=
@@ -202,8 +213,11 @@ std::optional<std::vector<SymbolRow>> accessibleClassMembers(
 //     `p` imports);
 //   - a class -- its and its ancestors' members, access applied as for
 //     `obj.` (no built-in methods: `randomize` and friends are instance
-//     methods). Every member is offered until `static` is recorded
-//     (§6.44 S2).
+//     methods). From outside the class's hierarchy only what 8.23 allows
+//     there (§6.44 S2): `static` properties and methods, and types,
+//     parameters and enum constants. From inside it (the class itself, a
+//     subclass, a class nested in either), every accessible member:
+//     `Base::method()` calls the base version.
 std::optional<std::vector<Candidate>> candidatesForQualifier(
     SymbolDatabase& db, const std::string& path, const std::string& docText,
     const std::vector<std::string>& qualifier, SrcPos at)
@@ -218,9 +232,22 @@ std::optional<std::vector<Candidate>> candidatesForQualifier(
         std::unordered_set<std::string> seenNames;
         const std::string classScope =
             q->scope.find("::") == std::string::npos ? "$unit::" + q->scope : q->scope;
-        auto rows = accessibleClassMembers(db, classScope, path,
-                                           db.enclosingClassScopesAt(path, at), seenNames);
+        const auto cursorClasses = db.enclosingClassScopesAt(path, at);
+        auto rows = accessibleClassMembers(db, classScope, path, cursorClasses, seenNames);
         if (!rows) return std::nullopt;
+        const auto chain = db.baseClassChain(classScope, path);
+        if (!chain.empty() && !cursorHierarchy(db, cursorClasses, path).count(chain.front())) {
+            std::unordered_map<std::string, std::unordered_set<std::string>> statics; // by scope
+            std::erase_if(*rows, [&](const SymbolRow& r) {
+                if (r.kind == "Typedef" || r.kind == "Class" || r.kind == "Parameter" ||
+                    r.kind == "TypeParameter" || r.kind == "EnumLiteral")
+                    return false;
+                if (r.kind != "Signal" && r.kind != "Function" && r.kind != "Task") return true;
+                auto it = statics.find(r.scope);
+                if (it == statics.end()) it = statics.emplace(r.scope, db.staticMembers(r.scope)).first;
+                return !it->second.count(r.name);
+            });
+        }
         return candidatesFromRows(*rows);
     }
 

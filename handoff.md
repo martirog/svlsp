@@ -1003,7 +1003,9 @@ What §6.29 changed that other work must know about:
 
 - **§6.44** completion after `::` (`pkg::`, `C::`, `uvm_factory::get().`)
   -- S1 done 2026-11-30 (`pkg::`/`C::`/`$unit::`/`std::` completion,
-  access applied, unit 1331/1331, Emacs 360/360); rest planned. S1 `::` context, S2 `static`
+  access applied); S2 done 2026-11-30 (schema **v24** `symbols.is_static`,
+  `staticMembers`, `C::` static-only outside the hierarchy; unit 1335/1335,
+  Emacs 360/360); rest planned. S1 `::` context, S2 `static`
   recorded (schema v24), S3 trigger characters `.`/`:`, S4 qualified head
   in dot chains, S5 out-of-block `function C::` bodies, S6 class type
   parameters bound from `#(...)` (`C::type_id::create(...).`, `req.` in a
@@ -1201,10 +1203,10 @@ uses `SymbolDatabase::pickSameFilePreferred` (the simpler half of
 - `""` as a *scope* means top level — `findSymbolsInScope("")` returns every
   top-level symbol, so guard against an empty resolved type.
 
-### Database (`src/db/`, schema v23)
+### Database (`src/db/`, schema v24)
 
 Tables: `files` (identity since v17: `content_hash` SHA-256, `size`, `mtime_ns`, `stat_ns`, `inputs_fp`), `include_directives`, `symbols (kind, name, line, col, parent, detail, end_line,
-scope, access)`, `diagnostics (… source, subject)`, `symbol_docs`, `imports (pkg_name, item, is_export, scope)`,
+scope, access, end_col, is_static (v24, §6.44))`, `diagnostics (… source, subject)`, `symbol_docs`, `imports (pkg_name, item, is_export, scope)`,
 `instantiations`, `library_include_dirs`, `library_build_info`,
 `file_includes`, `macros`, `macro_reads` (v23, §6.43); the external read-only `v_*` views (v22, docs/db-schema.md). Migrations run automatically in `database.cpp`.
 

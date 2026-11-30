@@ -9684,7 +9684,7 @@ perf-check` small / uvm no regression; ibex rebuilt and diffed as above.
 
 ### 6.44 Completion After `::` (`pkg::`, `Class::`, `uvm_factory::get().`)
 
-**Status:** S1 done 2026-11-30 (see "S1 outcome"); S2-S6 planned. Asked for by the user: "is completion for
+**Status:** S1 and S2 done 2026-11-30 (see "S1 outcome", "S2 outcome"); S3-S6 planned. Asked for by the user: "is completion for
 static variables, functions or package scope supported, aka
 `uvm_factory::get()` or `pkg_a::helper()`". It isn't. Decisions taken
 2026-11-30 (the user took the recommendations, with S5 and S6 required, not
@@ -9820,6 +9820,37 @@ but keeps only `local` / `protected` (`m_itemAccess`, stored as
   their class members as "unknown": offer them (S1 behaviour) rather than
   hide them. Rebuilding the library fixes it. Check how §6.34 S7 / the
   library check handle a schema mismatch before relying on this.
+
+*S2 outcome (2026-11-30):* done, schema **v24**.
+- Walker (`beginClassItem`): `static` from a `class_item_qualifier`
+  (direct, or inside a property/method qualifier). For a property, also
+  the data_declaration's own `lifetime`: `const static int x;` parses
+  `static` there, and on a class property it means the same thing. A
+  method's lifetime (`function static int f`) is not counted. A method's
+  locals and arguments, and anything outside a class, are never static.
+- `ParseRecord::isStatic`, carried by the parse worker's format and stored
+  in `symbols.is_static` (migration v23 -> v24, with the column guard the
+  other ADD COLUMN migrations use). `v_class_members.is_static` was added
+  at the end of the view (docs/db-schema.md).
+- An existing project DB reads 0 for every row until its files are
+  recompiled. A new svlsp build already resets every file
+  (`checkDbVersion`), so after an upgrade they are.
+- **By name, not per row:** `SymbolDatabase::staticMembers(scope)`, like
+  `memberAccess`. An out-of-class body (`function int C::f()`) never
+  carries `static`, and completion keeps the first row of a name, which
+  may be the body. A library DB built before v24 counts every member as
+  static, so they are offered rather than hidden.
+- Completion, `C::` from outside the hierarchy (the cursor's enclosing
+  classes and their ancestors don't include `C`): Typedef, Class,
+  Parameter, TypeParameter and EnumLiteral rows always; Signal / Function /
+  Task rows only when static; nothing else (a Covergroup). From inside:
+  everything accessible, as S1. The hierarchy set is shared with the
+  protected rule (`cursorHierarchy`).
+- Tests: unit +4 cases (walker, migration, `staticMembers` x2), the S1
+  completion cases extended (static/`const static`/extern prototype in,
+  instance/lifetime-static/`local static` out from outside; instance and
+  protected in from a subclass), parse-worker round trip. Unit 1335/1335,
+  Emacs 360/360, `make test-tools` OK.
 
 **S3 -- trigger characters.** `completionProvider.triggerCharacters =
 {".", ":"}`.

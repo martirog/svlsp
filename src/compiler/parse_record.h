@@ -123,6 +123,7 @@ struct ParseRecord {
     std::string     access{};      // class member's "local" / "protected"; "" = public
     int             endCol{0};     // 0-based column just past a scope's last token
                                     // (on endLine); 0 = unknown (whole end line)
+    bool            isStatic{false}; // class member declared `static` (plan.md §6.44 S2)
 };
 
 struct ParseError {

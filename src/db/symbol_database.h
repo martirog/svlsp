@@ -355,6 +355,14 @@ public:
     // the qualifier, so its out-of-class body's name is included through it.
     std::unordered_map<std::string, std::string> memberAccess(const std::string& scope) const;
 
+    // Names of the members declared `static` directly in class scope `scope`
+    // (schema v24, plan.md §6.44 S2), across this DB and every attached
+    // library DB. A library DB built before v24 can't tell, so every member
+    // name of `scope` it holds counts as static there (offered rather than
+    // hidden). An extern prototype carries `static`, so its out-of-class
+    // body's name is included through it.
+    std::unordered_set<std::string> staticMembers(const std::string& scope) const;
+
     // Delete `fileId`'s diagnostics from `source` (schema.h's
     // diagnostics.source) then insert `errors` as that source's. Other
     // sources' rows are left alone.

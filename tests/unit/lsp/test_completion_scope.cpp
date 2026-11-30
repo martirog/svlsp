@@ -80,7 +80,13 @@ const std::string kSrc =
     "    protected int sc_bprot;\n"
     "    static function ScBase sc_get(); return null; endfunction\n"
     "    typedef int sc_bint_t;\n"
+    "    static int sc_bscount;\n"
+    "    const static int sc_bcs = 1;\n"
+    "    function static int sc_blife(); return 0; endfunction\n"
+    "    extern static function int sc_bext();\n"
+    "    local static int sc_blocs;\n"
     "  endclass\n"
+    "  function int ScBase::sc_bext(); return 0; endfunction\n"
     "  class ScDer extends ScBase;\n"
     "    typedef ScReg type_id;\n"
     "    int sc_dpub;\n"
@@ -142,8 +148,8 @@ TEST_CASE("Scope completion: the typed prefix after :: filters", "[completion][s
     CHECK_FALSE(has(*l, "ScBase"));
 }
 
-TEST_CASE("Scope completion: C:: from outside the class hierarchy skips local and protected "
-          "members",
+TEST_CASE("Scope completion: C:: from outside the class hierarchy offers static members and "
+          "types only (8.23), never local or protected ones",
           "[completion][scope_completion]")
 {
     Fixture f;
@@ -152,9 +158,15 @@ TEST_CASE("Scope completion: C:: from outside the class hierarchy skips local an
         INFO(typed);
         auto l = labelsAfter(f, "/sc.sv", kSrc, "@m", typed);
         REQUIRE(l);
-        CHECK(has(*l, "sc_bpub")); // until §6.44 S2 records `static`
         CHECK(has(*l, "sc_get"));
+        CHECK(has(*l, "sc_bscount"));
+        CHECK(has(*l, "sc_bcs"));  // `const static`: static as the declaration's lifetime
+        CHECK(has(*l, "sc_bext")); // static through its extern prototype
         CHECK(has(*l, "sc_bint_t"));
+        // Instance members; a method's own `static` lifetime isn't class-static.
+        CHECK_FALSE(has(*l, "sc_bpub"));
+        CHECK_FALSE(has(*l, "sc_blife"));
+        CHECK_FALSE(has(*l, "sc_blocs")); // static but local
         CHECK_FALSE(has(*l, "sc_bloc"));
         CHECK_FALSE(has(*l, "sc_bprot"));
         CHECK_FALSE(has(*l, "randomize")); // an instance method, not via ::
@@ -163,8 +175,8 @@ TEST_CASE("Scope completion: C:: from outside the class hierarchy skips local an
     }
 }
 
-TEST_CASE("Scope completion: Base:: inside a subclass offers protected members, and C:: "
-          "includes inherited ones",
+TEST_CASE("Scope completion: Base:: inside a subclass offers protected and instance members, "
+          "and C:: includes inherited static ones",
           "[completion][scope_completion]")
 {
     Fixture f;
@@ -172,14 +184,18 @@ TEST_CASE("Scope completion: Base:: inside a subclass offers protected members, 
     auto l = labelsAfter(f, "/sc.sv", kSrc, "@in_der", "      ScBase::");
     REQUIRE(l);
     CHECK(has(*l, "sc_bprot"));
-    CHECK(has(*l, "sc_bpub"));
+    CHECK(has(*l, "sc_bpub"));  // an instance member, from a subclass
+    CHECK(has(*l, "sc_blife"));
     CHECK_FALSE(has(*l, "sc_bloc"));
+    CHECK_FALSE(has(*l, "sc_blocs"));
 
     l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = sc_p::ScDer::");
     REQUIRE(l);
-    CHECK(has(*l, "sc_dpub"));
     CHECK(has(*l, "type_id"));
-    CHECK(has(*l, "sc_get")); // inherited
+    CHECK(has(*l, "sc_get"));     // inherited, static
+    CHECK(has(*l, "sc_bscount")); // inherited, static
+    CHECK_FALSE(has(*l, "sc_dpub"));
+    CHECK_FALSE(has(*l, "sc_dm"));
     CHECK_FALSE(has(*l, "sc_bprot"));
 }
 

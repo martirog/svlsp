@@ -651,9 +651,9 @@ public:
                    !bareTag.empty() ? bareTag : dataTypeName(dt));
         }
     }
-    void exitClass_property(SvParser::Class_propertyContext*) override { m_itemAccess.clear(); }
+    void exitClass_property(SvParser::Class_propertyContext*) override { endClassItem(); }
     void enterClass_method(SvParser::Class_methodContext* ctx) override { beginClassItem(ctx); }
-    void exitClass_method(SvParser::Class_methodContext*) override { m_itemAccess.clear(); }
+    void exitClass_method(SvParser::Class_methodContext*) override { endClassItem(); }
 
     // ---- Interface classes (plan.md §6.16) ----
     // Reuses ParseRecordKind::Class -- no new enum value, no dispatch
@@ -1447,6 +1447,7 @@ private:
     bool                      m_inExport{false};
     std::string               m_itemAccess;      // current class item's access ("" outside one)
     std::string               m_itemAccessScope; // the class scope chain it applies in
+    bool                      m_itemStatic = false; // current class item is `static`
 
     // One tf_port_item's name, direction and type after LRM 13.3's
     // inheritance rules. A default-constructed TfPort stands for "no
@@ -1585,9 +1586,15 @@ private:
     }
 
     // The class item's access: its `local` / `protected` qualifier, written
-    // directly or inside a property_qualifier / method_qualifier.
+    // directly or inside a property_qualifier / method_qualifier; and
+    // whether it is `static` (plan.md §6.44 S2). A property's `static` may
+    // also parse as its data_declaration's lifetime (`const static int x;`),
+    // which for a class property means the same. A method's own lifetime
+    // (`function static int f`) is the lifetime of its variables, not a
+    // class-static method, and doesn't count.
     void beginClassItem(antlr4::ParserRuleContext* ctx) {
         m_itemAccess.clear();
+        m_itemStatic = false;
         m_itemAccessScope = currentScopeChain();
         for (auto* child : ctx->children) {
             auto* q = dynamic_cast<SvParser::Class_item_qualifierContext*>(child);
@@ -1598,7 +1605,17 @@ private:
             if (!q) continue;
             if (const std::string text = q->getText(); text == "local" || text == "protected")
                 m_itemAccess = text;
+            else if (text == "static")
+                m_itemStatic = true;
         }
+        if (auto* prop = dynamic_cast<SvParser::Class_propertyContext*>(ctx))
+            if (auto* dd = prop->data_declaration(); dd && dd->lifetime() &&
+                                                    dd->lifetime()->getText() == "static")
+                m_itemStatic = true;
+    }
+    void endClassItem() {
+        m_itemAccess.clear();
+        m_itemStatic = false;
     }
 
     // A block is a scope if `isScope`, or if it is named (`label`) unless
@@ -1669,9 +1686,11 @@ private:
         int compiledCol  = static_cast<int>(tok->getCharPositionInLine());
         auto [file, line] = translateLine(compiledLine, m_sourceMap);
         int col = translateColumn(compiledLine, compiledCol, m_sourceMap);
+        const bool inItem = scope == m_itemAccessScope;
         m_records.push_back({kind, id->getText(), line, col, parent, detail, 0, scope, file,
                              ctx && m_collectDocs ? docFor(ctx) : std::string{},
-                             scope == m_itemAccessScope ? m_itemAccess : std::string{}});
+                             inItem ? m_itemAccess : std::string{}});
+        m_records.back().isStatic = inItem && m_itemStatic;
     }
 
     // ---- Doc comments (plan.md §6.31) ----

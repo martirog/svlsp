@@ -4,7 +4,7 @@ namespace db {
 
 // Current schema version.  Increment and add a migration in Database::initSchema
 // whenever the schema changes.
-inline constexpr int SCHEMA_VERSION = 23;
+inline constexpr int SCHEMA_VERSION = 24;
 
 // DDL executed on a fresh (version-0) database — always reflects the latest schema.
 inline constexpr const char* SCHEMA_DDL = R"sql(
@@ -34,6 +34,9 @@ CREATE TABLE files (
 -- (schema v13). `end_col` is a scope row's end column (0-based, just past
 -- its last token; schema v15): it spans (line, col) to (end_line, end_col).
 -- 0 means unknown, and the scope then spans its whole end line.
+-- `is_static` is 1 for a class member declared `static` (schema v24, plan.md
+-- §6.44 S2); an out-of-class method body never carries it (its extern
+-- prototype does).
 CREATE TABLE symbols (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
     file_id  INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
@@ -46,7 +49,8 @@ CREATE TABLE symbols (
     end_line INTEGER NOT NULL DEFAULT 0,
     scope    TEXT    NOT NULL DEFAULT '',
     access   TEXT    NOT NULL DEFAULT '',
-    end_col  INTEGER NOT NULL DEFAULT 0
+    end_col  INTEGER NOT NULL DEFAULT 0,
+    is_static INTEGER NOT NULL DEFAULT 0
 );
 
 -- Exact-name lookup (workspace/definition queries).
@@ -376,11 +380,12 @@ WHERE s.kind = 'Class';
 -- containers ($queue:item), '' for a built-in one (int, logic); a virtual
 -- interface is its interface's name (intf or intf.mp); for a function its
 -- return type. access is 'local',
--- 'protected' or ''.
+-- 'protected' or ''. is_static is 1 for a `static` property or method
+-- (schema v24; an out-of-class method body has 0, its prototype 1).
 CREATE VIEW IF NOT EXISTS v_class_members AS
 SELECT c.qualified_name AS class_qualified_name, c.name AS class_name,
        m.kind AS kind, m.name AS name, m.detail AS type, m.access AS access,
-       f.path AS file, m.line AS line
+       f.path AS file, m.line AS line, m.is_static AS is_static
 FROM v_classes c
 JOIN symbols m ON m.scope = c.qualified_name
 JOIN files f ON f.id = m.file_id;
@@ -399,6 +404,14 @@ CREATE VIEW IF NOT EXISTS v_diagnostics AS
 SELECT f.path AS file, d.line AS line, d.col AS col, d.end_col AS end_col,
        d.severity AS severity, d.message AS message, d.source AS source
 FROM diagnostics d JOIN files f ON f.id = d.file_id;
+)sql";
+
+// SQL applied when migrating an existing v23 database to v24: whether a
+// class member is `static` (plan.md §6.44 S2). Existing rows read 0 until
+// their file is recompiled (a new svlsp build resets every file anyway).
+inline constexpr const char* MIGRATION_V23_TO_V24 = R"sql(
+ALTER TABLE symbols ADD COLUMN is_static INTEGER NOT NULL DEFAULT 0;
+UPDATE schema_version SET version = 24;
 )sql";
 
 // SQL applied when migrating an existing v22 database to v23: the units'

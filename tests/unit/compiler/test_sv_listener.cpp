@@ -2370,6 +2370,62 @@ TEST_CASE("a class member's local/protected qualifier is recorded as its access"
     CHECK(ext == 2);
 }
 
+TEST_CASE("a class member's static qualifier is recorded (plan.md §6.44 S2)",
+          "[compiler][listener][static]") {
+    auto [recs, errs, imps, insts, calls, incScopes, typeRefs] = walkSource(
+        "class st_C;\n"
+        "  static int st_a, st_b;\n"
+        "  protected static int st_p;\n"
+        "  local static int st_l;\n"
+        "  const static int st_cs = 1;\n"
+        "  static const int st_sc = 2;\n"
+        "  rand int st_inst;\n"
+        "  static function int st_f(int st_arg);\n"
+        "    static int st_local;\n"
+        "    return st_arg;\n"
+        "  endfunction\n"
+        "  function static int st_life(); return 0; endfunction\n"
+        "  static task st_t(); endtask\n"
+        "  extern static function void st_ext();\n"
+        "  function void st_pub(); endfunction\n"
+        "endclass\n"
+        "function void st_C::st_ext(); endfunction\n"
+        "module st_m;\n"
+        "  function static int st_mf(); return 0; endfunction\n"
+        "  initial begin static int st_mv = 0; end\n"
+        "endmodule\n");
+    REQUIRE(errs.empty());
+    auto isStatic = [&](ParseRecordKind kind, const char* name) {
+        auto* r = findRecord(recs, kind, name);
+        REQUIRE(r != nullptr);
+        return r->isStatic;
+    };
+    CHECK(isStatic(ParseRecordKind::Signal, "st_a"));
+    CHECK(isStatic(ParseRecordKind::Signal, "st_b"));
+    CHECK(isStatic(ParseRecordKind::Signal, "st_p"));
+    CHECK(isStatic(ParseRecordKind::Signal, "st_l"));
+    CHECK(isStatic(ParseRecordKind::Signal, "st_cs"));
+    CHECK(isStatic(ParseRecordKind::Signal, "st_sc"));
+    CHECK_FALSE(isStatic(ParseRecordKind::Signal, "st_inst"));
+    CHECK(isStatic(ParseRecordKind::Function, "st_f"));
+    CHECK_FALSE(isStatic(ParseRecordKind::Port, "st_arg"));
+    CHECK_FALSE(isStatic(ParseRecordKind::Signal, "st_local")); // a method's local
+    CHECK_FALSE(isStatic(ParseRecordKind::Function, "st_life")); // a lifetime, not class-static
+    CHECK(isStatic(ParseRecordKind::Task, "st_t"));
+    CHECK_FALSE(isStatic(ParseRecordKind::Function, "st_pub"));
+    // Outside a class, `static` is only ever a lifetime.
+    CHECK_FALSE(isStatic(ParseRecordKind::Function, "st_mf"));
+    CHECK_FALSE(isStatic(ParseRecordKind::Signal, "st_mv"));
+    // The extern prototype carries it; the out-of-class body doesn't.
+    int ext = 0;
+    for (const auto& r : recs)
+        if (r.kind == ParseRecordKind::Function && r.name == "st_ext") {
+            ++ext;
+            CHECK(r.isStatic == (r.line == 14));
+        }
+    CHECK(ext == 2);
+}
+
 // ---------------------------------------------------------------------------
 // Block scopes (plan.md §6.30, "block scopes"): a begin/end or fork/join
 // block that declares something, a named block, a generate block, and a

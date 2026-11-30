@@ -101,6 +101,14 @@ TEST_CASE("parse worker: a walk result survives encode/decode", "[parse_worker]"
     REQUIRE(decodeWalkResult(encodeWalkResult(set), back2));
     CHECK(back2.parseErrors[0].endColumn == 17);
     CHECK(back2.parseErrors[0].severity == 2);
+
+    // isStatic (plan.md §6.44 S2) survives too.
+    auto withStatic = walked;
+    withStatic.records[0].isStatic = true;
+    WalkResult back3;
+    REQUIRE(decodeWalkResult(encodeWalkResult(withStatic), back3));
+    CHECK(back3.records[0].isStatic);
+    CHECK_FALSE(back3.records[1].isStatic);
 }
 
 TEST_CASE("parse worker: a truncated buffer does not decode", "[parse_worker]")

@@ -70,7 +70,7 @@ SELECT name, base FROM uvm.v_classes WHERE name LIKE 'uvm_%';
 These views are the stable interface. A later schema may add views, or
 columns at the end of a view. It won't rename or remove any. Use them
 rather than the raw tables. The tables change shape whenever svlsp needs
-them to (21 schema versions so far).
+them to (24 schema versions so far).
 
 General rules:
 - Lines are 1-based. Columns are 0-based.
@@ -138,6 +138,7 @@ What each class declares itself. To get inherited members, walk `base`.
 | `type` | for a property: its named type, its container layers first, joined by `:` and tagged with `$` (`$queue:item`, `$assoc_array:pkg::cfg`, `$fixed_array:$queue:x`); a virtual interface is the interface's name (`bus_if`, `bus_if.mp`); `''` for a built-in type (`int`, `logic`). For a function: its return type. |
 | `access` | `local`, `protected` or `''` |
 | `file`, `line` | |
+| `is_static` | 1 for a `static` property or method (schema v24); an out-of-class method body has 0, its `extern` prototype 1 |
 
 ### `v_imports`
 

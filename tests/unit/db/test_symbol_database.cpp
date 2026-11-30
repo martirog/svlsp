@@ -1039,6 +1039,59 @@ TEST_CASE("memberAccess reads attached library DBs, with or without the column",
           std::unordered_map<std::string, std::string>{{"lm_lib", "local"}});
 }
 
+namespace {
+ParseRecord staticMember(const std::string& name, int line, const std::string& scope,
+                         bool isStatic) {
+    ParseRecord r{ParseRecordKind::Signal, name, line, 4, "", "", 0, scope};
+    r.isStatic = isStatic;
+    return r;
+}
+} // namespace
+
+TEST_CASE("staticMembers returns the static members declared directly in a scope "
+          "(plan.md §6.44 S2)",
+          "[db][symbol-db][static]") {
+    Fixture f;
+    auto fid = f.sdb.upsertFile("/p/a.sv", "h");
+    f.sdb.replaceSymbols(fid, {staticMember("sm_s", 2, "p::C", true),
+                               staticMember("sm_i", 3, "p::C", false),
+                               staticMember("sm_other", 4, "p::D", true),
+                               staticMember("sm_nested", 5, "p::C::f", true)});
+    using Names = std::unordered_set<std::string>;
+    CHECK(f.sdb.staticMembers("p::C") == Names{"sm_s"});
+    CHECK(f.sdb.staticMembers("p::E").empty());
+}
+
+TEST_CASE("staticMembers reads attached library DBs; one without the column counts every "
+          "member",
+          "[db][symbol-db][static][library-attach]") {
+    const std::string root = "/tmp/svlsp_test_static_members";
+    std::filesystem::create_directories(root);
+    const std::string libPath = root + "/lib.db", oldPath = root + "/old.db";
+    for (const auto& p : {libPath, oldPath}) {
+        std::filesystem::remove(p);
+        Database db(p);
+        db.initSchema();
+        SymbolDatabase sdb(db);
+        const bool lib = p == libPath;
+        auto fid = sdb.upsertFile(lib ? "/lib/a.sv" : "/old/a.sv", "h");
+        sdb.replaceSymbols(fid, {staticMember(lib ? "sm_lib_s" : "sm_old_a", 2, "q::C", true),
+                                 staticMember(lib ? "sm_lib_i" : "sm_old_b", 3, "q::C", false)});
+    }
+    {
+        // Reshape into a v23 library: symbols without is_static.
+        Database db(oldPath);
+        db.execute(std::string(db::VIEWS_DROP) +
+                   "ALTER TABLE symbols DROP COLUMN is_static; "
+                   "UPDATE schema_version SET version = 23;");
+    }
+
+    Fixture f;
+    f.sdb.attachLibraryDbs({oldPath, libPath});
+    CHECK(f.sdb.staticMembers("q::C") ==
+          std::unordered_set<std::string>{"sm_lib_s", "sm_old_a", "sm_old_b"});
+}
+
 // ---------------------------------------------------------------------------
 // Column-granular scope containment (plan.md §6.30, "column-granular
 // scopes"): a scope spans from its row's (line, col) to (end_line,
