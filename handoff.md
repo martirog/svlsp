@@ -1,6 +1,6 @@
 # svlsp — Handoff Document
 
-**Last updated:** 2026-11-29 (§6.20 done: external read-only DB access, schema v22 views, tools/svlsp_graph.py; §6.43 planned).
+**Last updated:** 2026-11-29 (§6.20 done: external read-only DB access, v22 views, tools/svlsp_graph.py; §6.43 done: one macro scope in file order, v23).
 
 This file covers only **current state, what's next, and what you need to know
 to work in the repo**. The full design and implementation history of every
@@ -402,19 +402,20 @@ Second follow-up:
    (`data_type`, `system_tf_argument`, `param_expression`; 2.6 s of LL
    prediction on UVM), which the walker reads. Profile with
    `tools/grammar_profile.sh -- --profile --where D`.
-10. **plan.md §6.43 planned** (2026-11-29, not started): one macro scope for
-   the project. A file shows "undefined macro" although definition/hover
-   find the `define in an earlier file of the same config (not included).
-   Navigation looks macros up project-wide (`findMacros` + `pickMacro`); the
-   check sees only the unit's defines, pre-includes and includer macros.
-   Reopens §6.40 D8's rejected carry-over; decided: compile-order
-   semantics. A macro exists from its `define on, in file-list order, for
-   `ifdef` and expansion alike, so a header's own guard holds. Macros have no
-   scope (a `define in a package outlives `endpackage`; package import
-   plays no part). Each unit records its macro effect (net defines/undefs)
-   and macro reads (inherited names it looked up, defined or not). A later
-   unit recompiles only when a read's answer changes, which covers several files sharing one guard name when
-   the order changes. Step 1 is confirming the user's case.
+10. **plan.md §6.43 done** (2026-11-29): one macro scope for the project,
+   in compile order. A listed file starts from the macros the files
+   before it left (config defines, then each earlier file's effect), for
+   `ifdef` and expansion alike. A `define in a package outlives
+   `endpackage`; a guarded header is read by the first includer only.
+   Each unit stores its macro reads (`macro_reads`, schema **v23**) and
+   effect (`unit_checks` 'macro_effect'). A later unit recompiles only
+   when a read's answer changes; that covers reordering and several files
+   sharing one guard. Definition / hover / signature help open the define
+   in effect at the use (`inheritedMacroAt`). ibex: same diagnostics,
+   +6 correct symbols (INC_ASSERT seen by later files), build 8.2 s (was
+   8.9). Verified: unit 1318/1318, Emacs 360/360 (test_65 new), corpus
+   1563 / 31, perf-check small / uvm ok. Not confirmed on the reporter's
+   own project (not available).
 11. **plan.md §6.20 done** (2026-11-29): external read-only DB access.
    Schema **v22** adds seven `v_*` views (`v_design_units`, `v_instances`,
    `v_ports`, `v_classes`, `v_class_members`, `v_imports`,
@@ -437,6 +438,22 @@ What §6.42 changes for other work:
   `dynamic_array_variable_identifier` alternatives exist only with their
   `= new`; a bare name is always `variable_identifier`.
 - An undotted call with `with` (`f(1) with (...)`) is a syntax error.
+
+What §6.43 changes for other work:
+- A file of a config's list is compiled with `SvPreprocessor::inherit`
+  (the macros the files before it left), not `define(name, value)` per
+  config define. Its result depends on the files before it. Tests that
+  compile listed files one by one with `ctrl.compile` see what earlier
+  *stored* units left (a unit never compiled leaves nothing).
+- Every macro lookup in the preprocessor goes through `MacroMap::find` /
+  `count` (they record reads). A new lookup site must use them, not the
+  raw map, or a dependency is missed.
+- `inheritedMacros` leaves out the macros the file defines itself (its own
+  guard). Don't "fix" that: it keeps a listed header's records.
+- After any commit, call `takeMacroDependents()` and compile those units
+  (the refresher and the server do). A new compile loop must too.
+- A config's file order is now an input: reordering recompiles the units
+  whose reads change.
 
 What §6.20 changes for other work:
 - Schema **v22**: `db::VIEWS_DDL` / `VIEWS_DROP` (schema.h). `initSchema`
@@ -1175,12 +1192,12 @@ uses `SymbolDatabase::pickSameFilePreferred` (the simpler half of
 - `""` as a *scope* means top level — `findSymbolsInScope("")` returns every
   top-level symbol, so guard against an empty resolved type.
 
-### Database (`src/db/`, schema v22)
+### Database (`src/db/`, schema v23)
 
 Tables: `files` (identity since v17: `content_hash` SHA-256, `size`, `mtime_ns`, `stat_ns`, `inputs_fp`), `include_directives`, `symbols (kind, name, line, col, parent, detail, end_line,
 scope, access)`, `diagnostics (… source, subject)`, `symbol_docs`, `imports (pkg_name, item, is_export, scope)`,
 `instantiations`, `library_include_dirs`, `library_build_info`,
-`file_includes`, `macros`; the external read-only `v_*` views (v22, docs/db-schema.md). Migrations run automatically in `database.cpp`.
+`file_includes`, `macros`, `macro_reads` (v23, §6.43); the external read-only `v_*` views (v22, docs/db-schema.md). Migrations run automatically in `database.cpp`.
 
 Key queries: `findSymbolsByName`/`ByNamePrefix`/`InScope` (union across attached
 library DBs), `findSymbolsVisibleAt` (local scope chain + top-level + wildcard/

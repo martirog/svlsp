@@ -9413,7 +9413,9 @@ LL), on both typo files, and on all 113 ibex files (each preprocessed from
 
 ### 6.43 One Macro Scope for the Project: the Undefined-Macro Check vs. Definition
 
-**Status:** planned 2026-11-29, not started.
+**Status:** done 2026-11-29 (schema v23). See "Outcome" at the end of this
+section. Step 1 (confirming the reported case in the user's project) was
+not done: their project isn't available here; the Emacs test reproduces it.
 
 **Reported** (a big project): a file shows `` undefined macro `FOO` ``,
 yet hover shows `FOO`'s doc and go-to-definition jumps to the right
@@ -9611,6 +9613,72 @@ The claim there that "svlsp compiles each file on its own, so such a file
 shows undefined macro" changes: macros carry over in file-list order.
 Keep `preincludes` for headers in no file list, and say that order in
 `files` / the `.f` now matters, as it does for the compiler.
+
+**Outcome (2026-11-29).** Implemented as steps 2-4 decided.
+- **Preprocessor.** `MacroMap` is a class. With inherited macros
+  (`SvPreprocessor::inherit`), it notes each lookup of a name the compile
+  hasn't defined, undefined or cleared itself. That covers
+  `` `ifdef `` / `` `ifndef `` / `` `elsif ``, an expansion, a multi-line
+  invocation check, and `` `include `MACRO ``. Each read records the
+  name's fingerprint (`macroFingerprint`: form, params, defaults, body;
+  "" = undefined) and where the inherited `define is. `macroScope()` gives
+  the reads and the `MacroEffect`: `clearAll`, plus each name the compile
+  left defined (its last `define record) or undefined. It sits beside
+  `PreprocessorResult`, because ~20 tests unpack that struct. Pre-includes
+  count as the compile's own text.
+- **Inherited macros** (`CompilationController::inheritedMacros`): the
+  config's `defines`, then each earlier listed file's stored effect
+  (`unit_checks` 'macro_effect', parsed and cached per file id until that
+  unit commits again), in order. One exception: the macros `path` defines
+  itself are left out. Its own guard, defined by an earlier file that
+  included it, would otherwise skip its text and wipe its records. (An
+  included file compiled alone already worked that way.)
+  - A listed file gets these instead of `define(name, value)` per config
+    define, so an earlier `` `undef `` of a config define holds.
+  - An included file compiled alone starts from its includer unit's
+    inherited macros, then that unit's macros (the context, part of the
+    key).
+  - A file not in the list (`-y` / `-v`, or no config) is compiled as
+    before.
+- **Cache and recompiles.** For a listed file, the inputs key is the base
+  key plus `|macro-order`, plus each name it read with what it means now.
+  The stored fingerprint uses what it read then. So reordering the list,
+  or an earlier `define changing, misses the cache only for the files that
+  read the name.
+  - `commit` stores the reads (`macro_reads`, schema **v23**: `file_id`,
+    `name`, `seen`, `def_file`, `def_line`, indexed by name) and the effect.
+    When the effect's meaning changes, the units that read a changed name
+    go to `takeMacroDependents()`.
+  - `ProjectRefresher::apply` inserts those dependents into its compile
+    list, after the unit and in config order; the server queues them at
+    `kRest`, not forced. `parseStillValid` re-checks a speculative parallel
+    parse's reads against the macros as they are at commit.
+  - `ProjectRefresher::plan` schedules the readers of a removed unit's
+    macros, since a removal shows in no read.
+- **Navigation.** `SymbolDatabase::inheritedMacroAt(path, name)` reads the
+  location from the file's own reads, or its include context's unit.
+  `pickMacro` prefers it after a same-file earlier define. Hover,
+  definition and signature help use `pickMacro(db, name, path, line)`.
+- **ibex** (113 files): diagnostics identical (6), +6 symbols, all correct.
+  `prim_util_pkg.sv` and `ibex_ex_block.sv` test `` `ifdef INC_ASSERT ``
+  without including `prim_assert.sv` (listed 2nd), and now see it as the
+  simulator does. 63 units read inherited macros (2411 reads). `clk_rst_if.sv`
+  leaves UVM's macros (228 KB effect). `--build-db` 8.2 s, vs 8.9 s before:
+  guarded headers' text is skipped in later units.
+- **Docs:** `docs/usage.md` has "Macros across files: one compilation unit,
+  in file order"; `preincludes` is now for headers no listed file reads.
+
+**Verified:** unit `[macro-scope]` (10 cases: earlier/later order, a
+define in a package, a guarded header read twice, `undef` and
+`undefineall`, a shared guard swapped by reordering with an unrelated unit
+staying cached, an edited / removed / restored define recompiling only its
+reader, the dependents of a compile on its own, a parallel build
+(jobs 4), a config define undefined by an earlier file, definition opening
+the define in effect) plus the v23 migration; Emacs test_65_macro_scope.sh
+(clean use, definition to the earlier file, the file before the define
+still an error); unit 1318/1318 (release and debug), Emacs 360/360,
+corpus 1563 / 31 (log `build/release/corpus_2026-11-29b.log`), `make
+perf-check` small / uvm no regression; ibex rebuilt and diffed as above.
 
 ---
 

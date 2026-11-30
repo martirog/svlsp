@@ -400,13 +400,46 @@ When the error is nested, the note goes on the outermost `` `include ``, the
 one in your file. Include errors are named first, since they usually cause
 the rest. The note goes away when the errors are fixed.
 
+## Macros across files: one compilation unit, in file order
+
+svlsp compiles a project's files as one compilation unit, in the order its
+config lists them, the way a simulator compiles a filelist (IEEE 1800-2017
+3.12.1, the "all files on a command line" model). A `` `define `` holds
+from where it is read: in the rest of its file, and in every file listed
+after it. It holds until an `` `undef `` or `` `undefineall `` ends it.
+Packages, modules and classes don't limit it: a `` `define `` inside
+`package ... endpackage` is still defined after `endpackage`, and in later
+files that don't import the package.
+
+So:
+- A file that uses a macro an earlier file defines, without including that
+  file, is not an error, and the macro expands there.
+- A file listed *before* the define still gets `` undefined macro ``, as
+  it would in the simulator.
+- `` `ifdef `` / `` `ifndef `` see the same macros. A header with an
+  include guard is read by the first file that includes it. Later files
+  that include it skip its text and still have its macros.
+- When several files share one guard name, the first file in the list
+  takes the guarded text. Reordering the list changes which file that is.
+- Go-to-definition, hover and signature help on a macro open the
+  `` `define `` in effect where it is used: the last one read before it in
+  the file order.
+
+**The order matters.** Keep `files` (or the `.f`) in the order your
+simulator compiles. Reordering the list, or editing or removing a
+`` `define ``, recompiles only the later files that used one of the macros
+whose meaning changed.
+
+What is not in the order: a file opened outside any project, and files
+added by `-y` / `-v` library resolution. These are compiled on their own
+as before, with the config's `defines` and `preincludes` only.
+
 ## Headers read before every file: `preincludes`
 
-A simulator compiles a filelist as one compilation unit, so a `` `define ``
-in an earlier file is visible in every later one. Some projects rely on
-this and never include `uvm_macros.svh` where they use its macros. svlsp
-compiles each file on its own, so such a file shows `` undefined macro
-`uvm_info` ``.
+Use pre-includes for headers no file of the list reads. A typical one is
+`uvm_macros.svh` from a UVM install, when no listed file includes it
+before the files that use its macros. A header read by an earlier file of
+the list needs no pre-include (see above).
 
 List those headers as pre-includes. Each is read before every file of the
 project, as if the file started with an `` `include `` of it (like
