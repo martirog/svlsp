@@ -1005,7 +1005,8 @@ What §6.29 changed that other work must know about:
   -- S1 done 2026-11-30 (`pkg::`/`C::`/`$unit::`/`std::` completion,
   access applied); S2 done 2026-11-30 (schema **v24** `symbols.is_static`,
   `staticMembers`, `C::` static-only outside the hierarchy; unit 1335/1335,
-  Emacs 360/360); rest planned. S1 `::` context, S2 `static`
+  Emacs 360/360); S3 done 2026-11-30 (trigger characters `.`/`:`, null
+  for a trigger anywhere but `::`/dot); rest planned. S1 `::` context, S2 `static`
   recorded (schema v24), S3 trigger characters `.`/`:`, S4 qualified head
   in dot chains, S5 out-of-block `function C::` bodies, S6 class type
   parameters bound from `#(...)` (`C::type_id::create(...).`, `req.` in a

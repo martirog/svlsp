@@ -33,11 +33,13 @@ lsp::CompletionParams makeParams(std::string_view path, unsigned line, unsigned 
 }
 
 // Completion after typing `typed` on the line holding `marker` (replacing
-// that line). nullopt when the server returns null.
+// that line). nullopt when the server returns null. With `trigger`, the
+// request says it was triggered by that character (plan.md §6.44 S3).
 std::optional<std::vector<std::string>> labelsAfter(Fixture& f, const std::string& path,
                                                     const std::string& text,
                                                     const std::string& marker,
-                                                    const std::string& typed)
+                                                    const std::string& typed,
+                                                    const std::string& trigger = "")
 {
     const size_t at = text.find(marker);
     REQUIRE(at != std::string::npos);
@@ -50,7 +52,10 @@ std::optional<std::vector<std::string>> labelsAfter(Fixture& f, const std::strin
         lastNl == std::string::npos ? typed.size() : typed.size() - lastNl - 1);
     const auto rows = static_cast<unsigned>(std::count(typed.begin(), typed.end(), '\n'));
 
-    auto result = CompletionProvider::getCompletion(makeParams(path, line + rows, col), f.sdb, doc);
+    auto params = makeParams(path, line + rows, col);
+    if (!trigger.empty())
+        params.context = lsp::CompletionContext{lsp::CompletionTriggerKind::TriggerCharacter, trigger};
+    auto result = CompletionProvider::getCompletion(params, f.sdb, doc);
     if (result.isNull()) return std::nullopt;
     std::vector<std::string> labels;
     for (auto& item : result.get<lsp::Array<lsp::CompletionItem>>())
@@ -272,4 +277,31 @@ TEST_CASE("Scope completion: a single colon still gets bare-name completion",
     auto l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = x ? x : s");
     REQUIRE(l);
     CHECK(has(*l, "sc_pf")); // imported into sc_m: a bare name here
+}
+
+TEST_CASE("Scope completion: a trigger character opens :: and member completion only "
+          "(plan.md §6.44 S3)",
+          "[completion][scope_completion][trigger]")
+{
+    Fixture f;
+    f.ctrl.compile("/sc.sv", kSrc);
+    // The second `:` of `::`, and a `.` after a receiver: the lists.
+    auto l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = sc_p::", ":");
+    REQUIRE(l);
+    CHECK(has(*l, "sc_pf"));
+    l = labelsAfter(f, "/sc.sv", kSrc, "@in_der", "      sc_get().", ".");
+    REQUIRE(l);
+    CHECK(has(*l, "sc_bpub"));
+    // Anywhere else: nothing, not the bare-name list.
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = sc_p:", ":"));
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = x ? x :", ":"));
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = x[3:", ":"));
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    begin :", ":"));
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = 1.", "."));
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    sc_m u(.", "."));
+    CHECK_FALSE(labelsAfter(f, "/sc.sv", kSrc, "@m", "    // a.", "."));
+    // Typed or invoked by hand, a single `:` still gets bare-name completion.
+    l = labelsAfter(f, "/sc.sv", kSrc, "@m", "    x = x ? x :");
+    REQUIRE(l);
+    CHECK(has(*l, "sc_pf"));
 }

@@ -65,6 +65,18 @@ TEST_CASE("ServerState: signature help triggers on '(' and ',' and re-triggers o
     CHECK(*opts.retriggerCharacters == lsp::Array<lsp::String>{";"});
 }
 
+TEST_CASE("ServerState: completion triggers on '.' and ':' and resolves items (plan.md §6.44 S3)",
+          "[lifecycle][completion]")
+{
+    ServerState s;
+    auto result = s.handleInitialize(makeParams());
+    REQUIRE(result.capabilities.completionProvider.has_value());
+    const auto& opts = *result.capabilities.completionProvider;
+    REQUIRE(opts.triggerCharacters.has_value());
+    CHECK(*opts.triggerCharacters == lsp::Array<lsp::String>{".", ":"});
+    CHECK(opts.resolveProvider == true);
+}
+
 TEST_CASE("ServerState: double initialize throws RequestError", "[lifecycle]")
 {
     ServerState s;

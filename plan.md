@@ -9684,7 +9684,7 @@ perf-check` small / uvm no regression; ibex rebuilt and diffed as above.
 
 ### 6.44 Completion After `::` (`pkg::`, `Class::`, `uvm_factory::get().`)
 
-**Status:** S1 and S2 done 2026-11-30 (see "S1 outcome", "S2 outcome"); S3-S6 planned. Asked for by the user: "is completion for
+**Status:** S1-S3 done 2026-11-30 (see each step's "outcome"); S4-S6 planned. Asked for by the user: "is completion for
 static variables, functions or package scope supported, aka
 `uvm_factory::get()` or `pkg_a::helper()`". It isn't. Decisions taken
 2026-11-30 (the user took the recommendations, with S5 and S6 required, not
@@ -9861,6 +9861,18 @@ but keeps only `local` / `protected` (`m_itemAccess`, stored as
 - Check the Emacs test client and lsp-mode's company backend: `:` shouldn't
   produce visible noise, and the null comes back quickly. Measure with
   `test_completion_latency`.
+
+*S3 outcome (2026-11-30):* done. `completionProvider.triggerCharacters =
+{".", ":"}` (`server_state.cpp`). In `getCompletion`, a request with
+`context.triggerKind == TriggerCharacter` gets the `::` branch or the dot
+branch, and null instead of the bare-name list (`a ? b :`, `[3:`,
+`begin :`, `1.`, `.port(`, the first `:` of `::`). An invoked or typed
+request is unchanged. While indexing, the server still turns a null into
+an empty `isIncomplete` list (§6.34 S4). Tests: unit +2 (the capability;
+trigger cases in `test_completion_scope.cpp`). Unit 1337/1337, Emacs
+360/360. Not checked by hand in an editor: whether lsp-mode/company shows
+anything for the null after a single `:`. It shouldn't, and the Emacs
+suite stays green.
 
 **S4 -- a `::`-qualified head in a dot chain.**
 `uvm_factory::get().|`, `pkg::cfg.|`, `C::s_inst.|`, `C::f().g.|`.

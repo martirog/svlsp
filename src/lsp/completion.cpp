@@ -398,6 +398,13 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
         return buildCompletionItems(candidates, prefix, fuzzyEnabled);
     }
 
+    // A trigger character (`.`, `:`) opens member and scope completion only
+    // (plan.md §6.44 S3): `a ? b :`, `[3:`, `begin :`, `.port(`, `1.` and the
+    // first `:` of `::` get nothing, not the whole bare-name list.
+    if (params.context &&
+        params.context->triggerKind == lsp::CompletionTriggerKind::TriggerCharacter)
+        return nullptr;
+
     // Merge DB symbol rows with whatever SV keywords are legal at this
     // scope (plan.md §6.9) before scoring/emptiness-checking, so a file
     // with zero DB symbols (e.g. a brand-new buffer) still offers top-level

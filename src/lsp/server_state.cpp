@@ -42,8 +42,13 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
                 .save      = true,
             },
             // Docs are fetched per item on resolve (plan.md §6.31), never
-            // for the whole list.
-            .completionProvider  = lsp::CompletionOptions{.resolveProvider = true},
+            // for the whole list. `.` and `:` open member and `::` scope
+            // completion on their own (plan.md §6.44 S3); getCompletion
+            // answers null to a trigger character anywhere else.
+            .completionProvider  = lsp::CompletionOptions{
+                .triggerCharacters = lsp::Array<lsp::String>{".", ":"},
+                .resolveProvider   = true,
+            },
             .hoverProvider            = lsp::OneOf<bool, lsp::HoverOptions>(true),
             // Every signature shape opens with '(' and advances on ','; a
             // `for (...)` header advances on ';', which only needs to
