@@ -5,6 +5,7 @@
 #include "SvParser.h"
 #include <antlr4-runtime.h>
 #include <algorithm>
+#include <functional>
 #include <optional>
 
 // ---------------------------------------------------------------------------
@@ -625,7 +626,14 @@ public:
         const std::string parentClass = classTypeName(ctx->class_type());
         recordTypeRef(ctx->class_type());
         for (auto* ict : ctx->interface_class_type()) recordTypeRef(ict->ps_class_identifier());
+        const size_t before = m_records.size();
         pushId(ParseRecordKind::Class, id, ctx, currentScope(), parentClass);
+        // plan.md §6.44 S6: the formals a specialization binds, and the
+        // actuals `extends B #(...)` passes up.
+        if (m_records.size() > before) {
+            m_records[before].typeParams = formalParameterNames(ctx->parameter_port_list());
+            m_records[before].typeArgs   = classTypeArgs(ctx->class_type());
+        }
     }
 
     void exitClass_declaration(SvParser::Class_declarationContext* ctx) override {
@@ -934,6 +942,7 @@ public:
         // type_identifier()/class_type() accessor, so at most one of these
         // is ever non-empty).
         const std::string elementTag = !bareTag.empty() ? bareTag : typeName;
+        const std::string typeArgs = dataTypeArgs(declType);
         for (auto* vda : list->variable_decl_assignment()) {
             auto* id = declaredVariable(vda);
             if (!id) continue;
@@ -952,7 +961,9 @@ public:
                 if (i) detail += ':';
                 detail += layers[i];
             }
+            const size_t before = m_records.size();
             pushId(ParseRecordKind::Signal, id, vda, currentScope(), detail);
+            setTypeArgs(before, typeArgs);
         }
     }
 
@@ -1001,9 +1012,12 @@ public:
         const auto ids = ctx->type_identifier();
         if (ctx->data_type()) { // typedef <data_type> name;
             recordTypeRef(ctx->data_type());
-            if (!ids.empty())
+            if (!ids.empty()) {
+                const size_t before = m_records.size();
                 pushId(ParseRecordKind::Typedef, ids[0]->IDENTIFIER(), ctx, currentScope(),
                        dataTypeName(ctx->data_type()));
+                setTypeArgs(before, dataTypeArgs(ctx->data_type()));
+            }
         } else if (ctx->interface_instance_identifier()) { // typedef intf.T name;
             if (ids.size() >= 2)
                 pushId(ParseRecordKind::Typedef, ids[1]->IDENTIFIER(), ctx, currentScope(),
@@ -1528,6 +1542,83 @@ private:
     }
 
     // Push using the identifier token's position (more precise than the rule start).
+    // ---- Specializations (plan.md §6.44 S6) ----
+    // A `#(...)`'s actuals as ParseRecord::typeArgs: each one's source text
+    // (whitespace collapsed), `\x1F`-joined; a named one as `.N(text)`.
+    std::string argText(antlr4::ParserRuleContext* ctx) const {
+        std::string out;
+        bool space = false;
+        for (char c : m_tokens->getText(ctx)) {
+            if (std::isspace(static_cast<unsigned char>(c))) { space = !out.empty(); continue; }
+            if (space) out += ' ';
+            space = false;
+            out += c;
+        }
+        return out;
+    }
+    std::string parameterValueArgs(SvParser::Parameter_value_assignmentContext* pva) const {
+        auto* list = pva ? pva->list_of_parameter_assignments() : nullptr;
+        if (!list) return "";
+        std::vector<std::string> items;
+        for (auto* o : list->ordered_parameter_assignment())
+            items.push_back(o->param_expression() ? argText(o->param_expression()) : "");
+        for (auto* n : list->named_parameter_assignment())
+            items.push_back("." + (n->parameter_identifier() ? n->parameter_identifier()->getText()
+                                                             : std::string{}) +
+                            "(" + (n->param_expression() ? argText(n->param_expression()) : "") +
+                            ")");
+        std::string out;
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (i) out += '\x1F';
+            out += items[i];
+        }
+        return out;
+    }
+    // The actuals of a class_type's last class name (`C #(x)`, `p::C #(x)`,
+    // `A #(y)::C #(x)` -> x).
+    std::string classTypeArgs(SvParser::Class_typeContext* ct) const {
+        if (!ct) return "";
+        SvParser::Parameter_value_assignmentContext* last = nullptr;
+        for (auto* child : ct->children) {
+            if (dynamic_cast<SvParser::Class_identifierContext*>(child) ||
+                dynamic_cast<SvParser::Ps_class_identifierContext*>(child))
+                last = nullptr;
+            else if (auto* pva = dynamic_cast<SvParser::Parameter_value_assignmentContext*>(child))
+                last = pva;
+        }
+        return parameterValueArgs(last);
+    }
+    std::string dataTypeArgs(SvParser::Data_typeContext* dt) const {
+        return dt ? classTypeArgs(dt->class_type()) : "";
+    }
+    // A class's parameter port list's names in order, value and type
+    // parameters alike (positional actuals count both), `\x1F`-joined.
+    static std::string formalParameterNames(SvParser::Parameter_port_listContext* ppl) {
+        if (!ppl) return "";
+        std::string out;
+        bool first = true;
+        std::function<void(antlr4::tree::ParseTree*)> walk = [&](antlr4::tree::ParseTree* t) {
+            std::string name;
+            if (auto* pa = dynamic_cast<SvParser::Param_assignmentContext*>(t)) {
+                if (pa->parameter_identifier()) name = pa->parameter_identifier()->getText();
+            } else if (auto* ta = dynamic_cast<SvParser::Type_assignmentContext*>(t)) {
+                if (ta->type_identifier()) name = ta->type_identifier()->getText();
+            } else {
+                for (auto* c : t->children) walk(c);
+                return;
+            }
+            if (!first) out += '\x1F';
+            out += name;
+            first = false;
+        };
+        walk(ppl);
+        return out;
+    }
+    // Sets the record pushed since `before` (if any) to carry `args`.
+    void setTypeArgs(size_t before, const std::string& args) {
+        if (m_records.size() > before) m_records[before].typeArgs = args;
+    }
+
     void pushId(ParseRecordKind kind, antlr4::tree::TerminalNode* id,
                 antlr4::ParserRuleContext* ctx,
                 const std::string& parent = "", const std::string& detail = "") {

@@ -2,6 +2,7 @@
 #include "compiler/parse_record.h"
 #include "db/symbol_database.h"
 #include "lsp/symbol_utils.h"
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -93,9 +94,20 @@ std::vector<std::optional<SymbolRow>> resolveCallees(SymbolDatabase& db, const s
 // Otherwise `builtin` is the remaining type text: a container (`$queue:C`),
 // a built-in (`$string`, `mailbox`), a type name that resolves to nothing,
 // or `$root`.
+// What a class's type parameters stand for in one specialization (plan.md
+// §6.44 S6): formal name -> the actual's text, and where to resolve it
+// (where it was written). An unbound formal means its default.
+struct TypeBinding {
+    std::string text;
+    std::string ctxPath;
+    SrcPos      ctxAt;
+};
+using TypeBindings = std::map<std::string, TypeBinding>;
+
 struct ReceiverType {
     std::optional<SymbolRow> owner;
     std::string              builtin;
+    TypeBindings             bindings{}; // owner's, when it is a specialized class
 };
 
 // The type of the receiver chain `segments` (dotCompletionContext's) at

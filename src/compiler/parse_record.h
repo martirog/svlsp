@@ -124,6 +124,12 @@ struct ParseRecord {
     int             endCol{0};     // 0-based column just past a scope's last token
                                     // (on endLine); 0 = unknown (whole end line)
     bool            isStatic{false}; // class member declared `static` (plan.md §6.44 S2)
+    // plan.md §6.44 S6, '\x1F'-joined lists. typeParams: a Class's
+    // parameter port names, in order. typeArgs: the `#(...)` actuals of the
+    // class type a Signal / Typedef is declared with, or a Class `extends`
+    // -- each one's text, a named one as `.N(text)`.
+    std::string     typeParams{};
+    std::string     typeArgs{};
 };
 
 struct ParseError {

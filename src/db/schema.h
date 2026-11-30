@@ -4,7 +4,7 @@ namespace db {
 
 // Current schema version.  Increment and add a migration in Database::initSchema
 // whenever the schema changes.
-inline constexpr int SCHEMA_VERSION = 24;
+inline constexpr int SCHEMA_VERSION = 25;
 
 // DDL executed on a fresh (version-0) database — always reflects the latest schema.
 inline constexpr const char* SCHEMA_DDL = R"sql(
@@ -36,7 +36,10 @@ CREATE TABLE files (
 -- 0 means unknown, and the scope then spans its whole end line.
 -- `is_static` is 1 for a class member declared `static` (schema v24, plan.md
 -- §6.44 S2); an out-of-class method body never carries it (its extern
--- prototype does).
+-- prototype does). `type_params` / `type_args` (schema v25, plan.md §6.44
+-- S6), '\x1F'-joined: a Class row's parameter port names in order; the
+-- `#(...)` actuals of the class type a Signal / Typedef is declared with, or
+-- of a Class's `extends` (a named one written `.N(text)`).
 CREATE TABLE symbols (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
     file_id  INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
@@ -50,7 +53,9 @@ CREATE TABLE symbols (
     scope    TEXT    NOT NULL DEFAULT '',
     access   TEXT    NOT NULL DEFAULT '',
     end_col  INTEGER NOT NULL DEFAULT 0,
-    is_static INTEGER NOT NULL DEFAULT 0
+    is_static INTEGER NOT NULL DEFAULT 0,
+    type_params TEXT NOT NULL DEFAULT '',
+    type_args   TEXT NOT NULL DEFAULT ''
 );
 
 -- Exact-name lookup (workspace/definition queries).
@@ -404,6 +409,14 @@ CREATE VIEW IF NOT EXISTS v_diagnostics AS
 SELECT f.path AS file, d.line AS line, d.col AS col, d.end_col AS end_col,
        d.severity AS severity, d.message AS message, d.source AS source
 FROM diagnostics d JOIN files f ON f.id = d.file_id;
+)sql";
+
+// SQL applied when migrating an existing v24 database to v25: class type
+// parameters and specialization actuals (plan.md §6.44 S6).
+inline constexpr const char* MIGRATION_V24_TO_V25 = R"sql(
+ALTER TABLE symbols ADD COLUMN type_params TEXT NOT NULL DEFAULT '';
+ALTER TABLE symbols ADD COLUMN type_args TEXT NOT NULL DEFAULT '';
+UPDATE schema_version SET version = 25;
 )sql";
 
 // SQL applied when migrating an existing v23 database to v24: whether a

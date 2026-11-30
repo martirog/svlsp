@@ -214,6 +214,7 @@ private:
     mutable int        m_typeDepth = 0; // guards resolveTypeName's own recursion
     mutable std::map<std::string, std::vector<SymbolRow>> m_classChains; // classChainRows
     mutable std::map<std::string, bool> m_typeParameterNames; // isTypeParameterName
+    mutable std::map<std::string, SymbolDatabase::TypeArgs> m_typeArgs; // typeArgsOf
     // With cacheScopes: each file's scope rows and outside scope, by path.
     mutable std::optional<std::map<std::string, std::pair<std::vector<ScopeSpan>, std::string>>>
         m_scopeSpans;
@@ -240,18 +241,37 @@ private:
     std::optional<SymbolRow> lookupBare(const std::string& path, SrcPos at,
                                         const std::string& name, KindFilter filter,
                                         bool withInherited = true) const;
+    // `bindings`, when given, receives the specialization the name ends up
+    // naming (plan.md §6.44 S6): a typedef's `#(...)` actuals bound to its
+    // class's formals; cleared otherwise.
     std::optional<SymbolRow> resolveTypeName(const std::string& type, const std::string& ctxPath,
-                                             SrcPos ctxAt, bool valueType = false) const;
-    std::optional<SymbolRow> followTypedef(const SymbolRow& td, bool valueType) const;
+                                             SrcPos ctxAt, bool valueType = false,
+                                             TypeBindings* bindings = nullptr) const;
+    std::optional<SymbolRow> followTypedef(const SymbolRow& td, bool valueType,
+                                           TypeBindings* bindings = nullptr) const;
+    // plan.md §6.44 S6.
+    const SymbolDatabase::TypeArgs& typeArgsOf(const SymbolRow& row) const;
+    TypeBindings bindArgs(const SymbolRow& cls, const std::string& args,
+                          const std::string& ctxPath, SrcPos ctxAt,
+                          const TypeBindings& outer) const;
+    TypeBindings bindingsForScope(const SymbolRow& cls, const TypeBindings& bindings,
+                                  const std::string& scope) const;
+    std::optional<SymbolRow> resolveSpecialized(const std::string& text,
+                                                const std::string& ctxPath, SrcPos ctxAt,
+                                                const TypeBindings& outer,
+                                                TypeBindings* bindings) const;
     bool hasMembers(const SymbolRow& row) const;
     std::optional<SymbolRow> classInScope(const std::string& scope, const std::string& name,
-                                          bool valueType = false) const;
+                                          bool valueType = false,
+                                          TypeBindings* bindings = nullptr) const;
     std::optional<std::string> resolveQualifierScope(const std::vector<std::string>& segs,
                                                      const std::string& ctxPath,
-                                                     SrcPos ctxAt) const;
+                                                     SrcPos ctxAt,
+                                                     TypeBindings* bindings = nullptr) const;
     std::optional<SymbolRow> memberInScope(const std::string& scope, const std::string& name,
                                            KindFilter prefer) const;
-    ReceiverType typeOfRow(const SymbolRow& row, int indexDepth) const;
+    ReceiverType typeOfRow(const SymbolRow& row, int indexDepth,
+                           const TypeBindings& ownerBindings = {}) const;
     std::optional<SymbolRow> enclosingClassRow(SrcPos at) const;
     std::optional<ReceiverType> receiverType(const std::vector<ChainSegment>& segs,
                                              SrcPos at) const;
@@ -427,8 +447,9 @@ std::optional<SymbolRow> Resolver::lookupBare(const std::string& path, SrcPos at
 // virtual interface's `intf.mp` to its Modport row, else the interface).
 std::optional<SymbolRow> Resolver::resolveTypeName(const std::string& typeIn,
                                                    const std::string& ctxPath, SrcPos ctxAt,
-                                                   bool valueType) const
+                                                   bool valueType, TypeBindings* bindings) const
 {
+    if (bindings) bindings->clear();
     if (typeIn.empty() || m_typeDepth > 16) return std::nullopt;
     const size_t dot = valueType ? typeIn.find('.') : std::string::npos;
     const std::string type = typeIn.substr(0, dot);
@@ -453,7 +474,7 @@ std::optional<SymbolRow> Resolver::resolveTypeName(const std::string& typeIn,
         segs.pop_back();
         auto scope = resolveQualifierScope(segs, ctxPath, ctxAt);
         if (!scope) return std::nullopt;
-        return classInScope(*scope, name, valueType);
+        return classInScope(*scope, name, valueType, bindings);
     }
 
     // Inherited members are skipped: a type name (notably a class's own
@@ -477,7 +498,7 @@ std::optional<SymbolRow> Resolver::resolveTypeName(const std::string& typeIn,
     // keyword, never followed -- go on to the name-only search.
     if (auto td = lookupBare(ctxPath, ctxAt, type, KindFilter::Typedef, /*withInherited=*/false);
         td && !isForwardTypedef(*td))
-        return followTypedef(*td, valueType);
+        return followTypedef(*td, valueType, bindings);
     std::vector<SymbolRow> classes, typedefs, units;
     for (auto& r : m_db.findSymbolsByName(type)) {
         if (r.kind == "Class") classes.push_back(r);
@@ -485,7 +506,8 @@ std::optional<SymbolRow> Resolver::resolveTypeName(const std::string& typeIn,
         if (isDesignUnit(r) && r.scope.empty()) units.push_back(r);
     }
     if (classes.size() == 1) return classes.front();
-    if (classes.empty() && typedefs.size() == 1) return followTypedef(typedefs.front(), valueType);
+    if (classes.empty() && typedefs.size() == 1)
+        return followTypedef(typedefs.front(), valueType, bindings);
     if (valueType && classes.empty() && typedefs.empty() && !units.empty()) {
         const SymbolRow unit = *pickBestSymbol(units, ctxPath);
         if (!modport.empty())
@@ -499,14 +521,162 @@ std::optional<SymbolRow> Resolver::resolveTypeName(const std::string& typeIn,
 // The type a (non-forward) typedef aliases, resolved where it is declared;
 // with `valueType`, a struct/union typedef (no aliased name, Member rows of
 // its own) is that type itself.
-std::optional<SymbolRow> Resolver::followTypedef(const SymbolRow& td, bool valueType) const
+std::optional<SymbolRow> Resolver::followTypedef(const SymbolRow& td, bool valueType,
+                                                 TypeBindings* bindings) const
 {
+    if (bindings) bindings->clear();
     if (isForwardTypedef(td)) return std::nullopt;
     if (td.detail.empty()) {
         if (valueType && hasMembers(td)) return td;
         return std::nullopt;
     }
-    return resolveTypeName(td.detail, td.filePath, posOf(td), valueType);
+    auto target = resolveTypeName(td.detail, td.filePath, posOf(td), valueType, bindings);
+    // `typedef uvm_component_registry #(my_comp, "my_comp") type_id;`
+    // (plan.md §6.44 S6): the typedef's own actuals bind its class.
+    if (bindings && target && target->kind == "Class")
+        if (const auto& ta = typeArgsOf(td); !ta.args.empty())
+            *bindings = bindArgs(*target, ta.args, td.filePath, posOf(td), {});
+    return target;
+}
+
+// The specialization data of `row` (SymbolDatabase::typeArgsOf), memoized.
+const SymbolDatabase::TypeArgs& Resolver::typeArgsOf(const SymbolRow& row) const
+{
+    const std::string key = row.filePath + '\x1F' + std::to_string(row.line) + '\x1F' +
+                            std::to_string(row.col) + '\x1F' + row.kind + '\x1F' + row.name;
+    auto it = m_typeArgs.find(key);
+    if (it == m_typeArgs.end()) it = m_typeArgs.emplace(key, m_db.typeArgsOf(row)).first;
+    return it->second;
+}
+
+namespace {
+std::vector<std::string> splitUnitSep(const std::string& s)
+{
+    std::vector<std::string> out;
+    if (s.empty()) return out;
+    size_t start = 0;
+    while (true) {
+        const size_t sep = s.find('\x1F', start);
+        out.push_back(s.substr(start, sep == std::string::npos ? std::string::npos : sep - start));
+        if (sep == std::string::npos) return out;
+        start = sep + 1;
+    }
+}
+
+std::string trimmed(const std::string& s)
+{
+    const size_t b = s.find_first_not_of(" \t\r\n");
+    if (b == std::string::npos) return "";
+    return s.substr(b, s.find_last_not_of(" \t\r\n") - b + 1);
+}
+
+bool isBareIdentifier(const std::string& s)
+{
+    return !s.empty() && !std::isdigit(static_cast<unsigned char>(s[0])) &&
+           std::all_of(s.begin(), s.end(), [](char c) { return isIdChar(c); });
+}
+
+// `name #( a, .N(b) )` -> {"name", "a\x1F.N(b)"}; {"name", ""} without `#`.
+std::pair<std::string, std::string> splitSpecialization(const std::string& text)
+{
+    const size_t hash = text.find('#');
+    if (hash == std::string::npos) return {trimmed(text), ""};
+    const size_t open = text.find('(', hash);
+    const size_t close = text.rfind(')');
+    if (open == std::string::npos || close == std::string::npos || close < open)
+        return {trimmed(text.substr(0, hash)), ""};
+    std::string args;
+    int depth = 0;
+    std::string cur;
+    for (size_t i = open + 1; i < close; ++i) {
+        const char c = text[i];
+        if (c == '(' || c == '[' || c == '{') ++depth;
+        if (c == ')' || c == ']' || c == '}') --depth;
+        if (c == ',' && depth == 0) {
+            args += trimmed(cur) + '\x1F';
+            cur.clear();
+            continue;
+        }
+        cur += c;
+    }
+    args += trimmed(cur);
+    return {trimmed(text.substr(0, hash)), args};
+}
+} // namespace
+
+// `cls`'s formals bound to the actuals `args` ('\x1F'-joined, as recorded)
+// written at (ctxPath, ctxAt): positional ones in parameter-port order
+// (value parameters count), named ones (`.N(text)`) by name. An actual that
+// is itself a formal bound in `outer` (`class D #(type T) extends B #(T)`)
+// takes that binding.
+TypeBindings Resolver::bindArgs(const SymbolRow& cls, const std::string& args,
+                                const std::string& ctxPath, SrcPos ctxAt,
+                                const TypeBindings& outer) const
+{
+    TypeBindings out;
+    const auto formals = splitUnitSep(typeArgsOf(cls).params);
+    const auto actuals = splitUnitSep(args);
+    for (size_t i = 0; i < actuals.size(); ++i) {
+        std::string formal, text = trimmed(actuals[i]);
+        if (!text.empty() && text[0] == '.') {
+            const size_t open = text.find('(');
+            if (open == std::string::npos || text.back() != ')') continue;
+            formal = trimmed(text.substr(1, open - 1));
+            text = trimmed(text.substr(open + 1, text.size() - open - 2));
+        } else if (i < formals.size()) {
+            formal = formals[i];
+        }
+        if (formal.empty() || text.empty()) continue;
+        if (auto it = outer.find(text); it != outer.end())
+            out[formal] = it->second;
+        else
+            out[formal] = {text, ctxPath, ctxAt};
+    }
+    return out;
+}
+
+// The bindings in force for members declared in `scope`, a class on `cls`'s
+// `extends` chain, when `cls` itself is bound by `bindings`: each class's
+// `extends B #(...)` actuals bind B's formals, in terms of its own.
+TypeBindings Resolver::bindingsForScope(const SymbolRow& cls, const TypeBindings& bindings,
+                                        const std::string& scope) const
+{
+    const auto chain = classChainRows(cls);
+    TypeBindings cur = bindings;
+    for (size_t i = 0; i < chain.size(); ++i) {
+        if (qualifiedScopeOf(chain[i]) == scope) return cur;
+        if (i + 1 < chain.size()) {
+            const auto& args = typeArgsOf(chain[i]).args;
+            cur = args.empty() ? TypeBindings{}
+                               : bindArgs(chain[i + 1], args, chain[i].filePath, posOf(chain[i]), cur);
+        }
+    }
+    return {};
+}
+
+// A type written as text (`T`, `my_comp`, `A #(B #(C))`) resolved at
+// (ctxPath, ctxAt): a formal bound in `outer` is replaced by its actual;
+// a written `#(...)` binds the class it names. `bindings` receives the
+// result's own.
+std::optional<SymbolRow> Resolver::resolveSpecialized(const std::string& text,
+                                                      const std::string& ctxPath, SrcPos ctxAt,
+                                                      const TypeBindings& outer,
+                                                      TypeBindings* bindings) const
+{
+    if (bindings) bindings->clear();
+    if (m_typeDepth > 16) return std::nullopt;
+    const auto [name, args] = splitSpecialization(text);
+    if (auto it = outer.find(name); it != outer.end() && isBareIdentifier(name)) {
+        const TypeBinding b = it->second; // `outer` may be *bindings
+        ++m_typeDepth;
+        auto r = resolveSpecialized(b.text, b.ctxPath, b.ctxAt, {}, bindings);
+        --m_typeDepth;
+        return r;
+    }
+    auto row = resolveTypeName(name, ctxPath, ctxAt, /*valueType=*/true, bindings);
+    if (row && row->kind == "Class" && !args.empty() && bindings)
+        *bindings = bindArgs(*row, args, ctxPath, ctxAt, outer);
+    return row;
 }
 
 // True if struct/union Member rows are scoped under `row` -- a struct
@@ -522,12 +692,14 @@ bool Resolver::hasMembers(const SymbolRow& row) const
 // a typedef declared there followed to the class it aliases (or, with
 // `valueType`, to its struct; see resolveTypeName).
 std::optional<SymbolRow> Resolver::classInScope(const std::string& scope,
-                                                const std::string& name, bool valueType) const
+                                                const std::string& name, bool valueType,
+                                                TypeBindings* bindings) const
 {
+    if (bindings) bindings->clear();
     auto m = memberInScope(scope, name, KindFilter::ScopeLike);
     if (m && m->kind == "Class") return m;
     if (auto td = memberInScope(scope, name, KindFilter::Typedef); td && td->kind == "Typedef")
-        return followTypedef(*td, valueType);
+        return followTypedef(*td, valueType, bindings);
     return std::nullopt;
 }
 
@@ -536,8 +708,10 @@ std::optional<SymbolRow> Resolver::classInScope(const std::string& scope,
 // nested typedef (UVM's `C::type_id::`) followed to the class it aliases.
 std::optional<std::string> Resolver::resolveQualifierScope(const std::vector<std::string>& segs,
                                                            const std::string& ctxPath,
-                                                           SrcPos ctxAt) const
+                                                           SrcPos ctxAt,
+                                                           TypeBindings* bindings) const
 {
+    if (bindings) bindings->clear();
     if (segs.empty()) return std::nullopt;
     std::string scope;
     if (segs[0] == "$unit") {
@@ -548,14 +722,14 @@ std::optional<std::string> Resolver::resolveQualifierScope(const std::vector<std
             if (r.kind == "Package") { isPackage = true; break; }
         if (isPackage) {
             scope = segs[0];
-        } else if (auto cls = resolveTypeName(segs[0], ctxPath, ctxAt)) {
+        } else if (auto cls = resolveTypeName(segs[0], ctxPath, ctxAt, false, bindings)) {
             scope = qualifiedScopeOf(*cls);
         } else {
             return std::nullopt;
         }
     }
     for (size_t i = 1; i < segs.size(); ++i) {
-        auto nested = classInScope(scope, segs[i]);
+        auto nested = classInScope(scope, segs[i], false, bindings);
         if (!nested) return std::nullopt;
         scope = qualifiedScopeOf(*nested);
     }
@@ -616,7 +790,8 @@ std::optional<SymbolRow> Resolver::rootMember(const std::string& name) const
 // that doesn't resolve. A named block is its own owner (indexed for a
 // generate loop's `gen[0]`), and so is a design unit named from the top, a
 // struct-typed variable declared with an inline struct.
-ReceiverType Resolver::typeOfRow(const SymbolRow& row, int indexDepth) const
+ReceiverType Resolver::typeOfRow(const SymbolRow& row, int indexDepth,
+                                 const TypeBindings& ownerBindings) const
 {
     if (row.kind == "Block" || isView(row) || (isDesignUnit(row) && indexDepth == 0))
         return {row, ""};
@@ -642,8 +817,27 @@ ReceiverType Resolver::typeOfRow(const SymbolRow& row, int indexDepth) const
     }
     if (firstTypeLayer(type) != type || (type[0] == '$' && type.rfind("$unit::", 0) != 0))
         return {std::nullopt, type}; // a container or a built-in type
-    if (auto owner = resolveTypeName(type, row.filePath, posOf(row), /*valueType=*/true))
-        return {owner, ""};
+    // plan.md §6.44 S6: a formal the owner binds (`T create()` in
+    // `uvm_component_registry #(my_comp)`) is its actual; a declared
+    // `C #(...)` binds C.
+    ReceiverType out;
+    if (auto it = ownerBindings.find(type); it != ownerBindings.end()) {
+        const TypeBinding b = it->second;
+        out.owner = resolveSpecialized(b.text, b.ctxPath, b.ctxAt, {}, &out.bindings);
+    } else if (type.find('#') != std::string::npos) {
+        // A return type is its written text (`uvm_component_registry
+        // #(T, Tname) get()`): its actuals may be the owner's formals.
+        out.owner = resolveSpecialized(type, row.filePath, posOf(row), ownerBindings,
+                                       &out.bindings);
+    } else {
+        out.owner = resolveTypeName(type, row.filePath, posOf(row), /*valueType=*/true,
+                                    &out.bindings);
+        if (out.owner && out.owner->kind == "Class" && row.kind != "Instance")
+            if (const auto& ta = typeArgsOf(row); !ta.args.empty())
+                out.bindings = bindArgs(*out.owner, ta.args, row.filePath, posOf(row),
+                                        ownerBindings);
+    }
+    if (out.owner) return out;
     return {std::nullopt, type};
 }
 
@@ -674,13 +868,17 @@ std::optional<ReceiverType> Resolver::receiverType(const std::vector<ChainSegmen
     ReceiverType type;
     if (!first.qualifier.empty()) {
         // `uvm_factory::get().`, `pkg::cfg.` (plan.md §6.44 S4): the member
-        // of the scope the qualifier names, as `A::B::name` resolves.
-        auto scope = resolveQualifierScope(first.qualifier, m_path, at);
+        // of the scope the qualifier names, as `A::B::name` resolves. With
+        // the qualifier's specialization (`C::type_id::`, S6).
+        TypeBindings qb;
+        auto scope = resolveQualifierScope(first.qualifier, m_path, at, &qb);
         if (!scope) return std::nullopt;
         auto row = memberInScope(*scope, first.name,
                                  first.isCall ? KindFilter::Callable : KindFilter::Value);
         if (!row) return std::nullopt;
-        type = typeOfRow(*row, first.indexDepth);
+        const auto cls = classRowForScope(*scope);
+        type = typeOfRow(*row, first.indexDepth,
+                         cls ? bindingsForScope(*cls, qb, row->scope) : TypeBindings{});
     } else if (!first.isCall && first.indexDepth == 0 && first.name == "this") {
         type.owner = enclosingClassRow(at);
     } else if (!first.isCall && first.indexDepth == 0 && first.name == "$root") {
@@ -691,11 +889,17 @@ std::optional<ReceiverType> Resolver::receiverType(const std::vector<ChainSegmen
         auto chain = classChainRows(*self);
         if (chain.size() < 2) return std::nullopt;
         type.owner = chain[1];
+        type.bindings = bindingsForScope(*self, {}, qualifiedScopeOf(chain[1]));
     } else {
         auto row = lookupBare(m_path, at, first.name,
                               first.isCall ? KindFilter::Callable : KindFilter::Value);
         if (!row) return std::nullopt;
-        type = typeOfRow(*row, first.indexDepth);
+        // An inherited member (`req` in a `uvm_driver #(my_item)` subclass,
+        // S6) sees its class's formals as the cursor's class binds them.
+        TypeBindings b;
+        if (classRowForScope(row->scope))
+            if (auto self = enclosingClassRow(at)) b = bindingsForScope(*self, {}, row->scope);
+        type = typeOfRow(*row, first.indexDepth, b);
     }
 
     for (size_t i = 1; i < segs.size(); ++i) {
@@ -708,7 +912,10 @@ std::optional<ReceiverType> Resolver::receiverType(const std::vector<ChainSegmen
                          segs[i].isCall ? KindFilter::Callable : KindFilter::Value);
         }
         if (!m) return std::nullopt;
-        type = typeOfRow(*m, segs[i].indexDepth);
+        const TypeBindings b = type.owner && type.owner->kind == "Class"
+                                   ? bindingsForScope(*type.owner, type.bindings, m->scope)
+                                   : TypeBindings{};
+        type = typeOfRow(*m, segs[i].indexDepth, b);
     }
     if (!type.owner && type.builtin.empty()) return std::nullopt;
     return type;

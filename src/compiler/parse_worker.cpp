@@ -119,6 +119,8 @@ void put(Writer& w, const ParseRecord& p)
     w.str(p.access);
     w.i32(p.endCol);
     w.u8(p.isStatic ? 1 : 0);
+    w.str(p.typeParams);
+    w.str(p.typeArgs);
 }
 
 void get(Reader& r, ParseRecord& p)
@@ -136,6 +138,8 @@ void get(Reader& r, ParseRecord& p)
     p.access  = r.str();
     p.endCol  = r.i32();
     p.isStatic = r.u8() != 0;
+    p.typeParams = r.str();
+    p.typeArgs   = r.str();
 }
 
 void put(Writer& w, const ParseError& e)

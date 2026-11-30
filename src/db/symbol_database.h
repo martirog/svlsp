@@ -363,6 +363,18 @@ public:
     // body's name is included through it.
     std::unordered_set<std::string> staticMembers(const std::string& scope) const;
 
+    // A row's specialization data (schema v25, plan.md §6.44 S6), found by
+    // its file, position, name and kind in this DB or an attached library
+    // DB: a Class's parameter port names (`params`), and the `#(...)` actuals
+    // of a Signal's / Typedef's declared class type or a Class's `extends`
+    // (`args`), '\x1F'-joined (ParseRecord::typeParams / typeArgs). Empty
+    // for a row without them, or from a library DB built before v25.
+    struct TypeArgs {
+        std::string params;
+        std::string args;
+    };
+    TypeArgs typeArgsOf(const SymbolRow& row) const;
+
     // Delete `fileId`'s diagnostics from `source` (schema.h's
     // diagnostics.source) then insert `errors` as that source's. Other
     // sources' rows are left alone.

@@ -439,8 +439,9 @@ void SymbolDatabase::replaceSymbols(int64_t fileId,
 
     auto ins = m_db.prepare(
         "INSERT INTO symbols "
-        "(file_id,kind,name,line,col,parent,detail,end_line,scope,access,end_col,is_static) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
+        "(file_id,kind,name,line,col,parent,detail,end_line,scope,access,end_col,is_static,"
+        "type_params,type_args) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
     for (const auto& r : records) {
         ins.reset();
         ins.bind(1, fileId)
@@ -454,7 +455,9 @@ void SymbolDatabase::replaceSymbols(int64_t fileId,
            .bind(9, r.scope)
            .bind(10, r.access)
            .bind(11, r.endCol)
-           .bind(12, r.isStatic ? 1 : 0);
+           .bind(12, r.isStatic ? 1 : 0)
+           .bind(13, r.typeParams)
+           .bind(14, r.typeArgs);
         ins.step();
     }
 
@@ -526,6 +529,26 @@ std::unordered_set<std::string> SymbolDatabase::staticMembers(const std::string&
         while (stmt.step()) names.insert(stmt.columnText(0));
     }
     return names;
+}
+
+SymbolDatabase::TypeArgs SymbolDatabase::typeArgsOf(const SymbolRow& row) const
+{
+    for (size_t i = 0; i <= m_attachedLibraryPaths.size(); ++i) {
+        const std::string schema = i == 0 ? "main" : "lib" + std::to_string(i - 1);
+        if (i > 0) {
+            auto chk = m_db.prepare("SELECT 1 FROM pragma_table_info('symbols', '" + schema +
+                                    "') WHERE name = 'type_args'");
+            if (!chk.step()) continue; // built before schema v25
+        }
+        auto stmt = m_db.prepare("SELECT s.type_params, s.type_args FROM " + schema +
+                                 ".symbols s JOIN " + schema +
+                                 ".files f ON f.id = s.file_id "
+                                 "WHERE f.path = ? AND s.line = ? AND s.col = ? AND s.name = ? "
+                                 "AND s.kind = ? LIMIT 1");
+        stmt.bind(1, row.filePath).bind(2, row.line).bind(3, row.col).bind(4, row.name).bind(5, row.kind);
+        if (stmt.step()) return {stmt.columnText(0), stmt.columnText(1)};
+    }
+    return {};
 }
 
 void SymbolDatabase::replaceDiagnostics(int64_t fileId,

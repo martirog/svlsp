@@ -70,7 +70,7 @@ SELECT name, base FROM uvm.v_classes WHERE name LIKE 'uvm_%';
 These views are the stable interface. A later schema may add views, or
 columns at the end of a view. It won't rename or remove any. Use them
 rather than the raw tables. The tables change shape whenever svlsp needs
-them to (24 schema versions so far).
+them to (25 schema versions so far).
 
 General rules:
 - Lines are 1-based. Columns are 0-based.

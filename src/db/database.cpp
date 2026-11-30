@@ -205,6 +205,12 @@ void Database::initSchema()
         execute(col.step() ? "UPDATE schema_version SET version = 24;"
                            : db::MIGRATION_V23_TO_V24);
     }
+    if (v < 25) {
+        // Same guard as v12.
+        auto col = prepare("SELECT 1 FROM pragma_table_info('symbols') WHERE name = 'type_args'");
+        execute(col.step() ? "UPDATE schema_version SET version = 25;"
+                           : db::MIGRATION_V24_TO_V25);
+    }
     // v22: the external read-only views (plan.md §6.20), re-created on
     // every migration.
     // (Also when the v16 repair set back a current database.)

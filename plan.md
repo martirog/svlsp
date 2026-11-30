@@ -9684,7 +9684,7 @@ perf-check` small / uvm no regression; ibex rebuilt and diffed as above.
 
 ### 6.44 Completion After `::` (`pkg::`, `Class::`, `uvm_factory::get().`)
 
-**Status:** S1-S5 done 2026-11-30 (see each step's "outcome"); S6 planned. Asked for by the user: "is completion for
+**Status:** done 2026-11-30, S1-S6 (schema v24, v25; see each step's "outcome"). Asked for by the user: "is completion for
 static variables, functions or package scope supported, aka
 `uvm_factory::get()` or `pkg_a::helper()`". It isn't. Decisions taken
 2026-11-30 (the user took the recommendations, with S5 and S6 required, not
@@ -10012,6 +10012,50 @@ to be handled").
   the member-type rule; no deduction from arguments; nested bindings
   (`A #(B #(C))`) resolve one level at a time, recursively, depth-capped
   like `m_typeDepth`.
+
+*S6 outcome (2026-11-30):* done, schema **v25**.
+- **Data.** `ParseRecord::typeParams` (a Class's parameter port names in
+  order, value and type parameters alike) and `typeArgs` (the `#(...)`
+  actuals of a Typedef's / Signal's declared class type, or a Class's
+  `extends`; each actual's source text with whitespace collapsed, a named
+  one as `.N(text)`; `\x1F`-joined). Stored in `symbols.type_params` /
+  `type_args` (migration v24 -> v25), carried by the parse worker. Not in
+  `symbols.detail`, so no detail reader changes. Read lazily by position
+  (`SymbolDatabase::typeArgsOf`, memoized per Resolver) rather than added to
+  every `SymbolRow` query. A library DB before v25 has none: its
+  specializations fall back to defaults.
+- **Resolution.** `TypeBindings` (formal -> actual text + where it was
+  written) on `ReceiverType`.
+  - `followTypedef` binds a typedef's actuals to its class (`type_id`).
+    `resolveTypeName` / `classInScope` / `resolveQualifierScope` pass that
+    out through an optional parameter.
+  - `bindArgs` maps positional actuals in port order, named ones by name.
+    An actual that is itself an outer formal takes the outer binding.
+  - `bindingsForScope` composes `extends B #(...)` up the chain, so a member
+    declared in an ancestor sees the ancestor's formals as bound.
+  - `typeOfRow` substitutes a bound formal (resolving the actual where it
+    was written), resolves a `#(...)` written in a return type with the
+    owner's bindings (`uvm_component_registry #(T, Tname) get()`), and
+    binds a variable's declared `C #(...)`. `receiverType` threads all of
+    it: a qualified head, `super`, a bare inherited member, each segment.
+- **What works:** `C::type_id::create(...).` (component and object
+  registries), `C::type_id::get().create(...).`, `req.` in a
+  `uvm_driver #(item)` subclass and through an intermediate parameterized
+  class, `fifo.peek().` / `fifo.last.` on `uvm_tlm_fifo #(.T(item))`.
+  Hover/definition on a member after `create(...)` is exact.
+- **Not done:** a qualifier's own `C #(X)::` actuals aren't kept
+  (`qualifierBefore` drops them), so `uvm_config_db #(cfg)::` binds
+  nothing. Its `get` returns `bit`, so only signature help would show it.
+  Signature help and hover still show the formal (`T create(...)`), not
+  the actual. An unbound formal whose default is another formal
+  (`type RSP = REQ`) takes that default as declared, not as bound. A Port
+  (function argument) of a specialized type isn't recorded.
+- Tests: unit +8 (walker formals/actuals; migration; parse-worker round
+  trip; `test_completion_specialization.cpp`, 5 cases). Unit 1352/1352,
+  Emacs 360/360, `make test-integration-uvm` 15/15, UVM corpus 1563 / 31
+  (log `build/release/corpus_2026-11-30.log`; references counts identical
+  to `corpus_2026-11-29b.log`, which also covers S4), `make perf-check`
+  no regression.
 
 #### Decisions (taken 2026-11-30)
 1. **`C::` from outside the hierarchy offers static members only (8.23)**,

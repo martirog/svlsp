@@ -1,6 +1,6 @@
 # svlsp — Handoff Document
 
-**Last updated:** 2026-11-29 (§6.20 done: external read-only DB access, v22 views, tools/svlsp_graph.py; §6.43 done: one macro scope in file order, v23).
+**Last updated:** 2026-11-30 (§6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
 
 This file covers only **current state, what's next, and what you need to know
 to work in the repo**. The full design and implementation history of every
@@ -1009,7 +1009,10 @@ What §6.29 changed that other work must know about:
   for a trigger anywhere but `::`/dot); S4 done 2026-11-30 (a `::`-qualified
   head in dot chains: `uvm_factory::get().`); S5 done 2026-11-30
   (`function void C::` offers C's own prototypes, bodiless first); S6
-  planned. S1 `::` context, S2 `static`
+  done 2026-11-30 (schema **v25** `type_params`/`type_args`; class type
+  parameters bound from `#(...)`: `C::type_id::create(...).`, `req.` in a
+  driver). Unit 1352/1352, Emacs 360/360, UVM integration 15/15, corpus
+  1563 / 31, perf-check ok. S1 `::` context, S2 `static`
   recorded (schema v24), S3 trigger characters `.`/`:`, S4 qualified head
   in dot chains, S5 out-of-block `function C::` bodies, S6 class type
   parameters bound from `#(...)` (`C::type_id::create(...).`, `req.` in a
@@ -1207,10 +1210,10 @@ uses `SymbolDatabase::pickSameFilePreferred` (the simpler half of
 - `""` as a *scope* means top level — `findSymbolsInScope("")` returns every
   top-level symbol, so guard against an empty resolved type.
 
-### Database (`src/db/`, schema v24)
+### Database (`src/db/`, schema v25)
 
 Tables: `files` (identity since v17: `content_hash` SHA-256, `size`, `mtime_ns`, `stat_ns`, `inputs_fp`), `include_directives`, `symbols (kind, name, line, col, parent, detail, end_line,
-scope, access, end_col, is_static (v24, §6.44))`, `diagnostics (… source, subject)`, `symbol_docs`, `imports (pkg_name, item, is_export, scope)`,
+scope, access, end_col, is_static (v24), type_params, type_args (v25, §6.44))`, `diagnostics (… source, subject)`, `symbol_docs`, `imports (pkg_name, item, is_export, scope)`,
 `instantiations`, `library_include_dirs`, `library_build_info`,
 `file_includes`, `macros`, `macro_reads` (v23, §6.43); the external read-only `v_*` views (v22, docs/db-schema.md). Migrations run automatically in `database.cpp`.
 

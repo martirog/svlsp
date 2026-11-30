@@ -105,9 +105,13 @@ TEST_CASE("parse worker: a walk result survives encode/decode", "[parse_worker]"
     // isStatic (plan.md §6.44 S2) survives too.
     auto withStatic = walked;
     withStatic.records[0].isStatic = true;
+    withStatic.records[0].typeParams = "T\x1FN";
+    withStatic.records[0].typeArgs = ".T(int)";
     WalkResult back3;
     REQUIRE(decodeWalkResult(encodeWalkResult(withStatic), back3));
     CHECK(back3.records[0].isStatic);
+    CHECK(back3.records[0].typeParams == "T\x1FN");
+    CHECK(back3.records[0].typeArgs == ".T(int)");
     CHECK_FALSE(back3.records[1].isStatic);
 }
 

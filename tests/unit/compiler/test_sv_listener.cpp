@@ -2426,6 +2426,36 @@ TEST_CASE("a class member's static qualifier is recorded (plan.md §6.44 S2)",
     CHECK(ext == 2);
 }
 
+TEST_CASE("class formals and #(...) actuals are recorded (plan.md §6.44 S6)",
+          "[compiler][listener][specialization]") {
+    auto [recs, errs, imps, insts, calls, incScopes, typeRefs] = walkSource(
+        "class sp_reg #(type T = int, string N = \"x\", int W = 8, type U = T);\n"
+        "endclass\n"
+        "class sp_plain; endclass\n"
+        "class sp_item; endclass\n"
+        "class sp_sub extends sp_reg #(sp_item, \"sp_item\");\n"
+        "  typedef sp_reg #( sp_item ,\n  \"sp_item\" ) type_id;\n"
+        "  sp_reg #(.T(int unsigned), .W(4)) a, b;\n"
+        "  sp_plain p;\n"
+        "endclass\n");
+    REQUIRE(errs.empty());
+    auto rec = [&](ParseRecordKind kind, const char* name) {
+        auto* r = findRecord(recs, kind, name);
+        REQUIRE(r != nullptr);
+        return *r;
+    };
+    CHECK(rec(ParseRecordKind::Class, "sp_reg").typeParams == "T\x1FN\x1FW\x1FU");
+    CHECK(rec(ParseRecordKind::Class, "sp_plain").typeParams.empty());
+    CHECK(rec(ParseRecordKind::Class, "sp_sub").typeArgs == "sp_item\x1F\"sp_item\"");
+    CHECK(rec(ParseRecordKind::Class, "sp_sub").detail == "sp_reg");
+    // Whitespace collapsed, line breaks too.
+    CHECK(rec(ParseRecordKind::Typedef, "type_id").typeArgs == "sp_item\x1F\"sp_item\"");
+    CHECK(rec(ParseRecordKind::Typedef, "type_id").detail == "sp_reg");
+    CHECK(rec(ParseRecordKind::Signal, "a").typeArgs == ".T(int unsigned)\x1F.W(4)");
+    CHECK(rec(ParseRecordKind::Signal, "b").typeArgs == ".T(int unsigned)\x1F.W(4)");
+    CHECK(rec(ParseRecordKind::Signal, "p").typeArgs.empty());
+}
+
 // ---------------------------------------------------------------------------
 // Block scopes (plan.md §6.30, "block scopes"): a begin/end or fork/join
 // block that declares something, a named block, a generate block, and a
