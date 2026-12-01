@@ -61,7 +61,7 @@ make docs        # Both
 - [Phase 4 — ANTLR4 Compiler Front-End](phase4-antlr4-compiler.md)
 - [Phase 5 — SQLite Database Layer](phase5-sqlite-database.md)
 - [Phase 6 — End-to-End Integration and Polishing](phase6-lsp-providers.md)
-- [Usage Guide](usage.md) — configuring `initializationOptions` and `--log-files`
+- [Usage Guide](usage.md) — configuring `initializationOptions` and `--log-files`; Vim and Neovim setup
   *(started ahead of Phase 6.6; will grow into the full end-user guide as more of
   that phase lands)*
 

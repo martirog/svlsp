@@ -8,7 +8,7 @@ editor/client at connect time), and the `--version`, `--log-files`,
 `--build-db` command-line flags (all set when you launch the binary). It
 will grow into the full end-user guide tracked by `plan.md` Phase 6.6 as
 more of that phase lands; for now it only covers what's actually
-implemented.
+implemented. Editor setup for Vim and Neovim is under "Editor setup" below.
 
 ## Configuring the server: `initializationOptions`
 
@@ -137,6 +137,115 @@ database). Set `svlsp.docComments` to `false` to collect none:
 Like `fuzzyCompletion`, anything other than a JSON boolean `false` leaves
 it on. It applies to what the server compiles itself; a library database
 has its docs decided when it is built (`--no-doc-comments`, below).
+
+## Editor setup: Vim and Neovim
+
+> **Status:** these configurations have not yet been run in a real Vim or
+> Neovim. The server side was checked with a scripted client sending
+> Neovim 0.11's Linux client capabilities: hover, definition, diagnostics,
+> indexing progress, both `svlsp.*` commands and `--socket` all worked.
+
+What every client needs to know:
+
+- **Command.** `svlsp` over stdin/stdout, or `svlsp --socket` (see
+  `--socket` below).
+- **File types.** Vim and Neovim call `*.sv`/`*.svh` `systemverilog` and
+  `*.v` `verilog`. `*.svi` isn't detected by either, and Vim 8.0 doesn't
+  detect `*.vh` either; map those yourself.
+- **Root.** The server finds the project config itself, walking up from
+  each file's directory to the nearest `.svlsp.json`, `svlsp.json`,
+  `.svlsp.f`, `svlsp.f` or `files.f`. The root the editor sends only
+  chooses the socket in `--socket` mode, so use the same names as root
+  markers.
+- **Settings** go in `initializationOptions`, under `svlsp` (above).
+- **File watching.** The server registers its watchers only if the client
+  offers `workspace.didChangeWatchedFiles.dynamicRegistration`. Neovim turns
+  that off by default on Linux, and the Vim clients listed below lack it
+  (as far as we know). Without it, run `svlsp.refresh` after a branch
+  switch, or use the `post-checkout` hook (see "Branch switches" below).
+- **`--socket` and several editors.** A project's server serves one editor
+  at a time. A second editor on the same project waits 5 s, then gets an
+  error. If you keep several Vim instances open on one project, use plain
+  `svlsp`.
+
+### Neovim 0.11 and later (built-in client)
+
+```lua
+vim.filetype.add({ extension = { svi = 'systemverilog', vh = 'verilog' } })
+
+vim.lsp.config('svlsp', {
+  cmd = { 'svlsp' },                     -- or { 'svlsp', '--socket' }
+  filetypes = { 'verilog', 'systemverilog' },
+  root_markers = { '.svlsp.json', 'svlsp.json', '.svlsp.f', 'svlsp.f', 'files.f', '.git' },
+  init_options = { svlsp = { fuzzyCompletion = true } },
+  -- Opt in to file watching on Linux (Neovim's Linux watcher uses inotifywait).
+  capabilities = { workspace = { didChangeWatchedFiles = { dynamicRegistration = true } } },
+})
+vim.lsp.enable('svlsp')
+
+-- :SvlspRefresh, or :SvlspRefresh! for --rehash
+vim.api.nvim_create_user_command('SvlspRefresh', function(o)
+  for _, c in ipairs(vim.lsp.get_clients({ name = 'svlsp' })) do
+    c:exec_cmd({ title = 'refresh', command = 'svlsp.refresh',
+                 arguments = o.bang and { '--rehash' } or {} })
+  end
+end, { bang = true })
+```
+
+- **Completion.** Enable it with
+  `vim.lsp.completion.enable(true, client.id, bufnr, { autotrigger = true })`
+  in an `LspAttach` autocmd, or use nvim-cmp or blink.cmp. Docs come per
+  item through `completionItem/resolve`.
+- **Indexing progress** reaches `vim.lsp.status()` and the `LspProgress`
+  autocmd; fidget.nvim shows it.
+- **nvim-lspconfig** has configs for other SystemVerilog servers (verible,
+  svls, svlangserver, veridian) on the same file types. Don't enable those
+  alongside svlsp.
+- **Neovim 0.5 to 0.10.** Register the same fields through nvim-lspconfig:
+  `require('lspconfig.configs').svlsp = { default_config = { ... } }`,
+  with `root_dir = require('lspconfig.util').root_pattern(...)` in place of
+  `root_markers`. Then call `require('lspconfig').svlsp.setup({})`.
+
+### Vim
+
+| Client | Needs | Notes |
+|---|---|---|
+| [vim-lsp](https://github.com/prabirshrestha/vim-lsp) | Vim 8.0+ (`+job +lambda +timers`) | Hover opens in the preview window on Vim without popup windows (before 8.1) |
+| [yegappan/lsp](https://github.com/yegappan/lsp) | Vim 9.0+ | |
+| [coc.nvim](https://github.com/neoclide/coc.nvim) | Vim 8.1.2269+ or Neovim, Node.js | |
+| [ALE](https://github.com/dense-analysis/ale) | Vim 8.0+ | Diagnostics and basic navigation |
+
+vim-lsp:
+
+```vim
+au User lsp_setup call lsp#register_server({
+  \ 'name': 'svlsp',
+  \ 'cmd': {_ -> ['svlsp']},
+  \ 'allowlist': ['verilog', 'systemverilog'],
+  \ 'root_uri': {_ -> lsp#utils#path_to_uri(lsp#utils#find_nearest_parent_file_directory(
+  \     lsp#utils#get_buffer_path(), ['.svlsp.json', '.svlsp.f', '.git']))},
+  \ 'initialization_options': {'svlsp': {'fuzzyCompletion': v:true}},
+  \ })
+command! SvlspRefresh call lsp#ui#vim#execute_command#_execute({
+  \ 'server_name': 'svlsp', 'command_name': 'svlsp.refresh', 'command_args': []})
+```
+
+coc.nvim (`:CocConfig`):
+
+```json
+{
+  "languageserver": {
+    "svlsp": {
+      "command": "svlsp",
+      "filetypes": ["verilog", "systemverilog"],
+      "rootPatterns": [".svlsp.json", ".svlsp.f", ".git"],
+      "initializationOptions": { "svlsp": { "fuzzyCompletion": true } }
+    }
+  }
+}
+```
+
+Refresh with `:call CocAction('runCommand', 'svlsp.refresh')`.
 
 ## Checking what you actually built: `--version`
 
