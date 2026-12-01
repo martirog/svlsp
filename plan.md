@@ -10096,6 +10096,8 @@ to be handled").
 - Emacs: `test_66_scope_completion.sh` (fixture `scope_completion.sv`):
   `pkg::`, `C::` static-only, `C::get().`, a `:`-triggered request that
   returns nothing, `function void C::|`, `C::type_id::create("c").|`.
+  Written 2026-12-01: 6 cases, typed over `// @name` lines of the open
+  buffer; Emacs 366/366.
 - UVM corpus, once at the end (not per step): `uvm_factory::`,
   `uvm_config_db#(int)::`, `uvm_factory::get().`,
   `my_comp::type_id::create("c", this).` and `req.` in a driver, against
