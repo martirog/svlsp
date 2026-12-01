@@ -10103,6 +10103,184 @@ to be handled").
   `my_comp::type_id::create("c", this).` and `req.` in a driver, against
   UVM's own classes. Check `test_references_uvm` counts after S4 and S6.
 
+### 6.45 Specialization Leftovers: `C #(X)::`, Bound Types in Hover and Signature Help
+
+**Status:** planned 2026-12-01, not started; decisions taken 2026-12-01
+(the user took the recommendations). These are the items §6.44 S6
+left open ("S6 outcome", "Not done"), plus the library-DB fallback S6
+relies on. Asked for by the user: "plan the S6 leftovers as §6.45".
+
+**What happens today** (read 2026-12-01):
+- **`type RSP = REQ` defaults.** `bindArgs` (`src/lsp/symbol_resolution.cpp`)
+  binds only the formals an actual is written for. An unbound formal falls
+  through to `resolveTypeName`, which resolves the TypeParameter row's
+  default text (its detail) where the *class* declares it. For `RSP = REQ`
+  that text is `REQ`, which resolves to the TypeParameter `REQ` and then to
+  *its* default (`uvm_sequence_item`), not to the bound `REQ`. So `rsp.` in
+  a `uvm_driver #(my_item)` subclass completes `uvm_sequence_item`, not
+  `my_item`. That is wrong rather than empty. `uvm_driver`, `uvm_sequencer`,
+  `uvm_sequence` and `uvm_seq_item_pull_port` all declare `RSP = REQ`.
+- **A qualifier's own actuals.** `qualifierBefore` (`symbol_utils.cpp`)
+  skips the `#(...)` after a segment, and so does `resolveQualifierScope`
+  (resolveAt step 1). `uvm_config_db #(my_cfg)::get(` and
+  `uvm_pool #(string, item)::get_global(...).` resolve against the unbound
+  class, so every formal takes its default.
+- **Hover and signature help show formals.** `HoverProvider::getHover`
+  shows `displayDetail(best)` of the resolved row, and signature help
+  builds its label from `portLabel` of `db.portsOf(scope)`. Neither knows
+  the receiver it was reached through. `resolveSymbolAt` returns only
+  `{row, exact}`; the bindings `receiverType` computed are dropped. So
+  hover on `create` in `my_comp::type_id::create(` shows `T`, and
+  `uvm_config_db #(my_cfg)::get(` shows `inout T value`.
+- **Function arguments.** `enterTf_port_item` records a Port's type text
+  but not its `#(...)` actuals (`setTypeArgs` is called for typedefs,
+  Signals and `extends` only). In `function void f(uvm_tlm_fifo #(item) q);`
+  `q.peek().` takes `T`'s default. A local variable (a Signal) already
+  works.
+- **Old library DBs.** A prebuilt library DB (`libraryDbs`, not one svlsp
+  builds from `libraryDbSources`, which is rebuilt on a schema change)
+  from before v24/v25 has no `is_static` / `type_params` / `type_args`.
+  Static filtering is skipped for it and its specializations fall back to
+  defaults. Nothing says so: `libraryDbProblems` (`db/library_check.cpp`)
+  reports only a *newer* schema.
+
+#### Steps (each ships alone, in this order)
+
+**S1 -- a default that names another formal (`type RSP = REQ`).**
+- In `bindArgs`, after the written actuals are bound: for each of `cls`'s
+  formals still unbound whose TypeParameter default (the row's detail) is
+  a bare identifier naming another formal of `cls` that *is* bound, bind
+  it to the same actual. Repeat until nothing changes (`A = B, B = C`),
+  capped at the formal count.
+- Also when *no* actual is written at all (`extends uvm_driver`, or a bare
+  `uvm_driver d;`): nothing is bound, so nothing changes. The defaults
+  already chain correctly there.
+- `bindingsForScope` gets it for free, since it composes through
+  `bindArgs`.
+- Only a bare formal name is substituted. A default such as
+  `type RSP = my_rsp #(REQ)` is a written specialization: resolve it with
+  `resolveSpecialized` with the current bindings as `outer`. That is the
+  same rule `typeOfRow` already applies to a return type with `#`.
+- Tests: `rsp.` in a `uvm_driver #(my_item)` subclass completes
+  `my_item`; `rsp.` with `uvm_driver #(my_item, my_rsp)` completes
+  `my_rsp`; a bare `extends uvm_driver` still gets the default; a chain of
+  two defaults; a `#(REQ)` default. Extend the mini-UVM fixture in
+  `test_completion_specialization.cpp`.
+
+**S2 -- keep a qualifier's actuals (`C #(X)::`).**
+- `qualifierBefore` keeps each segment as written (`uvm_config_db #(my_cfg)`),
+  whitespace collapsed, instead of dropping the `#(...)`. The readers that
+  only want the name (the S5 header detector, the `$unit`/`std` checks)
+  cut at `#`.
+- `resolveQualifierScope` splits each segment with `splitSpecialization`
+  and binds a class segment's actuals with `bindArgs`, written at the
+  cursor. A later segment that is a nested typedef (`C #(X)::type_id`) or
+  a nested class takes those bindings as `outer`. It returns them through
+  the optional `TypeBindings*` it already has.
+- `QualifierScope` gains `bindings`. `receiverType`'s qualified head
+  (§6.44 S4) passes them to `bindingsForScope` instead of `{}`. So
+  `C #(X)::get().` and `C #(X)::inst.` complete with `X` bound.
+- The member *list* after `C #(X)::` doesn't change (names don't depend on
+  bindings), so `candidatesForQualifier` needs nothing. S3 uses the
+  bindings.
+- resolveAt step 1 (hover/definition on `C #(X)::m`) reads the same
+  segments, so it binds too. References and rename are unaffected: they
+  match rows, and the bindings don't change which row.
+- Tests: `scopeCompletionContext` / `dotCompletionContext` keep `#(...)`
+  in the qualifier (positional, named, nested `#(A #(B))`, across a line
+  break); `pool #(item)::get_global().` completes `item`'s members; the
+  §6.44 S1/S4 cases unchanged.
+
+**S3 -- hover and signature help show the bound types.**
+- `ResolvedSymbol` gains `TypeBindings bindings`: the ones in force for
+  the row's own scope (`bindingsForScope` of the owner, as
+  `receiverType` already computes at each segment). It is empty for
+  anything reached without a specialized owner, which is every case
+  today.
+- `substituteFormals(text, bindings)` (`symbol_resolution`): replaces each
+  whole identifier in `text` that is a bound formal with its actual's
+  text. It doesn't descend into strings, and leaves a `pkg::T` or `x.T`
+  alone, since only a bare formal is the class's own.
+- Hover: the detail line goes through it (`→ my_comp`, not `→ T`). When
+  anything was substituted, a last line lists the bindings used
+  (`with T = my_comp`), so the formal stays visible.
+- Signature help: `resolveCallName` returns the `ResolvedSymbol` (with
+  bindings) instead of a bare row, and each `portLabel` goes through
+  `substituteFormals`. So `uvm_config_db #(my_cfg)::get(` shows
+  `inout my_cfg value` (needs S2) and
+  `my_comp::type_id::create(` shows `my_comp` in its documentation line.
+  A `new(` of a specialized class (`f = new("f", this)` with
+  `uvm_tlm_fifo #(item) f`) gets the bindings of the variable assigned.
+- Completion item `detail` (dot and `::` completion) can show the same.
+  Do it if the bindings reach `candidatesFromRows` without a new parameter
+  chain through every caller. Otherwise leave it and say so.
+- Tests: hover on `create` after `my_comp::type_id::` shows `my_comp`
+  and `with T = my_comp`; hover on `req` in a driver subclass;
+  signature help on `uvm_config_db #(my_cfg)::get(`; an unbound formal
+  still shows `T` (no `with` line); a formal-named text in a string is
+  left alone.
+
+**S4 -- record `#(...)` on function and task arguments.**
+- `enterTf_port_item`: `setTypeArgs` on the Port record, with
+  `dataTypeArgs` of its data type, as for a Signal. `typeOfRow` already
+  binds a Port's `typeArgsOf` (its `else` branch reads them for any row
+  kind but Instance). Check that the lookup by position finds a Port row
+  (same path/line/col/name/kind key).
+- Module / interface ports of a class type are rare. Same code, so do
+  them too if the port rule goes through the same helper. Otherwise leave
+  them.
+- No schema change: the columns exist (v25). A project DB is re-walked on
+  a new svlsp build (`checkDbVersion`). A library DB built by a v25 svlsp
+  before this step has no Port actuals until rebuilt; S5's notice can't
+  see that (same schema). Say so in the outcome.
+- Tests: walker records a Port's actuals; `q.peek().` on
+  `uvm_tlm_fifo #(item) q` as an argument completes `item`; a `ref` and an
+  `input` port.
+
+**S5 -- say when a library DB is older than the reader.**
+- `libraryDbProblems`: a library at a schema *older* than
+  `SCHEMA_VERSION` gets a line saying which features its data lacks, e.g.
+  "was built at schema 23: `C::` can't tell static members (v24) or bind
+  `#(...)` parameters (v25); rebuild it with this svlsp's --build-db".
+  The feature list is a small table keyed by the version that added each
+  feature, so a later bump adds a row.
+- It is a note, not an error: the DB still works. Check both callers
+  (`server.cpp` shows each problem as a Warning; `library_db_builder.cpp`)
+  before adding it to the same list. If a Warning popup per startup is too
+  loud for a usable DB, return it separately and send it as a LogMessage.
+  Decide when writing it.
+- A DB svlsp builds itself from `libraryDbSources` is rebuilt on a schema
+  change already (`library_db_builder.cpp`), so it never shows this.
+- Tests: `test_library_check` (or wherever `libraryDbProblems` is tested):
+  a v23 DB gets the note naming v24 and v25, a v24 DB names v25 only, a
+  current DB gets none.
+
+#### Not in this plan
+- `pure virtual` vs `extern` prototypes in `function void C::` (§6.44 S5).
+  Separate, and needs its own recorded flag.
+- Substitution in expressions (`T::some_static`, `T'(x)`), deduction from
+  arguments, and value parameters (`#(.WIDTH(8))`) in types: unchanged
+  from §6.44 S6's limits.
+
+#### Decisions (taken 2026-12-01: the recommendations)
+1. **Hover shows the bound type, plus a `with T = my_comp` line**
+   rather than only the formal or only the actual.
+2. **An older library DB is a LogMessage note, not a Warning popup**,
+   since the DB still works. S5 reads the callers first and says so if
+   that doesn't fit.
+3. **Order S1-S5 as above.** S1 is the smallest and fixes a wrong answer
+   (`rsp.`); S3 needs S2 for `uvm_config_db`.
+
+#### Tests
+- Unit per step as listed; `test_completion_specialization.cpp` grows the
+  mini-UVM fixture (`RSP = REQ`, `uvm_config_db`, `uvm_pool`).
+- Emacs: extend `test_66_scope_completion.sh` with `rsp.` (S1) and a
+  hover on `create` after `type_id::` (S3).
+- UVM corpus, once at the end: `rsp.` in a driver, `uvm_config_db
+  #(int)::get(` signature help, hover on `type_id::create`, against UVM's
+  own classes. `test_references_uvm` counts unchanged (S2 touches the
+  qualifier reader).
+
 ---
 
 ## Appendix A — Technology Stack Summary
