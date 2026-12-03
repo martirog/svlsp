@@ -87,6 +87,10 @@ const std::string kSrc =
     "    function void run();\n"
     "                // @in_drv\n"
     "    endfunction\n"
+    "    function void drain(uvm_tlm_fifo #(my_item) q, ref uvm_tlm_fifo #(.T(my_comp)) r,\n"
+    "                        input uvm_tlm_fifo #(my_item) s1, s2, uvm_tlm_fifo u);\n"
+    "                // @in_drain\n"
+    "    endfunction\n"
     "  endclass\n"
     "  class mid_drv #(type X = uvm_sequence_item) extends uvm_driver #(X);\n"
     "  endclass\n"
@@ -163,6 +167,27 @@ TEST_CASE("Specialization: a variable's declared #(...) binds its class, named o
     l = labelsAfter(f, kSrc, "@in_drv", "      fifo.last.");
     REQUIRE(l);
     CHECK(has(*l, "addr"));
+}
+
+TEST_CASE("Specialization: a function argument's declared #(...) binds its class (plan.md §6.45 S4)",
+          "[completion][specialization]")
+{
+    Fixture f;
+    f.ctrl.compile("/spec.sv", kSrc);
+    for (const std::string typed : {"      q.peek().", "      q.last.", "      s1.peek().",
+                                    "      s2.peek()."}) {
+        INFO(typed);
+        auto l = labelsAfter(f, kSrc, "@in_drain", typed);
+        REQUIRE(l);
+        CHECK(has(*l, "addr"));
+        CHECK_FALSE(has(*l, "comp_field"));
+    }
+    auto l = labelsAfter(f, kSrc, "@in_drain", "      r.peek()."); // a ref argument, named actual
+    REQUIRE(l);
+    CHECK(has(*l, "comp_field"));
+    CHECK_FALSE(has(*l, "addr"));
+    // No #: T = int, nothing to complete.
+    CHECK_FALSE(labelsAfter(f, kSrc, "@in_drain", "      u.peek()."));
 }
 
 TEST_CASE("Specialization: an unbound formal is its default", "[completion][specialization]")

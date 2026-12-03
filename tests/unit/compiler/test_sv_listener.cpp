@@ -2456,6 +2456,32 @@ TEST_CASE("class formals and #(...) actuals are recorded (plan.md §6.44 S6)",
     CHECK(rec(ParseRecordKind::Signal, "p").typeArgs.empty());
 }
 
+TEST_CASE("a function/task argument's #(...) actuals are recorded (plan.md §6.45 S4)",
+          "[compiler][listener][specialization]") {
+    auto [recs, errs, imps, insts, calls, incScopes, typeRefs] = walkSource(
+        "class pa_fifo #(type T = int); endclass\n"
+        "class pa_item; endclass\n"
+        "class pa_c;\n"
+        "  function void f(pa_fifo #(pa_item) q, ref pa_fifo #(.T(pa_item)) r,\n"
+        "                  input pa_fifo #(int) s1, s2, pa_fifo u, int n);\n"
+        "  endfunction\n"
+        "  extern task t(output pa_fifo #(pa_item) o);\n"
+        "endclass\n");
+    REQUIRE(errs.empty());
+    auto args = [&](const char* name) {
+        auto* r = findRecord(recs, ParseRecordKind::Port, name);
+        REQUIRE(r != nullptr);
+        return r->typeArgs;
+    };
+    CHECK(args("q") == "pa_item");
+    CHECK(args("r") == ".T(pa_item)");
+    CHECK(args("s1") == "int");
+    CHECK(args("s2") == "int"); // the type, and its actuals, carry over
+    CHECK(args("u").empty());
+    CHECK(args("n").empty());
+    CHECK(args("o") == "pa_item"); // a prototype's argument too
+}
+
 // ---------------------------------------------------------------------------
 // Block scopes (plan.md §6.30, "block scopes"): a begin/end or fork/join
 // block that declares something, a named block, a generate block, and a

@@ -862,7 +862,9 @@ public:
         std::string detail = prefix;
         if (!suffix.empty()) detail += PARAM_DEFAULT_VALUE_SEP + suffix;
 
+        const size_t before = m_records.size();
         pushId(ParseRecordKind::Port, port.name, ctx, currentScope(), detail);
+        setTypeArgs(before, port.typeArgs);
     }
 
     // ---- Ports (ANSI style) ----
@@ -1474,6 +1476,9 @@ private:
         // The item's own written type, when it is the type (not inherited,
         // and not a bare identifier taken as the argument's name).
         SvParser::Data_typeContext* ownType{nullptr};
+        // The type's `#(...)` actuals as ParseRecord::typeArgs, inherited
+        // with the type (`C #(x) a, b`; plan.md §6.45 S4).
+        std::string typeArgs;
     };
 
     // `item` resolved against the argument before it: a missing direction is
@@ -1506,6 +1511,8 @@ private:
         if (!typeText.empty())            p.type = typeText;
         else if (prev.isFirst || tpd)     p.type = "logic";
         else                              p.type = prev.type;
+        if (p.ownType)                    p.typeArgs = dataTypeArgs(p.ownType);
+        else if (typeText.empty() && !prev.isFirst && !tpd) p.typeArgs = prev.typeArgs;
         return p;
     }
 
