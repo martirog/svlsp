@@ -1018,13 +1018,30 @@ What §6.29 changed that other work must know about:
   parameters bound from `#(...)` (`C::type_id::create(...).`, `req.` in a
   driver). Decisions taken: static-only `C::` outside the hierarchy,
   trigger characters on, S5 and S6 required.
-- **§6.45** S6 leftovers -- planned 2026-12-01, not started. S1 `type RSP
+- **§6.45** S6 leftovers -- planned 2026-12-01; S4 done 2026-12-03. S1 `type RSP
   = REQ` defaults bound (`rsp.` is wrong today), S2 keep `C #(X)::`
   actuals (`uvm_config_db #(cfg)::`), S3 hover / signature help show
   bound types, S4 `#(...)` on function/task arguments, S5 note an older
   library DB's missing features. Decisions taken 2026-12-01: hover shows
   the bound type plus `with T = X`; an older library is a LogMessage note;
   order S1-S5.
+- **§6.46** function/task signatures -- planned 2026-12-01, not started.
+  Hover never showed arguments (signature help does). S1 one
+  `callableSignature` helper + batched `portsOfScopes`, S2 hover header
+  `int f(int a, int b)` (doc comment and scope kept), S3 completion
+  `labelDetails` + resolve detail, S4 documentSymbol detail
+  `int (int a, int b)`. Decisions taken 2026-12-01: inline hover header,
+  a fenced block past 80 chars; arguments in the completion list's
+  labelDetails, resolve-only if perf-check regresses; order S1-S4.
+- **§6.47** preprocessor + parser as their own repo (`svfront`, a
+  submodule) -- planned 2026-12-03, not started. S1 source map +
+  `ParseError` out of `parse_record.h`, S2 `parseSource` apart from the
+  walk, S3 `lib/svfront/` in-tree with its own CMake, namespace and
+  tests (builds alone), S4 tools follow (`walk_dump` stays), S5
+  `git filter-repo` into the new repo, S6 submodule at
+  `third_party/svfront`, S7 two-repo workflow in Appendix B. Decisions
+  D1-D6 open: walker stays in svlsp, name, history, timing (after
+  §6.45 S4), license, one antlr/Catch2 version.
 
 0. **§6.30 leftovers** -- done 2026-10-27 but an unnamed generate
    block's `genblk<n>` and a typedef's unpacked dimensions; no upward

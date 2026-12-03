@@ -10105,7 +10105,7 @@ to be handled").
 
 ### 6.45 Specialization Leftovers: `C #(X)::`, Bound Types in Hover and Signature Help
 
-**Status:** planned 2026-12-01, not started; decisions taken 2026-12-01
+**Status:** planned 2026-12-01; S4 done 2026-12-03; decisions taken 2026-12-01
 (the user took the recommendations). These are the items §6.44 S6
 left open ("S6 outcome", "Not done"), plus the library-DB fallback S6
 relies on. Asked for by the user: "plan the S6 leftovers as §6.45".
@@ -10236,6 +10236,20 @@ relies on. Asked for by the user: "plan the S6 leftovers as §6.45".
 - Tests: walker records a Port's actuals; `q.peek().` on
   `uvm_tlm_fifo #(item) q` as an argument completes `item`; a `ref` and an
   `input` port.
+- **Done 2026-12-03** (not committed yet). `TfPort` carries `typeArgs`
+  (`dataTypeArgs` of its own type, inherited with the type on the comma
+  shorthand `C #(x) a, b`); `enterTf_port_item` sets it on the Port
+  record. No resolver change: `portValueType` cuts the `#(...)` off the
+  detail, and `typeOfRow`'s name branch binds `typeArgsOf(row)`, whose
+  position lookup finds a Port row. A prototype's (`extern task`)
+  arguments get it too (same rule). Module/interface ports not done:
+  they go through `enterAnsi_port_declaration`, a different path, and a
+  class-typed one is rare. A library DB built by a v25 svlsp before this
+  has no argument actuals until rebuilt (same schema, so S5 can't tell).
+  Tests: walker -- positional, named, `ref`, `input` + inherited, no `#`,
+  a prototype; completion -- `q.peek().`, `q.last.`, `s1`/`s2`, a `ref`
+  argument with a named actual, a bare `uvm_tlm_fifo u` stays empty. Both
+  fail without the walker change. Unit 1354/1354 (debug).
 
 **S5 -- say when a library DB is older than the reader.**
 - `libraryDbProblems`: a library at a schema *older* than
@@ -10280,6 +10294,406 @@ relies on. Asked for by the user: "plan the S6 leftovers as §6.45".
   #(int)::get(` signature help, hover on `type_id::create`, against UVM's
   own classes. `test_references_uvm` counts unchanged (S2 touches the
   qualifier reader).
+
+---
+
+### 6.46 Function and Task Signatures in Hover, Completion and Document Symbols
+
+**Status:** planned 2026-12-01, not started; decisions taken 2026-12-01
+(the user took the recommendations). Asked for by
+the user: hover no longer seemed to show a function's arguments ("plan
+1-3 plus hover. the information taken from the comments should still
+also be showed").
+
+**What happens today** (read 2026-12-01, Emacs probe on the debug build):
+- **Hover never showed arguments.** It isn't a regression: no version of
+  `src/lsp/hover.cpp` read the ports. A Function/Task row's detail is its
+  return type only, so hover on `dcmt_add` (fixtures/doc_comments.sv) is
+  ``**Function** `dcmt_add` → `int` `` + the doc + `in *dcmt_c*`.
+  The arguments the user remembers come from signature help (eldoc inside
+  a call's parentheses), which still works (test_12 16/16, test_42 4/4).
+- **Only signature help reads the arguments**: `db.portsOf(scope + "::" +
+  name)` and `portLabel` (`signature_help.cpp`), which renders a Port's
+  detail as `<direction> <type> <name>[ = default]`.
+- **Completion** sends `displayDetail(row)` (the return type) as `detail`;
+  `completionItem/resolve` adds the doc only. **Document symbols** send
+  the same return type as `detail`.
+- Completion has no item cap, so an unprefixed list can hold thousands of
+  functions (UVM). One `portsOf` query per item is not acceptable there.
+
+#### Steps (each ships alone, in this order)
+
+**S1 -- one signature helper.**
+- Move `portLabel` from `signature_help.cpp` to `symbol_utils` (signature
+  help keeps calling it).
+- `callableSignature(row, ports)` (`symbol_utils`): for a Function/Task
+  row and its ports (as `portsOf` returns them, in order) returns
+  `{ret, params}` -- `ret` the displayed return type (empty for a task, a
+  `void` function keeps `void`), `params` the `portLabel`s. Formatters on
+  top: `signatureLine` (`int dcmt_add(int a, int b)`, `task run(uvm_phase
+  phase)`), `paramList` (`(int a, int b)`). A constructor reads
+  `new(string name, uvm_component parent)` with no return type.
+- It takes the labels, not the rows, so §6.45 S3's `substituteFormals`
+  can map them first, whichever plan ships second.
+- `SymbolDatabase::portsOfScopes(scopes)`: one query
+  (`kind = 'Port' AND scope IN (...)`, chunked under SQLite's variable
+  limit) returning a scope -> ports map, with `portsOf`'s ordering and
+  first-set de-duplication (prototype + out-of-block body record the
+  ports twice). `portsOf` becomes a one-scope call of it.
+- Tests (unit): labels with direction, default (`int width = 8`),
+  unpacked dims (`ref C q[$]`), no ports, task, `new`; `portsOfScopes`
+  matches `portsOf` per scope, including a prototype + `C::` body.
+
+**S2 -- hover.**
+- For a Function/Task: the header becomes the signature,
+  ``**Function** `int dcmt_add(int a, int b)` ``, instead of
+  ``**Function** `dcmt_add` → `int` ``. The doc comment and `in *scope*`
+  lines stay, in the same order: signature, doc, scope.
+- A signature longer than 80 characters goes in a fenced `systemverilog`
+  block, one argument per line (UVM has many 5-8 argument methods); the
+  doc and scope lines follow it unchanged. (Decision 1.)
+- Other kinds unchanged. Module/interface ports in hover are not in this
+  plan.
+- Tests: update `test_doc_comment_providers.cpp:88` and
+  `test_hover_uvm.cpp:76,91` to the new header; new cases: a documented
+  function shows signature **and** doc; a call site and the declaration
+  give the same text; a default value; a task; `new`; a long signature
+  wraps; a prototype + out-of-block body shows the arguments once.
+
+**S3 -- completion.**
+- The list: a Function/Task item gets `labelDetails.detail =
+  "(int a, int b)"` and keeps `detail` = the return type. lsp-mode shows
+  `dcmt_add(int a, int b)   int` (`lsp-completion-show-label-description`,
+  on by default). Ports come from one `portsOfScopes` call over the items
+  `buildCompletionItems` actually returns (after filtering), not every
+  candidate. A list longer than ~60 characters is cut with `…`.
+- `completionItem/resolve`: `detail` becomes the full signature line; the
+  doc stays in `documentation` as now.
+- Send `labelDetails` only when the client advertises
+  `labelDetailsSupport`; otherwise put the signature in `detail`.
+  (Check where the client capabilities are kept before choosing how to
+  pass it down.)
+- Performance: `make perf-check` (uvm, uvm_src typing completion). If the
+  batched lookup costs more than a few ms on an unprefixed UVM list,
+  leave the list without arguments and fill them in resolve only, and say
+  so in the outcome. (Decision 2.)
+- Tests: unit -- labelDetails on a function, none on a Signal/Class,
+  resolve's detail + doc, a member reached by dot completion, the
+  no-labelDetailsSupport fallback.
+
+**S4 -- document symbols.**
+- A Function/Task's `detail` becomes `int (int a, int b)` (clangd's
+  shape: the name is already the symbol's name); a task `(uvm_phase
+  phase)`. Ports come from the file's own rows (`symbolsForFile` already
+  returns the Port rows; group by scope), so no extra query. An
+  out-of-block body whose ports are only on the prototype elsewhere falls
+  back to `portsOfScopes` for those scopes, one call.
+- Tests: unit -- detail of a function, a task, a no-argument function, a
+  class's methods.
+
+#### Not in this plan
+- Snippet insertion with argument placeholders, and inlay hints for
+  argument names at call sites (follow-ups, asked for separately).
+- Module/interface/program port lists in hover or document symbols.
+- Bound type parameters in the signature: §6.45 S3.
+
+#### Decisions (taken 2026-12-01: the recommendations)
+1. **Hover format**: an inline `` `int f(int a)` `` header, switching to
+   a fenced `systemverilog` block with one argument per line past 80
+   characters. Not always a block, not always inline.
+2. **Completion list**: arguments in `labelDetails` in the list itself,
+   falling back to resolve-only if `make perf-check` shows the batched
+   lookup costs more than a few ms on an unprefixed UVM list.
+3. **Order S1-S4 as above**, independent of §6.45.
+
+#### Tests
+- Unit per step as listed.
+- Emacs: new `test_67_signatures.sh` on fixtures/doc_comments.sv --
+  hover on `dcmt_add` (declaration and call) contains
+  `int dcmt_add(int a, int b)` **and** "Adds two numbers."; the
+  completion item for `dcmt_` carries `(int a, int b)` in labelDetails;
+  resolve gives the signature + doc; documentSymbol detail
+  `int (int a, int b)`. test_42 unchanged (doc still shown).
+- UVM corpus, once at the end: hover on `uvm_component::set_report_id_action`
+  (wraps), completion after `this.` in a component, `make perf-check`.
+
+---
+
+### 6.47 The Preprocessor and Parser as Their Own Repo (a Submodule)
+
+**Status:** planned 2026-12-03, not started; decisions D1-D6 below are
+open (each has a recommendation). Asked for by the user: "split out the
+preprosessor and the parser in a seperate git repo. it should then be
+imported here as a submodule and the tools/build should still be able to
+build the full thing. the new repo should also be able to build on its
+own. the preprosessor and parser can then be used in different
+projects" -- then "plan the split as §6.47, don't implement yet".
+
+The library is called `svfront` below (D2 decides the name).
+
+**What happens today** (read 2026-12-03):
+- **The layering already allows it.** `svlsp_compiler`
+  (`src/compiler/`, ~5k lines) has no include of `db/` or `lsp/`; it
+  depends only on `svlsp_antlr4` (the parser generated from
+  `grammar/Sv.g4`, 4k lines) and the ANTLR runtime. No `db/` or `lsp/`
+  file includes the generated `SvLexer.h` / `SvParser.h`: only
+  `sv_tree_walker.cpp` and `tests/unit/compiler/test_sv_parser.cpp` do.
+- **One header mixes both sides.** `sv_preprocessor.h` includes
+  `parse_record.h`, but only for `SourceLine` / `ColShift` (the
+  preprocessor's source map); `ParseRecord` appears there in comments
+  only. `MacroRecord` is the preprocessor's own (`sv_preprocessor.h`).
+- **The parse and the walk are one call.** `SvTreeWalker::walk`
+  (`sv_tree_walker.cpp:1964`) builds the lexer and parser, runs the
+  two-stage SLL-then-LL parse (§6.33 C2) with `SvErrorListener`
+  collecting `ParseError`s through the source map, and walks the tree
+  with `SvRecordListener`. A user of the library needs the first half
+  without svlsp's records.
+- **Global namespace, `"compiler/..."` include prefix.** ~80 include
+  sites in `src/db`, `src/lsp`, `src/main.cpp` and the tests
+  (`project_config.h` 23, `parse_record.h` 22, `content_hash.h` 9, ...).
+- **svlsp-shaped pieces in `src/compiler/`.** `project_config.h`
+  (`ProjectConfig`: `libraryDbs`, `-svlsp_*` options) and so
+  `filelist_parser`; `parse_worker` (runs `/proc/self/exe
+  --internal-parse-worker`, `main.cpp:241`); `parse_cache`; the walker
+  and `ParseRecord` and the records next to it (the symbol DB's model).
+- **Build.** The top `CMakeLists.txt` uses `CMAKE_SOURCE_DIR` for the
+  grammar, `cmake/` and the C++20 probe; FetchContent for the antlr4
+  runtime (4.13.2) and Catch2 (v3.8.1); `svlsp_options` carries the
+  Debug `-Werror` and sanitizers. `third_party/lsp-framework` is the one
+  submodule, checked by the `foreach(_svlsp_submodule ...)` loop and
+  `tools/build.sh --check`.
+- **Tools.** `tools/grammar_profile/` is a standalone CMake project that
+  reads `src/compiler/*.cpp` and the antlr runtime from svlsp's
+  `build/release/_deps`; it builds `grammar_profile`, `pp_dump` and
+  `walk_dump` (svlsp's walker). `grammar_profile.sh` and
+  `sv_tests_compare.sh` drive them.
+- **Tests.** `tests/unit/compiler/` has 11 files.
+  `test_sv_error_recovery.cpp` includes `lsp/diagnostics.h`;
+  `test_parse_worker.cpp` needs `SVLSP_EXE`; `test_sv_parser.cpp` and
+  `test_sv_listener.cpp` read `examples/` (`SV_EXAMPLES_DIR`).
+- **Version.** `cmake/GitVersion.cmake` runs `git describe --always
+  --dirty`; `checkDbVersion` (`server.cpp:438`) and `--build-db` re-walk
+  a DB built by another version, so a walker or preprocessor change
+  always reaches the DBs.
+- **Cost of the split, from history:** of the last 100 commits, 28
+  touched `src/compiler/` or `grammar/`, and 17 of those also `db/` or
+  `lsp/`. Of the last 17 grammar commits, 5 also changed the walker and
+  1 changed `db/` or `lsp/`. Each such change becomes two commits (one
+  in svfront, one bumping the pointer) after the split.
+
+**What goes where** (D1):
+- **svfront:** `grammar/Sv.g4` and the generated parser; the parse
+  (S2); `sv_preprocessor`, `compiler_directive_stripper`, `doc_comment`,
+  `content_hash`, `file_utils`, `path_names`; the source map
+  (`SourceLine`, `ColShift`) and `ParseError`; `examples/`; the tools
+  `grammar_profile`, `pp_dump`, `sv_tests_compare.sh`.
+- **svlsp keeps:** `sv_tree_walker` and `parse_record.h` (`ParseRecord`
+  and the other records), `parse_worker`, `parse_cache`,
+  `filelist_parser` + `project_config.h`, `walk_dump`.
+
+#### Steps (each ships alone, in this order)
+
+S1-S4 happen inside this repo, with everything still building as one
+tree; S5 makes the repo, S6 switches svlsp to the submodule. A stop
+after any step leaves a working svlsp.
+
+**S1 -- the source map gets its own header.**
+- `compiler/source_map.h`: `ColShift`, `SourceLine`, `ParseError`
+  (moved from `parse_record.h`, which includes it, so no other include
+  changes). `sv_preprocessor.h` includes `source_map.h` instead of
+  `parse_record.h`; its two comments naming `ParseRecord::file` say
+  "the file name as the source map gives it".
+- Check: nothing under the svfront list includes `parse_record.h`,
+  `sv_tree_walker.h` or a `db/` / `lsp/` header (a grep, written down in
+  the outcome; S3 makes the build enforce it).
+- Tests: none new; unit suite unchanged.
+
+**S2 -- parse apart from the walk.**
+- `compiler/sv_parse.{h,cpp}`: `ParsedSource parseSource(source,
+  sourceMap, prediction)`. `ParsedSource` owns the `ANTLRInputStream`,
+  `SvLexer`, `CommonTokenStream`, `SvParser` and the tree (the tree's
+  nodes live in the parser), and holds `parseErrors`. It is move-only.
+  `ParsePrediction` and `SvErrorListener` move here; the two-stage
+  logic (SLL with `BailErrorStrategy`, then a full LL parse from the
+  start) moves unchanged.
+- `SvTreeWalker::walk` keeps its signature: `parseSource`, then the
+  `SvRecordListener` walk over `ParsedSource::tree`, with
+  `parseErrors` copied into `WalkResult`. No caller changes.
+- Check before committing: `walk_dump` output identical on UVM and
+  ibex (both predictions); `make perf-check` shows no change (the
+  parse is the same work; only ownership moved).
+- Tests: `test_sv_parse.cpp` -- a clean file gives a tree and no
+  errors in TwoStage, LL and SLL; a syntax error under TwoStage gives
+  LL's message (the same one `test_sv_error_recovery` sees today); an
+  error inside an `include maps through the source map to the included
+  file.
+
+**S3 -- `lib/svfront/`: the library's own tree and CMake, inside this
+repo.**
+- Layout: `lib/svfront/CMakeLists.txt`, `cmake/` (`ANTLR4Tool.cmake`,
+  `cxx20_probe.cpp`, a `SvfrontGenerateParser.cmake`),
+  `grammar/Sv.g4`, `include/svfront/*.h`, `src/*.cpp`, `tests/`,
+  `tests/examples/` (today's `examples/`), `tools/`, `docs/`.
+  `git mv`, so history follows.
+- Namespace `svfront` for everything moved (D2); headers included as
+  `<svfront/sv_preprocessor.h>`. svlsp's ~80 include sites and the
+  unqualified uses change in the same commit (mechanical; the build
+  finds every miss). The generated classes (`SvLexer`, `SvParser`) keep
+  their names: ANTLR names them after the grammar.
+- `svfront_generate_parser(<target> GRAMMAR <file>)`: the
+  `add_custom_command` + static library now in the top CMakeLists, as a
+  function, so S4's tools build a parser from any grammar file with the
+  same rule.
+- The CMake works both ways: `CMAKE_CURRENT_SOURCE_DIR` /
+  `CMAKE_CURRENT_BINARY_DIR` throughout; `option(SVFRONT_BUILD_TESTS
+  ... ${PROJECT_IS_TOP_LEVEL})`; targets `svfront::parser` (generated,
+  `-w`, system includes) and `svfront::svfront`, as ALIASes; its own
+  `svfront_options` (Debug `-Werror`, sanitizers -- the same flags as
+  `svlsp_options`, so one build never mixes sanitized and unsanitized
+  code); the C++20 probe and the FetchContent of the antlr4 runtime and
+  Catch2 move here. svlsp's FetchContent of Catch2 stays and is declared
+  first, so the two never disagree (FetchContent: the first declaration
+  wins); D6 pins both to one version anyway.
+- svlsp's top CMakeLists: `add_subdirectory(lib/svfront)` replaces the
+  antlr and grammar sections and the moved sources;
+  `svlsp_compiler` keeps the walker, `parse_record`, `parse_worker`,
+  `parse_cache`, `filelist_parser` and links `svfront::svfront`.
+- Tests: the 6 existing files that need only svfront move to
+  `lib/svfront/tests/` (`test_sv_parser`, `test_sv_preprocessor`,
+  `test_compiler_directive_stripper`, `test_content_hash`,
+  `test_path_names`, `test_doc_comments` -- its walker cases stay in
+  svlsp's `test_doc_comments_walker.cpp`), plus S2's `test_sv_parse`,
+  in an `svfront_tests` binary, registered with CTest when built.
+  `test_sv_listener`, `test_sv_error_recovery`, `test_parse_cache`,
+  `test_parse_worker`, `test_filelist_parser` stay; svlsp's tests read
+  the examples from `${svfront_SOURCE_DIR}/tests/examples`.
+- Check (the standalone build, before a repo exists):
+  `cmake -S lib/svfront -B <scratch>` + build + `ctest`, with no
+  svlsp checkout around it (copy `lib/svfront` alone to the scratch
+  directory first, so a stray `../../src` fails). Also
+  `tools/build.sh debug` and `release` from scratch, full unit suite,
+  Emacs suite.
+
+**S4 -- the tools follow.**
+- `lib/svfront/tools/`: `grammar_profile` (`profile_main.cpp`,
+  `slice.h`), `pp_dump`, `sv_tests_compare.sh`, and a
+  `grammar_profile.sh` without `--walk-dump`. Their CMake uses
+  `svfront_generate_parser` and fetches the antlr runtime itself, or
+  reuses one from a given build tree (`SVFRONT_BUILD_DIR`, default the
+  library's own `build/release`) -- no path into svlsp.
+- `walk_dump` stays in svlsp (`tools/walk_dump/`): it builds the
+  library's `svfront_generate_parser` for the chosen grammar plus
+  svlsp's walker. `tools/grammar_profile.sh --walk-dump` becomes
+  `tools/walk_dump.sh --grammar FILE`, so "diff two grammars' walker
+  dumps" keeps working for a grammar edit that needs a walker edit.
+- UVM and ibex paths (`SVLSP_UVM_CORPUS_DIR`, `SVLSP_SV_TESTS_DIR`)
+  get `SVFRONT_` names in the library, the old names still read.
+- Check: `sv_tests_compare.sh` against HEAD gives "no regressions" and
+  the same counts as before the move; `grammar_profile.sh --input
+  slice` runs; `walk_dump.sh` output identical to S2's.
+
+**S5 -- the repo.**
+- From a fresh clone: `git filter-repo` keeping `lib/svfront/` and the
+  old paths of every moved file (`src/compiler/<moved>`,
+  `grammar/Sv.g4`, `examples/`, `tests/unit/compiler/<moved>`,
+  `tools/grammar_profile/`, the two scripts), then `--path-rename
+  lib/svfront/:`. Old commits keep the old paths; `git log --follow`
+  crosses the S3 move. (D3.)
+- Add a README (build alone, use as a submodule / FetchContent /
+  `add_subdirectory`, the API in a page: `SvPreprocessor`,
+  `parseSource`, the source map), a LICENSE (D5) and a `.gitignore`.
+  Move `docs/decisions/sv-preprocessor.md` and the parser half of
+  `docs/phase4-antlr4-compiler.md`; svlsp's copies point there.
+- The remote (`git@github.com:martirog/svfront.git` or what D2 picks)
+  is created by the user; nothing is pushed without asking.
+- Check: a fresh clone of the new repo builds and passes `ctest` alone,
+  Debug and Release, with `tools/find-cxx20.sh`'s compilers.
+
+**S6 -- svlsp takes it as a submodule.**
+- `git rm -r lib/svfront`; `git submodule add <url>
+  third_party/svfront` at S5's commit; `add_subdirectory(third_party/svfront)`;
+  `third_party/svfront` joins the submodule check loop and
+  `tools/build.sh --check`'s message.
+- Version: `svlsp --version` also prints svfront's commit
+  (`git -C third_party/svfront describe --always --dirty`, written by
+  `GitVersion.cmake` into the same header). `SVLSP_GIT_VERSION`'s
+  `-dirty` covers an uncommitted or unbumped submodule change (git
+  counts a submodule that differs from the recorded commit as a
+  change); check that, and if it doesn't, append svfront's describe to
+  the string that `checkDbVersion` and `--build-db` compare, so a
+  library change still re-walks the DBs.
+- Docs: `docs/usage.md` and handoff's "Build and test": `git clone
+  --recursive` / `git submodule update --init --recursive` (already
+  there for lsp-framework), and where the grammar now lives.
+- Check: fresh `git clone --recursive` of svlsp, `tools/build.sh
+  debug` and `release`, unit + Emacs suites, UVM corpus once,
+  `make perf-check`.
+
+**S7 -- the two-repo workflow, written down.**
+- Appendix B gets "a change that touches svfront": edit in
+  `third_party/svfront` on a branch, run svfront's checks
+  (`svfront_tests`, `sv_tests_compare.sh` for a grammar change), commit
+  and push there, then in svlsp commit the pointer bump together with
+  the svlsp side (`feat(lsp): ... (svfront abc1234)`). Never commit an
+  svlsp pointer to an unpushed svfront commit.
+- Which checks run where: svfront -- its unit tests, sv-tests,
+  `grammar_profile`; svlsp -- `walk_dump.sh` (grammar edits), unit,
+  Emacs, UVM corpus, perf-check.
+- handoff's commands section updated to match.
+
+#### Not in this plan
+- The walker, `ParseRecord` and the records in svfront (D1 keeps them
+  in svlsp).
+- `filelist_parser` / `ProjectConfig` in svfront: they carry svlsp's
+  options (`libraryDbs`, `-svlsp_*`). A generic `.f` reader could be
+  split from them later, if another project wants one.
+- `install()` / `find_package(svfront)` export rules: a submodule,
+  `add_subdirectory` and FetchContent cover the use cases named; add
+  them when a project needs an installed copy.
+- A C API, other language bindings, a shared-library build.
+- The §6.39 "left open" grammar rewrites and parser gaps: D4 decides
+  only whether they come before S5.
+
+#### Decisions (open -- recommendations given)
+1. **D1 -- where the walker goes.** Recommended: **it stays in svlsp**,
+   svfront = preprocessor + grammar + `parseSource`. The walker
+   extracts exactly what svlsp's DB stores; symbol features (the
+   steadier flow: 17 of the last 100 commits crossed layers) then stay
+   in one repo. The cost: a grammar rewrite that reshapes a rule the
+   walker reads (5 of the last 17 grammar commits) needs both repos.
+   The alternative (walker in svfront) moves the friction to every new
+   kind of record.
+2. **D2 -- the name.** Recommended: `svfront` for the repo, CMake
+   project, namespace and include prefix. Any name works; it is used in
+   S3, so it must be picked before then.
+3. **D3 -- keep history.** Recommended: yes, `git filter-repo` as in
+   S5. About an hour; without it the new repo starts at one commit and
+   the grammar's history stays only in svlsp.
+4. **D4 -- when.** Recommended: S1 and S2 any time (they make svlsp
+   better on their own). S3-S6 after §6.45 S4 (the one open planned step
+   that changes the walker and the LSP side together) and after the
+   §6.39 grammar rewrites if those are to be done soon; §6.45 S1-S3/S5,
+   §6.46, §6.40, §6.12 and §6.34's open items don't care.
+5. **D5 -- a license.** svlsp has none today. A library meant for other
+   projects needs one (MIT, Apache-2.0, ...). The user's call; S5 needs
+   it.
+6. **D6 -- one dependency version.** Recommended: svfront owns the
+   antlr4 runtime and tool version (4.13.2, `ANTLR4_TOOL_VERSION`) and
+   svlsp uses what svfront fetches; Catch2 stays pinned to the same tag
+   in both.
+
+#### Tests
+- Unit: S2's `test_sv_parse`; S3 moves the 6 files above (and
+  `test_sv_parse`) to
+  `svfront_tests`; the svlsp suite's case count drops by what moved and
+  nothing else (the moved count plus svlsp's equals today's).
+- Builds: S3 and S5 -- svfront alone from a copy with no svlsp around
+  it; S6 -- svlsp from a fresh `--recursive` clone; `tools/build.sh
+  --check` names a missing `third_party/svfront`.
+- Parser: `walk_dump` identical (S2, S4); `sv_tests_compare.sh` no
+  regressions (S4, S5).
+- Emacs suite and `make perf-check` after S2, S3 and S6; UVM corpus once
+  at S6.
 
 ---
 
