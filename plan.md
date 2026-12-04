@@ -10105,7 +10105,7 @@ to be handled").
 
 ### 6.45 Specialization Leftovers: `C #(X)::`, Bound Types in Hover and Signature Help
 
-**Status:** planned 2026-12-01; S4 done 2026-12-03; decisions taken 2026-12-01
+**Status:** done 2026-12-03 (S1-S5); decisions taken 2026-12-01
 (the user took the recommendations). These are the items §6.44 S6
 left open ("S6 outcome", "Not done"), plus the library-DB fallback S6
 relies on. Asked for by the user: "plan the S6 leftovers as §6.45".
@@ -10167,6 +10167,22 @@ relies on. Asked for by the user: "plan the S6 leftovers as §6.45".
   two defaults; a `#(REQ)` default. Extend the mini-UVM fixture in
   `test_completion_specialization.cpp`.
 
+- **Done 2026-12-03.** `bindDefaults` (called by `bindArgs` once anything
+  is bound): a bare-formal default takes that formal's binding, repeated
+  to a fixed point; a `#(...)` default (`type W = fifo #(T)`) is bound to
+  its text with the bindings in force carried along. For that,
+  `TypeBinding` gained `outer` (a shared snapshot of the bindings its
+  text's formals take), honoured where a binding is resolved
+  (`resolveSpecialized`, `typeOfRow`). Two walker gaps found on the way
+  and fixed: a TypeParameter's default lost its `#(...)` (now its
+  `typeArgs`), and `C #(x) v;` at module level parses as a nettype with a
+  delay, so the variable had no actuals (the delay's one expression is
+  now its `typeArgs`; two or more actuals already went through
+  `enterData_declaration`). UVM has both shapes (`uvm_in_order_comparator`'s
+  `comp_type = uvm_built_in_comp #(T)`). Tests: completion `rsp.`
+  (direct, through `mid_drv #(X)`, written RSP wins, no actual keeps the
+  default), `C = B = A`, `W = uvm_tlm_fifo #(T)`; walker records both.
+
 **S2 -- keep a qualifier's actuals (`C #(X)::`).**
 - `qualifierBefore` keeps each segment as written (`uvm_config_db #(my_cfg)`),
   whitespace collapsed, instead of dropping the `#(...)`. The readers that
@@ -10190,6 +10206,19 @@ relies on. Asked for by the user: "plan the S6 leftovers as §6.45".
   in the qualifier (positional, named, nested `#(A #(B))`, across a line
   break); `pool #(item)::get_global().` completes `item`'s members; the
   §6.44 S1/S4 cases unchanged.
+
+- **Done 2026-12-03.** As planned, with `whitespace collapsed` meaning
+  no space after `(` or before `)` / `,`. Also: an actual that mentions an
+  outer formal (`uvm_object_registry #(param_item #(P))` inside
+  `param_item`) keeps the outer bindings (`TypeBinding::outer`), so
+  `param_item #(my_comp)::type_id::create().payload.` completes
+  `my_comp`; a nested class (`C #(X)::inner::`) takes the enclosing
+  class's bindings (`classInScope` / `followTypedef` take `outer`). The
+  `#(...)`-keeping change pinned two `test_symbol_utils` cases, updated.
+  Tests: `uvm_pool #(string, item)::get_global().`, named actual,
+  `get_global_pool().get_global().`, `uvm_config_db #(c)::last_value.`,
+  the nested typedef and class, unspecialized default, the `::` member
+  list unchanged.
 
 **S3 -- hover and signature help show the bound types.**
 - `ResolvedSymbol` gains `TypeBindings bindings`: the ones in force for
@@ -10219,6 +10248,23 @@ relies on. Asked for by the user: "plan the S6 leftovers as §6.45".
   signature help on `uvm_config_db #(my_cfg)::get(`; an unbound formal
   still shows `T` (no `with` line); a formal-named text in a string is
   left alone.
+
+- **Done 2026-12-03.** `ResolvedSymbol::bindings`, filled by resolveAt's
+  four shapes (qualifier: its segments now keep `#(...)`; receiver chain:
+  `receiverType` instead of `resolveReceiver`; bare inherited member:
+  the cursor class's bindings) and by `resolveNew` for `f = new(` of a
+  specialized variable. `substituteFormals` / `bindingsNote`
+  (`symbol_resolution.h`). Hover: detail substituted, last line `with T =
+  my_comp`. Signature help: `resolveCallName` returns the
+  `ResolvedSymbol`; port labels substituted; the documentation starts
+  with `→ <return type>` when that was bound and ends with the `with`
+  line. `parseCallHeader` now reads `C #(X)::f(` -- before, signature help
+  gave nothing for `uvm_config_db #(cfg)::get(`. Completion item `detail`
+  not done: the bindings don't reach `candidatesFromRows` without a new
+  parameter through every caller. Tests: hover on `create`, `req`, `rsp`,
+  `fifo.last`, unbound `T` without a `with` line; signature help on
+  `uvm_config_db #(my_comp)::get(`, `type_id::create(`, `fifo = new(`,
+  unbound; `substituteFormals` (strings, `p::T`, `x.T`, `8'hT`).
 
 **S4 -- record `#(...)` on function and task arguments.**
 - `enterTf_port_item`: `setTypeArgs` on the Port record, with
@@ -10268,6 +10314,21 @@ relies on. Asked for by the user: "plan the S6 leftovers as §6.45".
 - Tests: `test_library_check` (or wherever `libraryDbProblems` is tested):
   a v23 DB gets the note naming v24 and v25, a v24 DB names v25 only, a
   current DB gets none.
+
+- **Done 2026-12-03.** `libraryDbNotes` (`db/library_check`), table
+  `kLibraryFeatures` {24 static members, 25 `#(...)` binding}, separate
+  from `libraryDbProblems`. The server logs each note (LogMessage Info and
+  stderr, no popup); `--build-db` prints it as `svlsp: note:`
+  (`Result::libraryNotes`). Tests: v23 names v24 and v25, v24 names v25,
+  current none, missing file none.
+
+- **Verified 2026-12-03 (S1-S5):** unit 1361/1361 (debug), Emacs
+  368/368 (test_66 + `rsp.` and hover on `type_id::create`), corpus
+  1563 / 31 unchanged (log `build/release/corpus_2026-12-03.log`),
+  `make perf-check` no regression. The first perf run showed local-member
+  hover / references / rename at ~2-6 ms against 0.5-2 ms: the bare-name
+  path computed class bindings for every name. It now does so only when
+  the declaring class has formals; back to baseline.
 
 #### Not in this plan
 - `pure virtual` vs `extern` prototypes in `function void C::` (§6.44 S5).

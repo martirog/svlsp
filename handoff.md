@@ -1018,13 +1018,15 @@ What §6.29 changed that other work must know about:
   parameters bound from `#(...)` (`C::type_id::create(...).`, `req.` in a
   driver). Decisions taken: static-only `C::` outside the hierarchy,
   trigger characters on, S5 and S6 required.
-- **§6.45** S6 leftovers -- planned 2026-12-01; S4 done 2026-12-03. S1 `type RSP
-  = REQ` defaults bound (`rsp.` is wrong today), S2 keep `C #(X)::`
-  actuals (`uvm_config_db #(cfg)::`), S3 hover / signature help show
-  bound types, S4 `#(...)` on function/task arguments, S5 note an older
-  library DB's missing features. Decisions taken 2026-12-01: hover shows
-  the bound type plus `with T = X`; an older library is a LogMessage note;
-  order S1-S5.
+- **§6.45** S6 leftovers -- done 2026-12-03 (S1-S5). `type RSP = REQ`
+  and `type W = fifo #(T)` defaults follow the bound formals
+  (`bindDefaults`, `TypeBinding::outer`); a qualifier keeps its
+  `C #(X)` actuals (completion, hover, signature help, incl. nested
+  typedef/class); hover and signature help substitute bound formals and
+  add `with T = X`; `#(...)` on function/task arguments, TypeParameter
+  defaults and module-level `C #(x) v;` recorded; an older library DB
+  gets a LogMessage note (`libraryDbNotes`). Not done: completion item
+  detail with bound types.
 - **§6.46** function/task signatures -- planned 2026-12-01, not started.
   Hover never showed arguments (signature help does). S1 one
   `callableSignature` helper + batched `portsOfScopes`, S2 hover header
