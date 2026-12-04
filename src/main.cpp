@@ -176,6 +176,7 @@ int buildDb(const std::string& configPath, const std::string& outputPath, bool c
     }
 
     for (const auto& w : result.libraryWarnings) std::cerr << "svlsp: warning: " << w << '\n';
+    for (const auto& n : result.libraryNotes) std::cerr << "svlsp: note: " << n << '\n';
     std::cerr << "svlsp: built '" << outputPath << "' -- " << result.fileCount
                << " files compiled, " << result.refresh.removed << " removed, "
                << result.diagnosticCount << " diagnostics";

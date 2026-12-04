@@ -533,8 +533,13 @@ TEST_CASE("scopeCompletionContext: a multi-segment qualifier, spaces, a line bre
     const std::string text = "y = p :: C #(.T(int), .N(f(2))) ::\n    g";
     ctx = scopeCompletionContext(text, 1, 5);
     REQUIRE(ctx.has_value());
-    CHECK(ctx->qualifier == std::vector<std::string>{"p", "C"});
+    // The #(...) is kept, whitespace collapsed (plan.md §6.45 S2).
+    CHECK(ctx->qualifier == std::vector<std::string>{"p", "C #(.T(int), .N(f(2)))"});
     CHECK(ctx->prefix == "g");
+
+    ctx = scopeCompletionContext("A #( B #(int) ,\n  x )::", 1, 7);
+    REQUIRE(ctx.has_value());
+    CHECK(ctx->qualifier == std::vector<std::string>{"A #(B #(int), x)"});
 
     ctx = scopeCompletionContext("$unit::", 0, 7);
     REQUIRE(ctx.has_value());
@@ -568,7 +573,7 @@ TEST_CASE("dotCompletionContext: a ::-qualified segment 0 records its qualifier 
     ctx = dotCompletionContext("p::C#(int)::s.f().", 0, 18);
     REQUIRE(ctx.has_value());
     REQUIRE(ctx->segments.size() == 2);
-    CHECK(ctx->segments[0].qualifier == std::vector<std::string>{"p", "C"});
+    CHECK(ctx->segments[0].qualifier == std::vector<std::string>{"p", "C#(int)"});
     CHECK(ctx->segments[1].qualifier.empty());
 
     ctx = dotCompletionContext("a.b", 0, 3);

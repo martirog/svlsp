@@ -101,8 +101,25 @@ std::optional<CallHeader> parseCallHeader(const std::string& text, size_t parenO
     bool qualified = false;
     while (i >= 2 && text[i - 1] == ':' && text[i - 2] == ':') {
         i -= 2;
+        skipWsBack(i);
+        if (i > 0 && text[i - 1] == ')') { // `C #(X)::f(` (plan.md §6.45 S2)
+            int depth = 0;
+            size_t k = i;
+            while (k > 0) {
+                const char c = text[--k];
+                if (c == ')') ++depth;
+                else if (c == '(' && --depth == 0) break;
+            }
+            if (depth != 0) return std::nullopt;
+            i = k;
+            skipWsBack(i);
+            if (i == 0 || text[i - 1] != '#') return std::nullopt;
+            --i;
+            skipWsBack(i);
+        }
         if (readIdentBack(i).empty()) return std::nullopt;
         qualified = true;
+        skipWsBack(i);
     }
 
     skipWsBack(i);
@@ -117,15 +134,15 @@ std::optional<CallHeader> parseCallHeader(const std::string& text, size_t parenO
 // Function/Task. A qualifier or receiver that is understood but has no such
 // method, or isn't understood at all, gives nullopt (plan.md §6.26's
 // fail-closed rule).
-std::optional<SymbolRow> resolveCallName(SymbolDatabase& db, const std::string& curPath,
-                                         const std::string& text, size_t nameEnd,
-                                         const std::string& name)
+std::optional<ResolvedSymbol> resolveCallName(SymbolDatabase& db, const std::string& curPath,
+                                              const std::string& text, size_t nameEnd,
+                                              const std::string& name)
 {
     const lsp::Position pos = positionForOffset(text, nameEnd - name.size());
     auto r = resolveSymbolAt(db, curPath, text, pos.line, pos.character);
     if (!r || !r->exact || (r->row.kind != "Function" && r->row.kind != "Task"))
         return std::nullopt;
-    return r->row;
+    return r;
 }
 
 // The name of a dotted call (`obj.method(`, `obj.field.method(`) ending at
@@ -401,7 +418,7 @@ lsp::TextDocument_SignatureHelpResult SignatureHelpProvider::getSignatureHelp(
     // (`<calleeName> (`, plan.md §6.22 follow-up) instead.
     std::string calleeName;
     std::vector<SymbolRow> typeRows;
-    std::optional<SymbolRow> resolvedCallee;
+    std::optional<ResolvedSymbol> resolvedCallee; // with its bindings (§6.45 S3)
     std::string systemTaskName; // an unqualified `$name(` call
     // `new(` -- a constructor, found by context (the assigned variable's
     // class, `super.`, `C::`) by the resolver; never by name alone.
@@ -413,7 +430,7 @@ lsp::TextDocument_SignatureHelpResult SignatureHelpProvider::getSignatureHelp(
         auto ctor = resolveSymbolAt(db, curPath, docText, pos.line, pos.character);
         if (!ctor || ctor->row.name != "new") return nullptr;
         calleeName     = "new";
-        resolvedCallee = ctor->row;
+        resolvedCallee = ctor;
     } else if (auto header = parseInstantiationHeader(docText, *parenOffset)) {
         for (auto& row : db.findSymbolsByName(header->typeName))
             if (row.kind == "Module" || row.kind == "Interface" || row.kind == "Program")
@@ -450,7 +467,11 @@ lsp::TextDocument_SignatureHelpResult SignatureHelpProvider::getSignatureHelp(
         return nullptr; // fail closed
     }
 
-    const SymbolRow best = resolvedCallee ? *resolvedCallee : *pickBestSymbol(typeRows, curPath);
+    const SymbolRow best =
+        resolvedCallee ? resolvedCallee->row : *pickBestSymbol(typeRows, curPath);
+    const TypeBindings noBindings;
+    const TypeBindings& bindings = resolvedCallee ? resolvedCallee->bindings : noBindings;
+    std::vector<std::pair<std::string, std::string>> used;
     const std::string scope =
         best.scope.empty() ? best.name : best.scope + "::" + best.name;
 
@@ -470,7 +491,7 @@ lsp::TextDocument_SignatureHelpResult SignatureHelpProvider::getSignatureHelp(
     }
     for (std::size_t i = 0; i < ports.size(); ++i) {
         if (i > 0) label += ", ";
-        const std::string plabel = portLabel(ports[i]);
+        const std::string plabel = substituteFormals(portLabel(ports[i]), bindings, &used);
         label += plabel;
         lsp::ParameterInformation p;
         p.label = plabel;
@@ -481,7 +502,18 @@ lsp::TextDocument_SignatureHelpResult SignatureHelpProvider::getSignatureHelp(
 
     sig.label      = std::move(label);
     sig.parameters = std::move(params_);
-    if (std::string doc = symbolDoc(db, best); !doc.empty()) sig.documentation = std::move(doc);
+    // A bound return type and the bindings used (plan.md §6.45 S3).
+    std::string doc = symbolDoc(db, best);
+    if (best.kind == "Function" && best.name != "new") {
+        std::vector<std::pair<std::string, std::string>> retUsed;
+        const std::string ret = substituteFormals(displayDetail(best), bindings, &retUsed);
+        for (auto& u : retUsed)
+            if (std::none_of(used.begin(), used.end(), [&](auto& x) { return x.first == u.first; }))
+                used.push_back(u);
+        if (!retUsed.empty()) doc = "→ `" + ret + "`" + (doc.empty() ? "" : "\n\n" + doc);
+    }
+    if (!used.empty()) doc += (doc.empty() ? "" : "\n\n") + bindingsNote(used);
+    if (!doc.empty()) sig.documentation = std::move(doc);
     if (!ports.empty() && activeIndex >= 0 &&
         static_cast<std::size_t>(activeIndex) < ports.size()) {
         sig.activeParameter = static_cast<unsigned>(activeIndex);

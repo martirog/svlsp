@@ -5,6 +5,7 @@
 #include "lsp/library_db_builder.h"
 #include "db/database.h"
 #include "db/library_check.h"
+#include "db/schema.h"
 #include "db/symbol_database.h"
 #include "compiler/project_config.h"
 #include <chrono>
@@ -156,6 +157,33 @@ TEST_CASE("inspectLibraryDb: counts a built library; a missing, foreign or empty
     REQUIRE(libraryDbProblems(empty).size() == 1);
     CHECK(libraryDbProblems(empty)[0] == "holds no files (an empty database: a wrong path, or a "
                                          "failed --build-db?)");
+}
+
+TEST_CASE("libraryDbNotes: an older library DB says what its data lacks (plan.md §6.45 S5)",
+          "[library][s5]")
+{
+    LibraryDbInfo info;
+    info.exists = true;
+    info.files  = 3;
+    info.schema = 23;
+    REQUIRE(libraryDbNotes(info).size() == 1);
+    CHECK(libraryDbNotes(info)[0] ==
+          "was built at schema 23, so svlsp can't tell a class's static members after `C::` "
+          "(v24) or bind a class's `#(...)` type parameters (v25) from it; rebuild it with this "
+          "svlsp's --build-db to get them");
+    CHECK(libraryDbProblems(info).empty()); // a note, not a problem
+    info.schema = 24;
+    REQUIRE(libraryDbNotes(info).size() == 1);
+    CHECK(libraryDbNotes(info)[0] ==
+          "was built at schema 24, so svlsp can't bind a class's `#(...)` type parameters (v25) "
+          "from it; rebuild it with this svlsp's --build-db to get them");
+    info.schema = db::SCHEMA_VERSION;
+    CHECK(libraryDbNotes(info).empty());
+    info.schema = 19; // older than every feature listed: all of them
+    REQUIRE(libraryDbNotes(info).size() == 1);
+    CHECK(libraryDbNotes(info)[0].find("(v24) or bind") != std::string::npos);
+    info.exists = false;
+    CHECK(libraryDbNotes(info).empty());
 }
 
 TEST_CASE("inspectLibraryDb: include dirs recorded at build time that don't exist here",

@@ -2456,6 +2456,34 @@ TEST_CASE("class formals and #(...) actuals are recorded (plan.md §6.44 S6)",
     CHECK(rec(ParseRecordKind::Signal, "p").typeArgs.empty());
 }
 
+TEST_CASE("a type parameter default's and a module variable's #(...) actuals are recorded "
+          "(plan.md §6.45 S1)",
+          "[compiler][listener][specialization]") {
+    auto [recs, errs, imps, insts, calls, incScopes, typeRefs] = walkSource(
+        "class dp_fifo #(type T = int); endclass\n"
+        "class dp_h #(type T = int, type U = T, type W = dp_fifo #(T)); endclass\n"
+        "module dp_m;\n"
+        "  dp_fifo #(int) a, b;\n"
+        "  dp_h #(int, dp_fifo #(int)) c;\n"
+        "  dp_fifo d;\n"
+        "endmodule\n");
+    REQUIRE(errs.empty());
+    auto rec = [&](ParseRecordKind kind, const char* name) {
+        auto* r = findRecord(recs, kind, name);
+        REQUIRE(r != nullptr);
+        return *r;
+    };
+    CHECK(rec(ParseRecordKind::TypeParameter, "W").detail == "dp_fifo");
+    CHECK(rec(ParseRecordKind::TypeParameter, "W").typeArgs == "T");
+    CHECK(rec(ParseRecordKind::TypeParameter, "U").detail == "T");
+    CHECK(rec(ParseRecordKind::TypeParameter, "U").typeArgs.empty());
+    // One actual at module level reads as a nettype's delay; it is the actual.
+    CHECK(rec(ParseRecordKind::Signal, "a").typeArgs == "int");
+    CHECK(rec(ParseRecordKind::Signal, "b").typeArgs == "int");
+    CHECK(rec(ParseRecordKind::Signal, "c").typeArgs == "int\x1F" "dp_fifo #(int)");
+    CHECK(rec(ParseRecordKind::Signal, "d").typeArgs.empty());
+}
+
 TEST_CASE("a function/task argument's #(...) actuals are recorded (plan.md §6.45 S4)",
           "[compiler][listener][specialization]") {
     auto [recs, errs, imps, insts, calls, incScopes, typeRefs] = walkSource(

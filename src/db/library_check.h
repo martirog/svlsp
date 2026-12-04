@@ -43,5 +43,10 @@ LibraryDbInfo inspectLibraryDb(const std::string& dbPath);
 // ("does not exist"); empty when it is fine.
 std::vector<std::string> libraryDbProblems(const LibraryDbInfo& info);
 
+// What an older library DB's data lacks that this svlsp would use (plan.md
+// §6.45 S5): one phrase to follow its path, or none. Not a problem -- the
+// DB works -- so callers log it rather than warn.
+std::vector<std::string> libraryDbNotes(const LibraryDbInfo& info);
+
 // "152 files, 4120 symbols".
 std::string libraryDbSummary(const LibraryDbInfo& info);

@@ -990,6 +990,13 @@ public:
         // Form 1: comma-separated assignment list. Each declarator's
         // unpacked dimensions are fixed-size array layers, as in
         // enterData_declaration (`MyClass objs[4]` lands here).
+        // `C #(x) v;` at module level reads as a user nettype with a delay
+        // (`#(x)`): for a class, that delay is its one actual (plan.md
+        // §6.45 S1). Two or more actuals, or a named one, aren't a delay,
+        // and go through enterData_declaration.
+        std::string typeArgs;
+        if (auto* dc = ctx->delay_control(); dc && ctx->net_type_identifier())
+            if (auto* mtm = dc->mintypmax_expression()) typeArgs = argText(mtm);
         if (auto* list = ctx->list_of_net_decl_assignments()) {
             for (auto* nda : list->net_decl_assignment()) {
                 auto* ni = nda->net_identifier();
@@ -998,7 +1005,9 @@ public:
                 for (size_t i = 0; i < nda->unpacked_dimension().size(); ++i)
                     detail += std::string(detail.empty() ? "" : ":") + CONTAINER_FIXED_ARRAY;
                 if (!typeName.empty()) detail += (detail.empty() ? "" : ":") + typeName;
+                const size_t before = m_records.size();
                 pushId(ParseRecordKind::Signal, ni->IDENTIFIER(), nda, currentScope(), detail);
+                setTypeArgs(before, typeArgs);
             }
         }
         // Form 2: bare net_identifier list (alternative grammar production)
@@ -1919,14 +1928,17 @@ private:
         for (auto* ta : list->type_assignment()) {
             auto* ti = ta->type_identifier();
             if (!ti || !ti->IDENTIFIER()) continue;
-            std::string detail;
+            std::string detail, typeArgs;
             if (auto* dt = ta->data_type()) {
                 recordTypeRef(dt);
                 detail = builtinBareTypeTag(dt);
                 if (detail.empty()) detail = dataTypeName(dt);
                 if (detail.empty()) detail = m_tokens->getText(dt);
+                typeArgs = dataTypeArgs(dt); // `type W = fifo #(T)` (plan.md §6.45 S1)
             }
+            const size_t before = m_records.size();
             pushId(ParseRecordKind::TypeParameter, ti->IDENTIFIER(), ta, currentScope(), detail);
+            setTypeArgs(before, typeArgs);
         }
     }
 

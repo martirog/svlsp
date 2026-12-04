@@ -585,6 +585,15 @@ void LanguageServer::loadProject(const std::string& configPath, bool rehash)
             m_messageHandler.sendNotification<lsp::notifications::Window_ShowMessage>(
                 lsp::ShowMessageParams{.type = lsp::MessageType::Warning, .message = msg});
         }
+        // An older DB still works: a note in the log, no popup (plan.md
+        // §6.45 S5).
+        for (const auto& note : libraryDbNotes(info)) {
+            const std::string msg = "svlsp: library DB " + lib + " (listed in " + configPath +
+                                    ") " + note;
+            std::cerr << msg << '\n';
+            m_messageHandler.sendNotification<lsp::notifications::Window_LogMessage>(
+                lsp::LogMessageParams{.type = lsp::MessageType::Info, .message = msg});
+        }
         if (info.exists && info.error.empty()) {
             const std::string msg = "svlsp: attached library DB " + lib + " (" +
                                     libraryDbSummary(info) + ") for " + configPath;

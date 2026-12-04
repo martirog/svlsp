@@ -25,6 +25,9 @@ public:
         // The config's library DBs that can't be used or look wrong
         // (plan.md §6.40 D1): "library DB <path> (listed in <config>) <problem>".
         std::vector<std::string> libraryWarnings;
+        // Ones that work but are older than this svlsp (plan.md §6.45 S5),
+        // the same shape: "library DB <path> (listed in <config>) <note>".
+        std::vector<std::string> libraryNotes;
     };
 
     // Dispatches `configPath` to ProjectManifestParser or FilelistParser by

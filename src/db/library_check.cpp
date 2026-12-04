@@ -113,6 +113,36 @@ std::vector<std::string> libraryDbProblems(const LibraryDbInfo& info)
     return out;
 }
 
+namespace {
+// The schema version that added data svlsp reads from a library, and what
+// a library without it can't do. A later bump that adds such data adds a row.
+struct SchemaFeature {
+    int         version;
+    const char* lacking;
+};
+constexpr SchemaFeature kLibraryFeatures[] = {
+    {24, "tell a class's static members after `C::`"},
+    {25, "bind a class's `#(...)` type parameters"},
+};
+} // namespace
+
+std::vector<std::string> libraryDbNotes(const LibraryDbInfo& info)
+{
+    if (!info.exists || !info.error.empty() || info.schema <= 0 ||
+        info.schema >= db::SCHEMA_VERSION)
+        return {};
+    std::vector<std::string> lacking;
+    for (const auto& f : kLibraryFeatures)
+        if (f.version > info.schema)
+            lacking.push_back(std::string(f.lacking) + " (v" + std::to_string(f.version) + ")");
+    if (lacking.empty()) return {};
+    std::string list;
+    for (size_t i = 0; i < lacking.size(); ++i)
+        list += (i == 0 ? "" : i + 1 == lacking.size() ? " or " : ", ") + lacking[i];
+    return {"was built at schema " + std::to_string(info.schema) + ", so svlsp can't " + list +
+            " from it; rebuild it with this svlsp's --build-db to get them"};
+}
+
 std::string libraryDbSummary(const LibraryDbInfo& info)
 {
     return std::to_string(info.files) + " files, " + std::to_string(info.symbols) + " symbols";

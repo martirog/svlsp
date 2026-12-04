@@ -13,7 +13,11 @@
 #   - a `:`-triggered request on a ternary returns nothing (S3);
 #   - `function void ScFactory::` offers the class's own function
 #     prototypes, the one without a body first, no task (S5);
-#   - `sc_comp::type_id::create("c", null).` completes sc_comp (S6).
+#   - `sc_comp::type_id::create("c", null).` completes sc_comp (S6);
+#   - `rsp.` in an `sc_driver #(sc_item)` subclass completes sc_item:
+#     `type RSP = REQ` follows REQ's binding (plan.md §6.45 S1);
+#   - hover on `create` after `sc_comp::type_id::` shows `sc_comp` and
+#     `with T = sc_comp` (§6.45 S3).
 
 SV_FIXTURE="${SVLSP_ROOT}/tests/integration/fixtures/scope_completion.sv"
 
@@ -24,6 +28,8 @@ SC_TESTS=(
     "a ':'-triggered request on a ternary returns nothing"
     "function void C:: offers the class's own function prototypes"
     "C::type_id::create(...). completes C's members"
+    "rsp. follows type RSP = REQ's binding"
+    "hover on type_id::create shows the bound type"
 )
 
 if [ ! -x "${SVLSP_BIN}" ]; then
@@ -69,6 +75,30 @@ _emacs_eval "(progn
         (sit-for 0.5)
         (unwind-protect
             (sc-labels (sc-request trigger))
+          (goto-char beg)
+          (delete-region beg (line-end-position))
+          (insert orig)
+          (set-buffer-modified-p nil)
+          (sit-for 0.5)))))
+  (defun sc-hover (marker typed word)
+    (with-current-buffer sc-buf
+      (goto-char (point-min))
+      (search-forward marker)
+      (let ((beg (copy-marker (line-beginning-position)))
+            (orig (buffer-substring (line-beginning-position) (line-end-position))))
+        (delete-region beg (line-end-position))
+        (insert typed)
+        (sit-for 0.5)
+        (unwind-protect
+            (progn
+              (goto-char beg)
+              (search-forward word (line-end-position))
+              (goto-char (match-beginning 0))
+              (let ((r (lsp-request \"textDocument/hover\"
+                                    (list :textDocument (list :uri (lsp--buffer-uri))
+                                          :position (list :line (1- (line-number-at-pos))
+                                                          :character (- (point) (line-beginning-position)))))))
+                (if r (gethash \"value\" (gethash \"contents\" r)) 'none)))
           (goto-char beg)
           (delete-region beg (line-end-position))
           (insert orig)
@@ -121,6 +151,20 @@ run_test "${SC_TESTS[5]}" \
     "$(sc_check '// @tb' '    c = sc_comp::type_id::create(\"c\", null).' nil \
         '(member "comp_field" l) (member "get_name" l)
          (not (member "sc_inst_field" l))')" \
+    't'
+
+run_test "${SC_TESTS[6]}" \
+    "$(sc_check '// @drv' '      rsp.' nil \
+        '(member "item_field" l) (member "get_name" l)')" \
+    't'
+
+run_test "${SC_TESTS[7]}" \
+    "(condition-case err
+       (let ((s (sc-hover \"// @tb\" \"    c = sc_comp::type_id::create(\\\"c\\\", null);\" \"create\")))
+         (if (and (stringp s) (string-match-p \"→ \`sc_comp\`\" s)
+                  (string-match-p \"with T = sc_comp\" s))
+             t s))
+     (error (format \"elisp-error: %s\" (error-message-string err))))" \
     't'
 
 _emacs_eval "(progn (svlsp-test/close-file sc-buf) (setq sc-buf nil) t)" >/dev/null

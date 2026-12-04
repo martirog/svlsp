@@ -3,11 +3,36 @@
 #include "db/symbol_database.h"
 #include "lsp/symbol_utils.h"
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 #include <unordered_map>
 #include <utility>
+
+// What a class's type parameters stand for in one specialization (plan.md
+// §6.44 S6): formal name -> the actual's text, and where to resolve it
+// (where it was written). An unbound formal means its default.
+struct TypeBinding;
+using TypeBindings = std::map<std::string, TypeBinding>;
+struct TypeBinding {
+    std::string text;
+    std::string ctxPath;
+    SrcPos      ctxAt;
+    // The bindings `text`'s own formals take, when `text` is a default
+    // written in terms of other formals (`type C = cmp #(T)`, plan.md
+    // §6.45 S1); null when `text` was written where it is resolved.
+    std::shared_ptr<const TypeBindings> outer{};
+};
+
+// `text` with each whole identifier that is a formal bound in `bindings`
+// replaced by its actual's text (plan.md §6.45 S3) -- not inside a string,
+// and not after `::` or `.` (`pkg::T`, `x.T` aren't the class's own). Each
+// substitution made goes into `used` (formal, actual) once, in order.
+std::string substituteFormals(const std::string& text, const TypeBindings& bindings,
+                              std::vector<std::pair<std::string, std::string>>* used = nullptr);
+// "with T = my_comp, U = int" for substituteFormals' `used`; "" if empty.
+std::string bindingsNote(const std::vector<std::pair<std::string, std::string>>& used);
 
 // Scope-aware resolution of the identifier under the cursor to the single
 // declaration it refers to (plan.md §6.30 step A). Shared by hover,
@@ -40,6 +65,10 @@
 struct ResolvedSymbol {
     SymbolRow row;
     bool      exact;
+    // The bindings in force for the row's own scope, when it was reached
+    // through a specialized class (`my_comp::type_id::create`, `req` in a
+    // `uvm_driver #(my_item)` subclass; plan.md §6.45 S3); else empty.
+    TypeBindings bindings{};
 };
 
 std::optional<ResolvedSymbol> resolveSymbolAt(SymbolDatabase& db, const std::string& path,
@@ -94,16 +123,6 @@ std::vector<std::optional<SymbolRow>> resolveCallees(SymbolDatabase& db, const s
 // Otherwise `builtin` is the remaining type text: a container (`$queue:C`),
 // a built-in (`$string`, `mailbox`), a type name that resolves to nothing,
 // or `$root`.
-// What a class's type parameters stand for in one specialization (plan.md
-// §6.44 S6): formal name -> the actual's text, and where to resolve it
-// (where it was written). An unbound formal means its default.
-struct TypeBinding {
-    std::string text;
-    std::string ctxPath;
-    SrcPos      ctxAt;
-};
-using TypeBindings = std::map<std::string, TypeBinding>;
-
 struct ReceiverType {
     std::optional<SymbolRow> owner;
     std::string              builtin;

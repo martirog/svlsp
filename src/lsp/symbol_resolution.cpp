@@ -248,9 +248,12 @@ private:
                                              SrcPos ctxAt, bool valueType = false,
                                              TypeBindings* bindings = nullptr) const;
     std::optional<SymbolRow> followTypedef(const SymbolRow& td, bool valueType,
-                                           TypeBindings* bindings = nullptr) const;
+                                           TypeBindings* bindings = nullptr,
+                                           const TypeBindings& outer = {}) const;
     // plan.md §6.44 S6.
     const SymbolDatabase::TypeArgs& typeArgsOf(const SymbolRow& row) const;
+    void bindDefaults(const SymbolRow& cls, const std::vector<std::string>& formals,
+                      TypeBindings& out) const;
     TypeBindings bindArgs(const SymbolRow& cls, const std::string& args,
                           const std::string& ctxPath, SrcPos ctxAt,
                           const TypeBindings& outer) const;
@@ -263,7 +266,8 @@ private:
     bool hasMembers(const SymbolRow& row) const;
     std::optional<SymbolRow> classInScope(const std::string& scope, const std::string& name,
                                           bool valueType = false,
-                                          TypeBindings* bindings = nullptr) const;
+                                          TypeBindings* bindings = nullptr,
+                                          const TypeBindings& outer = {}) const;
     std::optional<std::string> resolveQualifierScope(const std::vector<std::string>& segs,
                                                      const std::string& ctxPath,
                                                      SrcPos ctxAt,
@@ -522,8 +526,10 @@ std::optional<SymbolRow> Resolver::resolveTypeName(const std::string& typeIn,
 // with `valueType`, a struct/union typedef (no aliased name, Member rows of
 // its own) is that type itself.
 std::optional<SymbolRow> Resolver::followTypedef(const SymbolRow& td, bool valueType,
-                                                 TypeBindings* bindings) const
+                                                 TypeBindings* bindings,
+                                                 const TypeBindings& outerIn) const
 {
+    const TypeBindings outer = outerIn; // may be *bindings
     if (bindings) bindings->clear();
     if (isForwardTypedef(td)) return std::nullopt;
     if (td.detail.empty()) {
@@ -535,7 +541,7 @@ std::optional<SymbolRow> Resolver::followTypedef(const SymbolRow& td, bool value
     // (plan.md §6.44 S6): the typedef's own actuals bind its class.
     if (bindings && target && target->kind == "Class")
         if (const auto& ta = typeArgsOf(td); !ta.args.empty())
-            *bindings = bindArgs(*target, ta.args, td.filePath, posOf(td), {});
+            *bindings = bindArgs(*target, ta.args, td.filePath, posOf(td), outer);
     return target;
 }
 
@@ -574,6 +580,23 @@ bool isBareIdentifier(const std::string& s)
 {
     return !s.empty() && !std::isdigit(static_cast<unsigned char>(s[0])) &&
            std::all_of(s.begin(), s.end(), [](char c) { return isIdChar(c); });
+}
+
+// Whether `text` has a whole identifier bound in `b` (not after `::` or `.`).
+bool mentionsBound(const std::string& text, const TypeBindings& b)
+{
+    for (size_t i = 0; i < text.size();) {
+        if (!isIdChar(text[i])) { ++i; continue; }
+        size_t j = i;
+        while (j < text.size() && isIdChar(text[j])) ++j;
+        const bool qualified = (i > 0 && text[i - 1] == '.') ||
+                               (i > 1 && text[i - 1] == ':' && text[i - 2] == ':');
+        if (!qualified && !std::isdigit(static_cast<unsigned char>(text[i])) &&
+            b.count(text.substr(i, j - i)))
+            return true;
+        i = j;
+    }
+    return false;
 }
 
 // `name #( a, .N(b) )` -> {"name", "a\x1F.N(b)"}; {"name", ""} without `#`.
@@ -629,10 +652,59 @@ TypeBindings Resolver::bindArgs(const SymbolRow& cls, const std::string& args,
         if (formal.empty() || text.empty()) continue;
         if (auto it = outer.find(text); it != outer.end())
             out[formal] = it->second;
+        else if (mentionsBound(text, outer)) // `#(item #(P))`: P as `outer` binds it
+            out[formal] = {text, ctxPath, ctxAt, std::make_shared<const TypeBindings>(outer)};
         else
             out[formal] = {text, ctxPath, ctxAt};
     }
+    if (!out.empty()) bindDefaults(cls, formals, out);
     return out;
+}
+
+// plan.md §6.45 S1: an unbound formal whose default is written in terms of
+// bound ones follows them. A bare formal name (`type RSP = REQ`) takes the
+// same binding, repeated until nothing changes (`A = B, B = C`); a default
+// with a `#(...)` (`type C = cmp #(T)`) is resolved where it is written,
+// with the bindings in force. A default naming nothing bound is left out,
+// so it stays the default.
+void Resolver::bindDefaults(const SymbolRow& cls, const std::vector<std::string>& formals,
+                            TypeBindings& out) const
+{
+    std::map<std::string, SymbolRow> defaults; // unbound formal -> its TypeParameter row
+    for (const auto& r : m_db.findSymbolsInScope(qualifiedScopeOf(cls)))
+        if (r.kind == "TypeParameter" && !out.count(r.name) && !trimmed(r.detail).empty() &&
+            std::find(formals.begin(), formals.end(), r.name) != formals.end())
+            defaults.emplace(r.name, r);
+    for (size_t pass = 0; pass < formals.size(); ++pass) {
+        bool changed = false;
+        for (const auto& [name, row] : defaults) {
+            if (out.count(name)) continue;
+            const std::string d = trimmed(row.detail);
+            if (!isBareIdentifier(d)) continue;
+            if (auto it = out.find(d); it != out.end()) {
+                const TypeBinding b = it->second;
+                out[name] = b;
+                changed = true;
+            }
+        }
+        if (!changed) break;
+    }
+    std::shared_ptr<const TypeBindings> snapshot;
+    for (const auto& [name, row] : defaults) {
+        if (out.count(name)) continue;
+        // The row's detail is the default's class name; its `#(...)`
+        // actuals are the row's typeArgs.
+        const auto args = splitUnitSep(typeArgsOf(row).args);
+        if (args.empty() || std::none_of(args.begin(), args.end(), [&](const std::string& a) {
+                return mentionsBound(a, out);
+            }))
+            continue;
+        std::string text = trimmed(row.detail) + " #(";
+        for (size_t i = 0; i < args.size(); ++i) text += (i ? ", " : "") + args[i];
+        text += ")";
+        if (!snapshot) snapshot = std::make_shared<const TypeBindings>(out);
+        out[name] = TypeBinding{text, row.filePath, posOf(row), snapshot};
+    }
 }
 
 // The bindings in force for members declared in `scope`, a class on `cls`'s
@@ -669,7 +741,8 @@ std::optional<SymbolRow> Resolver::resolveSpecialized(const std::string& text,
     if (auto it = outer.find(name); it != outer.end() && isBareIdentifier(name)) {
         const TypeBinding b = it->second; // `outer` may be *bindings
         ++m_typeDepth;
-        auto r = resolveSpecialized(b.text, b.ctxPath, b.ctxAt, {}, bindings);
+        auto r = resolveSpecialized(b.text, b.ctxPath, b.ctxAt, b.outer ? *b.outer : TypeBindings{},
+                                    bindings);
         --m_typeDepth;
         return r;
     }
@@ -693,13 +766,19 @@ bool Resolver::hasMembers(const SymbolRow& row) const
 // `valueType`, to its struct; see resolveTypeName).
 std::optional<SymbolRow> Resolver::classInScope(const std::string& scope,
                                                 const std::string& name, bool valueType,
-                                                TypeBindings* bindings) const
+                                                TypeBindings* bindings,
+                                                const TypeBindings& outerIn) const
 {
+    const TypeBindings outer = outerIn; // may be *bindings
     if (bindings) bindings->clear();
     auto m = memberInScope(scope, name, KindFilter::ScopeLike);
-    if (m && m->kind == "Class") return m;
+    if (m && m->kind == "Class") {
+        // A nested class sees its enclosing class's formals (plan.md §6.45 S2).
+        if (bindings) *bindings = outer;
+        return m;
+    }
     if (auto td = memberInScope(scope, name, KindFilter::Typedef); td && td->kind == "Typedef")
-        return followTypedef(*td, valueType, bindings);
+        return followTypedef(*td, valueType, bindings, outer);
     return std::nullopt;
 }
 
@@ -713,24 +792,39 @@ std::optional<std::string> Resolver::resolveQualifierScope(const std::vector<std
 {
     if (bindings) bindings->clear();
     if (segs.empty()) return std::nullopt;
+    // A segment may carry its class's actuals, as written (`C #(X)`, plan.md
+    // §6.45 S2): they bind that class, and a later segment -- a nested
+    // typedef (`C #(X)::type_id`) or class -- sees those bindings.
+    TypeBindings local;
+    TypeBindings* b = bindings ? bindings : &local;
+    auto bindWritten = [&](const std::optional<SymbolRow>& cls, const std::string& args,
+                           const TypeBindings& outer) {
+        if (cls && cls->kind == "Class" && !args.empty())
+            *b = bindArgs(*cls, args, ctxPath, ctxAt, outer);
+    };
     std::string scope;
-    if (segs[0] == "$unit") {
+    const auto [first, firstArgs] = splitSpecialization(segs[0]);
+    if (first == "$unit") {
         scope = "";
     } else {
         bool isPackage = false;
-        for (auto& r : m_db.findSymbolsByName(segs[0]))
+        for (auto& r : m_db.findSymbolsByName(first))
             if (r.kind == "Package") { isPackage = true; break; }
         if (isPackage) {
-            scope = segs[0];
-        } else if (auto cls = resolveTypeName(segs[0], ctxPath, ctxAt, false, bindings)) {
+            scope = first;
+        } else if (auto cls = resolveTypeName(first, ctxPath, ctxAt, false, b)) {
+            bindWritten(cls, firstArgs, {});
             scope = qualifiedScopeOf(*cls);
         } else {
             return std::nullopt;
         }
     }
     for (size_t i = 1; i < segs.size(); ++i) {
-        auto nested = classInScope(scope, segs[i], false, bindings);
+        const auto [name, args] = splitSpecialization(segs[i]);
+        const TypeBindings outer = *b;
+        auto nested = classInScope(scope, name, false, b, outer);
         if (!nested) return std::nullopt;
+        bindWritten(nested, args, outer);
         scope = qualifiedScopeOf(*nested);
     }
     return scope;
@@ -823,7 +917,8 @@ ReceiverType Resolver::typeOfRow(const SymbolRow& row, int indexDepth,
     ReceiverType out;
     if (auto it = ownerBindings.find(type); it != ownerBindings.end()) {
         const TypeBinding b = it->second;
-        out.owner = resolveSpecialized(b.text, b.ctxPath, b.ctxAt, {}, &out.bindings);
+        out.owner = resolveSpecialized(b.text, b.ctxPath, b.ctxAt,
+                                       b.outer ? *b.outer : TypeBindings{}, &out.bindings);
     } else if (type.find('#') != std::string::npos) {
         // A return type is its written text (`uvm_component_registry
         // #(T, Tname) get()`): its actuals may be the owner's formals.
@@ -962,9 +1057,12 @@ std::optional<ResolvedSymbol> Resolver::resolveNew(size_t start, size_t before, 
             r.col == static_cast<int>(pos.character))
             if (auto own = constructorIn(r.scope)) return ResolvedSymbol{*own, true};
 
-    auto ctorOf = [&](const std::optional<SymbolRow>& cls) -> std::optional<ResolvedSymbol> {
+    // `bindings`: the class's own, when it is specialized (plan.md §6.45 S3).
+    auto ctorOf = [&](const std::optional<SymbolRow>& cls,
+                      const TypeBindings& bindings = {}) -> std::optional<ResolvedSymbol> {
         if (!cls) return std::nullopt;
-        if (auto own = constructorIn(qualifiedScopeOf(*cls))) return ResolvedSymbol{*own, true};
+        if (auto own = constructorIn(qualifiedScopeOf(*cls)))
+            return ResolvedSymbol{*own, true, bindingsForScope(*cls, bindings, own->scope)};
         return std::nullopt;
     };
 
@@ -1014,7 +1112,8 @@ std::optional<ResolvedSymbol> Resolver::resolveNew(size_t start, size_t before, 
     const lsp::Position probePos = positionForOffset(probe, probe.size());
     auto lhs = dotCompletionContext(probe, probePos.line, probePos.character);
     if (!lhs || lhs->segments.empty()) return std::nullopt;
-    return ctorOf(resolveReceiver(lhs->segments, at));
+    auto type = receiverType(lhs->segments, at); // `f = new` of `fifo #(item) f`
+    return type ? ctorOf(type->owner, type->bindings) : std::nullopt;
 }
 
 // The Function whose body holds `at`: the innermost function frame on
@@ -1163,6 +1262,7 @@ std::optional<ResolvedSymbol> Resolver::resolveAt(size_t offset, int depth)
         size_t i = before - 2;
         while (true) {
             skipWsBack(m_text, i);
+            const size_t written = i; // the segment's end, its `#(...)` included
             if (i > 0 && m_text[i - 1] == ')') { // `C#(params)::`
                 size_t open = matchingOpenParen(m_text, i - 1);
                 if (open == std::string::npos) return fallback(word);
@@ -1174,7 +1274,8 @@ std::optional<ResolvedSymbol> Resolver::resolveAt(size_t offset, int depth)
             }
             size_t segStart = identStartBefore(m_text, i);
             if (segStart == i) return fallback(word);
-            segs.push_back(m_text.substr(segStart, i - segStart));
+            // Kept with its `#(...)`, which binds the class (plan.md §6.45 S2).
+            segs.push_back(m_text.substr(segStart, written - segStart));
             i = segStart;
             size_t k = i;
             skipWsBack(m_text, k);
@@ -1182,12 +1283,17 @@ std::optional<ResolvedSymbol> Resolver::resolveAt(size_t offset, int depth)
             i = k - 2;
         }
         std::reverse(segs.begin(), segs.end());
-        auto scope = resolveQualifierScope(segs, m_path, at);
+        TypeBindings qb;
+        auto scope = resolveQualifierScope(segs, m_path, at, &qb);
         if (!scope) return fallback(word);
         const KindFilter prefer = followedByScope ? KindFilter::ScopeLike
                                 : followedByParen ? KindFilter::Callable
                                                   : KindFilter::Any;
-        if (auto m = memberInScope(*scope, word, prefer)) return ResolvedSymbol{*m, true};
+        if (auto m = memberInScope(*scope, word, prefer)) {
+            const auto cls = classRowForScope(*scope);
+            return ResolvedSymbol{*m, true,
+                                  cls ? bindingsForScope(*cls, qb, m->scope) : TypeBindings{}};
+        }
         if (followedByScope)
             if (auto td = memberInScope(*scope, word, KindFilter::Typedef))
                 return ResolvedSymbol{*td, true};
@@ -1219,17 +1325,29 @@ std::optional<ResolvedSymbol> Resolver::resolveAt(size_t offset, int depth)
             if (auto unit = rootMember(word)) return ResolvedSymbol{*unit, true};
             return std::nullopt;
         }
-        auto owner = resolveReceiver(dotCtx->segments, at);
-        if (!owner) return fallback(word);
+        auto type = receiverType(dotCtx->segments, at);
+        if (!type || !type->owner) return fallback(word);
+        const SymbolRow& owner = *type->owner;
         const KindFilter prefer = followedByParen ? KindFilter::Callable : KindFilter::Value;
-        if (auto m = memberOf(*owner, word, prefer))
-            return ResolvedSymbol{*m, true};
+        if (auto m = memberOf(owner, word, prefer))
+            return ResolvedSymbol{*m, true,
+                                  owner.kind == "Class"
+                                      ? bindingsForScope(owner, type->bindings, m->scope)
+                                      : TypeBindings{}};
         return std::nullopt;
     }
 
     // 4. bare `word`
     const KindFilter filter = followedByScope ? KindFilter::ScopeLike : KindFilter::Any;
-    if (auto r = lookupBare(m_path, at, word, filter)) return ResolvedSymbol{*r, true};
+    if (auto r = lookupBare(m_path, at, word, filter)) {
+        // An inherited member (`req` in a `uvm_driver #(my_item)` subclass)
+        // sees its class's formals as the cursor's class binds them.
+        // Only a class with formals can bind anything: most names skip this.
+        TypeBindings b;
+        if (auto owner = classRowForScope(r->scope); owner && !typeArgsOf(*owner).params.empty())
+            if (auto self = enclosingClassRow(at)) b = bindingsForScope(*self, {}, r->scope);
+        return ResolvedSymbol{*r, true, std::move(b)};
+    }
     // A declaration no lexical chain reaches (a struct member) is still
     // itself when the cursor is on its name.
     for (auto& r : m_db.findSymbolsByName(word))
@@ -1239,6 +1357,69 @@ std::optional<ResolvedSymbol> Resolver::resolveAt(size_t offset, int depth)
 }
 
 } // namespace
+
+namespace {
+std::string substituteFormalsAt(const std::string& text, const TypeBindings& bindings,
+                                std::vector<std::pair<std::string, std::string>>* used,
+                                int depth)
+{
+    if (bindings.empty() || depth > 8) return text;
+    std::string out;
+    for (size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (c == '"') { // a string literal, copied as it is
+            size_t j = i + 1;
+            while (j < text.size() && text[j] != '"') j += text[j] == '\\' ? 2 : 1;
+            j = std::min(j + 1, text.size());
+            out += text.substr(i, j - i);
+            i = j;
+            continue;
+        }
+        if (!isIdChar(c) || std::isdigit(static_cast<unsigned char>(c))) {
+            // a number's digits and letters (`8'hFF`) stay together
+            size_t j = i + 1;
+            if (std::isdigit(static_cast<unsigned char>(c)))
+                while (j < text.size() && isIdChar(text[j])) ++j;
+            out += text.substr(i, j - i);
+            i = j;
+            continue;
+        }
+        size_t j = i;
+        while (j < text.size() && isIdChar(text[j])) ++j;
+        const std::string id = text.substr(i, j - i);
+        const bool qualified = (i > 0 && text[i - 1] == '.') ||
+                               (i > 1 && text[i - 1] == ':' && text[i - 2] == ':');
+        auto it = qualified ? bindings.end() : bindings.find(id);
+        if (it == bindings.end()) {
+            out += id;
+        } else {
+            const TypeBinding& b = it->second;
+            const std::string actual =
+                b.outer ? substituteFormalsAt(b.text, *b.outer, nullptr, depth + 1) : b.text;
+            out += actual;
+            if (used && std::none_of(used->begin(), used->end(),
+                                     [&](const auto& u) { return u.first == id; }))
+                used->emplace_back(id, actual);
+        }
+        i = j;
+    }
+    return out;
+}
+} // namespace
+
+std::string substituteFormals(const std::string& text, const TypeBindings& bindings,
+                              std::vector<std::pair<std::string, std::string>>* used)
+{
+    return substituteFormalsAt(text, bindings, used, 0);
+}
+
+std::string bindingsNote(const std::vector<std::pair<std::string, std::string>>& used)
+{
+    std::string out;
+    for (const auto& [formal, actual] : used)
+        out += (out.empty() ? "with " : ", ") + formal + " = " + actual;
+    return out;
+}
 
 std::optional<ResolvedSymbol> resolveSymbolAt(SymbolDatabase& db, const std::string& path,
                                               const std::string& text, unsigned line,

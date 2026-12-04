@@ -79,11 +79,16 @@ LibraryDbBuilder::Result LibraryDbBuilder::build(
         controller.setTypeChecker(checkTypeRefs);
         if (walker) controller.setWalker(walker);
 
-        for (const auto& lib : config.libraryDbs)
-            for (const auto& problem : libraryDbProblems(inspectLibraryDb(lib)))
+        for (const auto& lib : config.libraryDbs) {
+            const LibraryDbInfo info = inspectLibraryDb(lib);
+            for (const auto& problem : libraryDbProblems(info))
                 result.libraryWarnings.push_back("library DB " + lib + " (listed in " +
                                                  pathnames::canonical(configPath) + ") " +
                                                  problem);
+            for (const auto& note : libraryDbNotes(info))
+                result.libraryNotes.push_back("library DB " + lib + " (listed in " +
+                                              pathnames::canonical(configPath) + ") " + note);
+        }
 
         result.fileCount = ProjectCompiler::loadProject(
             config, controller, sdb,

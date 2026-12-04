@@ -205,8 +205,8 @@ size_t matchingOpenDelim(const std::string& text, size_t lineStart, size_t close
 
 namespace {
 // The `A::B` qualifier that ends just before `pos` (whitespace and line
-// breaks allowed around each `::`, a segment's `#(...)` skipped), leftmost
-// first. Empty when no `::` precedes `pos`; nullopt when one does but what
+// breaks allowed around each `::`), leftmost first. A segment keeps its
+// `#(...)` as written, whitespace collapsed (`C #(X)`, plan.md §6.45 S2). Empty when no `::` precedes `pos`; nullopt when one does but what
 // comes before it isn't a qualifier (`f(1)::`, `3::`, a bare `::`).
 std::optional<std::vector<std::string>> qualifierBefore(const std::string& text, size_t pos,
                                                         size_t* start = nullptr)
@@ -226,6 +226,7 @@ std::optional<std::vector<std::string>> qualifierBefore(const std::string& text,
     while (true) {
         i -= 2; // over the `::`
         skipWs(i);
+        size_t written = i; // end of the segment as written, `#(...)` included
         if (i > 0 && text[i - 1] == ')') { // `C#(params)::`
             const size_t open = matchingOpenDelim(text, 0, i - 1, '(', ')');
             if (open == std::string::npos) return std::nullopt;
@@ -234,11 +235,26 @@ std::optional<std::vector<std::string>> qualifierBefore(const std::string& text,
             if (i == 0 || text[i - 1] != '#') return std::nullopt;
             --i;
             skipWs(i);
+        } else {
+            written = std::string::npos;
         }
         const size_t segEnd = i;
         while (i > 0 && isIdChar(text[i - 1])) --i;
         if (i == segEnd || std::isdigit(static_cast<unsigned char>(text[i]))) return std::nullopt;
-        qualifier.push_back(text.substr(i, segEnd - i));
+        if (written == std::string::npos) {
+            qualifier.push_back(text.substr(i, segEnd - i));
+        } else { // `C #( X ,\n Y )` -> `C #(X , Y)`: whitespace collapsed
+            std::string seg;
+            bool space = false;
+            for (size_t k = i; k < written; ++k) {
+                const char c = text[k];
+                if (std::isspace(static_cast<unsigned char>(c))) { space = !seg.empty(); continue; }
+                if (space && seg.back() != '(' && c != ')' && c != ',') seg += ' ';
+                space = false;
+                seg += c;
+            }
+            qualifier.push_back(std::move(seg));
+        }
         size_t k = i;
         skipWs(k);
         if (!scopeOpAt(k)) break;

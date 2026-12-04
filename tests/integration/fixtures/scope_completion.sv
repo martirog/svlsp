@@ -9,6 +9,10 @@ package sc_mini_uvm;
   class sc_registry #(type T = sc_component, string Tname = "<unknown>");
     static function T create(string name, sc_component parent); return null; endfunction
   endclass
+  class sc_driver #(type REQ = sc_component, type RSP = REQ);
+    REQ req;
+    RSP rsp;
+  endclass
 endpackage
 
 package sc_pkg;
@@ -32,6 +36,16 @@ package sc_pkg;
   class sc_comp extends sc_component;
     int comp_field;
     typedef sc_registry #(sc_comp, "sc_comp") type_id;
+  endclass
+
+  class sc_item extends sc_component;
+    int item_field;
+  endclass
+
+  class sc_drv extends sc_driver #(sc_item);
+    function void run();
+      // @drv
+    endfunction
   endclass
 
   // @oob

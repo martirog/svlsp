@@ -45,16 +45,22 @@ lsp::TextDocument_HoverResult HoverProvider::getHover(
     if (!resolved) return nullptr;
     const SymbolRow& best = resolved->row;
 
+    // A formal the specialization binds shows as its actual, and a last
+    // line says which (plan.md §6.45 S3).
+    std::vector<std::pair<std::string, std::string>> used;
     std::string content = "**" + best.kind + "** `" + best.name + "`";
     if (isForwardTypedef(best))
         content = "**" + best.kind + "** `typedef " +
                   (best.detail == "type" ? "" : best.detail + " ") + best.name + "`";
-    else if (const std::string detail = displayDetail(best); !detail.empty())
+    else if (const std::string detail = substituteFormals(displayDetail(best), resolved->bindings,
+                                                          &used);
+             !detail.empty())
         content += " → `" + detail + "`";  // →
     if (const std::string doc = symbolDoc(db, best); !doc.empty())
         content += "\n\n" + docMarkdown(doc);
     if (const std::string scope = displayScope(best.scope); !scope.empty())
         content += "\n\nin *" + scope + "*";
+    if (!used.empty()) content += "\n\n" + bindingsNote(used);
 
     lsp::Hover hover;
     hover.contents = lsp::MarkupContent{lsp::MarkupKind::Markdown, std::move(content)};
