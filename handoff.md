@@ -1074,14 +1074,19 @@ What §6.29 changed that other work must know about:
    block's `genblk<n>` and a typedef's unpacked dimensions; no upward
    search by an ancestor's instance name (`$root` only, by decision).
 1. **§6.21** semantic reference-resolution diagnostics -- done 2026-10-31
-   for declared types. Open: re-flagging other files when a declaration is
-   removed (§6.4 name index), name-length ranges, types inside `#(...)`
-   and casts.
+   for declared types. The leftovers are planned as **§6.48** (2026-12-04,
+   not started): S1 name-length ranges (no schema change, `end_col`
+   exists since v19), S2 types in `#(...)` and casts (`maybeValue`
+   refs, any-kind lookup), S3 re-flag other files at a live compile
+   (`recheckUnits` from `commit`), S4 = §6.12 `debounceMs`, S5 = the
+   §6.22 rename corpus follow-up. Decisions taken (recommendations);
+   performance rule: a step costing more than noise is reworked or
+   stopped.
 2. **§6.24** compiler warnings -- done 2026-11-02 (0 warnings; debug
    `-Werror` since 2026-11-03).
-3. **§6.12** configurable debounce interval (`debounceMs`) — not started.
+3. **§6.12** configurable debounce interval (`debounceMs`) — §6.48 S4.
 4. **§6.20** external read-only DB access — done 2026-11-29 (v22 views, docs/db-schema.md, tools/svlsp_graph.py).
-5. **§6.22 follow-up**: UVM-corpus coverage for rename (references has
+5. **§6.22 follow-up** (§6.48 S5): UVM-corpus coverage for rename (references has
    it since §6.30 step B, `tests/uvm_corpus/test_references_uvm.cpp`).
 6. **§6.19** library-DB staleness detection (source changed since build) —
    done in §6.34 S7 (2026-11-07).

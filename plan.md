@@ -1415,7 +1415,7 @@ restarting the server.
 
 ### 6.12 Configurable Debounce Interval
 
-**Status:** not started. Resolves the open question §6.8 deliberately left
+**Status:** not started; scheduled as §6.48 S4 (2026-12-04). Resolves the open question §6.8 deliberately left
 unresolved ("start with a fixed constant; revisit only if real usage shows
 one value doesn't suit both small and very large files") and item #10/§6.8's
 "Remaining open point" in `handoff.md`.
@@ -2983,6 +2983,8 @@ ibex.
 references with positions ("Step 2"), the check ("Step 3"); its Emacs
 test and the UVM acceptance gate (steps 4-5) are part of step 3. Its prerequisite,
 per-source diagnostics, is done (2026-10-01, "Prerequisite done" below).
+The leftovers (re-flagging at once, name-length ranges, types in `#(...)`
+and casts) are planned as §6.48 (2026-12-04).
 Added to the plan 2026-09-12, found
 researching §6.4's own "why don't import edges need cross-file invalidation"
 question.
@@ -10847,6 +10849,209 @@ repo.**
   regressions (S4, S5).
 - Emacs suite and `make perf-check` after S2, S3 and S6; UVM corpus once
   at S6.
+
+---
+
+### 6.48 §6.21 Leftovers: Name Ranges, Types in `#(...)` and Casts, Re-flagging at Once; with §6.12 and the §6.22 Follow-up
+
+**Status:** planned 2026-12-04; decisions D1-D4 taken the same day (the
+user took the recommendations). Asked for by the user ("plan the §6.21
+leftovers"), then "take the recommendations, commit the plan and start
+all, performance is important at this time so stop anything that slows
+down anything in a medium fashion. and replan the task and put it in the
+plan. also do 6.12 and 6.22". The leftovers are those §6.21 lists:
+re-flagging other files when a declaration is removed, name-length ranges,
+and types inside `#(...)` and casts. §6.12 (a configurable debounce
+interval) is S4, the §6.22 follow-up (UVM-corpus coverage for rename) is
+S5.
+
+**The performance rule (the user's, for every step).** Each step that
+touches a request or compile path is measured with `make perf-check`
+(small, uvm, `uvm_src`, plus `gen` for S3) **against a release build of
+the commit before it, measured the same day** (the committed baselines
+lag). Noise is up to ~1 ms or ~3 % of server time. A step that costs more
+than that on any request (typing/completion, hover, definition, signature
+help, references, edit -> diagnostics) or on UVM `--build-db` is reworked
+until it doesn't; if it can't be, the slow part is **stopped**: left out,
+behind nothing, and written down here with its numbers. A correct but slow
+check is not shipped.
+
+**Order** (cheapest and safest first): S1, S4, S5, S2, S3.
+
+**What happens today** (read 2026-12-04):
+- **Ranges.** A 'reference' warning is one character wide:
+  `typeRefDiagnostic` (`compilation_controller.cpp`) builds
+  `ParseError{line, column, message}` with `endColumn` 0. The column it
+  needs has existed since schema v19 (`diagnostics.end_col`, §6.35 P2;
+  `include` errors use it), and `DiagnosticsPublisher` already sends it.
+  So this needs **no schema change**, contrary to §6.21's note. The same
+  holds for 'import' rows (`importProblem`: at the package or item
+  column) and 'call' rows (`checkMissingArguments`: at the call's
+  start, though the record has the callee name's `nameLine`/`nameCol`).
+- **What the walker records.** `TypeRefRecord {name, qualifier, line,
+  column, file}` covers declaration sites only (§6.21 step 2). It skips
+  `#(...)` actuals, casts and expressions on purpose: the grammar reads a
+  plain name as a `data_type` in `$bits(sig)`, `#(.W(N))` and
+  `arr[SIZE]`. `param_expression` is `mintypmax_expression | data_type |
+  '$'`, so a bare `X` in `#(X)` may come out as either. A cast is
+  `class_scope? scoped_name` + `cast_tail` (`primary`), and in RTL
+  `WIDTH'(x)` is a size cast on a value parameter as often as `T'(x)` is
+  a type cast. **A name in either place may be a value**, so the strict
+  type check would flag valid code.
+- **What is stored.** The unit's references are stored as
+  `unit_checks(kind = "types")` (`serializeTypeRefs`: five
+  `\x1f`-separated fields a line; `parseTypeRefs` skips a line with
+  fewer). A field appended at the end keeps old rows readable.
+- **Re-flagging is built, for refreshes only.** `ProjectRefresher`
+  (§6.34 D3) diffs the declarations before and after (`diffNames`,
+  `addChanged`: a removed name and its scope's last segment) and calls
+  `CompilationController::recheckUnits(unitsWithChecks(), names)`. That
+  re-runs, from the stored records, the type references, calls and
+  imports whose name changed. A **live compile** (didChange/didSave)
+  never does: its commit only *clears* other files' warnings for names
+  it declares (`refreshTypeRefDiagnostics`, `refreshImportDiagnostics`).
+  Deleting `class foo` from `a.sv` leaves `foo x;` in `b.sv` unflagged
+  until `b.sv` recompiles or the project refreshes. §6.37 has the same
+  note for imports.
+
+#### Steps (each ships alone, in this order)
+
+**S1 -- name-length ranges.**
+- `typeRefDiagnostic`: `endColumn = column + name.size()`. That is the
+  type's own name; the qualifier's position isn't recorded, so "unknown
+  package or class 'q'" also underlines the name. The
+  `refreshTypeRefDiagnostics` and `recheckUnits` paths go through the
+  same function, so a re-made row keeps its range. Rows are deleted by
+  line/column (`deleteDiagnostic`), so nothing else changes.
+- With D1: 'import' rows cover the package or item name, and 'call'
+  rows move to the callee name (`nameLine`/`nameCol`) and cover it.
+- *Tests:* each source's row carries `end_col` (the `test_type_ref_check`
+  and `test_import_check` cases, a missing-argument case), and a refresh
+  keeps it. Emacs: test_52's warning has the name as its range.
+
+**S2 -- types inside `#(...)` and casts.**
+- `TypeRefRecord` gains `bool maybeValue{false}` as its last member: the
+  name may be a value. It goes into the worker encoding, `walk_dump`
+  (`typeref ... value`) and as a sixth stored field (an old row reads
+  `false`).
+- Walker sites, recursing into nested `#(...)`:
+  - every `parameter_value_assignment` after a class type (declarations,
+    `extends`, `implements`, return and argument types: wherever step 2
+    records the type), on an interface or module instantiation, and on
+    a `class_scope` in an expression (`uvm_config_db #(cfg)::get`,
+    `C #(X)::type_id::create`);
+  - a cast's prefix: a `scoped_name` (with its `class_scope`) followed
+    by a `cast_tail`. A built-in, `type(...)` or a literal names nothing.
+- An actual names something only when it is a (qualified) name, or a
+  `data_type` naming a user type; arithmetic, literals, calls and `$`
+  name nothing. `maybeValue` is set unless the actual has its own
+  `#(...)` or is `virtual <interface>`. Those can only be types, and
+  get the strict check.
+- The check (`Resolver::typeRefProblem`): a `maybeValue` reference is
+  fine when **anything** of that name is visible (`KindFilter::Any`: a
+  type, Parameter, Signal, Port, EnumLiteral or genvar; through `q::` in
+  the qualifier's scope). Otherwise the message is "unknown type or
+  parameter 'X'", and the "not visible here (declared in pkg; missing
+  import?)" form when it exists elsewhere. The skip rules stay as they
+  are: built-in classes, `std::`, a type-parameter qualifier, macro
+  expansions by position.
+- *Cost:* UVM writes most `#(...)` inside macros, which the position
+  rule skips. RTL `WIDTH'(x)` adds one any-kind lookup per cast, so the
+  unit cache (one name, one innermost scope) has to cover them.
+- *Tests:* listener cases (each site, nested `#(...)`, `maybeValue` set
+  and not set, `$bits(sig)` / `arr[SIZE]` still none, source-map
+  translation) and the worker round trip. `test_type_ref_check`: a valid
+  value parameter in `#(N)` and `N'(x)` is not flagged; an unknown name
+  is; `#(C #(Missing))` is flagged strictly; an attached library DB's
+  type resolves. A stored row from before S2 still parses. Emacs: a
+  `typeref_proj/` case for `#(missing_t)` and `missing_t'(x)`.
+- *Acceptance:* `walk_dump` over UVM counts the new references. UVM
+  `--build-db` must give **0 'reference' rows**, as in §6.21 step 5: UVM
+  is valid code, so every hit is a false positive. `make perf-check`
+  uvm and `uvm_src` show no regression; the `[types]` log line's
+  milliseconds for the UVM unit are reported.
+
+**S3 -- re-flag other files at once when a declaration goes.**
+- Move `diffNames` / `addChanged` / `addAdded` from
+  `project_refresher.cpp` into `CompilationController`, shared by both
+  callers.
+- `commit`: before the unit's symbols are replaced, read what the unit
+  declared (`declarationsOfUnit(path)`); after, diff it against the
+  new set. When a name went (`names.changed` not empty), and the commit
+  isn't a deferred one (a load runs its own `recheckUnits`), call
+  `recheckUnits(every unit with checks but this one, names,
+  refreshedFiles)`.
+- `recheckUnits` gains the `refreshedFiles` out-parameter: the files
+  whose 'reference', 'call' or 'import' rows it changed. The server
+  already republishes `refreshedFiles` (`server.cpp:210`), so `b.sv` gets
+  its warning without being opened or saved.
+- Added names need nothing new: they already clear at the commit.
+- *Cost:* `recheckUnits` reads and parses every unit's three stored
+  blobs. It runs only when a name went, but typing does that: each
+  debounced compile of a half-typed rename removes the previous name.
+  Measure it on `gen` (the generated multi-unit testbench, §6.34 S0) and
+  `uvm_src`; D3 and the performance rule decide what happens past
+  noise.
+- *Tests:* `test_type_ref_check` cases:
+  - `a.sv` loses `class foo`, so `b.sv`'s `foo x;` is flagged in the
+    same commit and `b.sv` is in `refreshedFiles`;
+  - putting it back clears the warning;
+  - a function losing a port re-flags a call;
+  - an imported item that goes re-flags the import;
+  - a deferred (load) commit doesn't re-check.
+
+  Emacs: in `typeref_proj/`, deleting the declaration with the user of
+  it open shows the warning, without saving the user's file.
+
+**S4 -- §6.12, a configurable debounce interval.**
+- `initializationOptions.svlsp.debounceMs`: an integer, 1..10000;
+  absent, wrong-typed or out of range means the 300 ms default (0 would
+  mean "never coalesce", defeating §6.8). Read in
+  `ServerState::handleInitialize` like `saveWaitTimeoutMs`, exposed as
+  `debounceMs()`.
+- `ChangeDebouncer::setDelay(ms)` under its mutex (§6.12 option (a)): it
+  applies to deadlines scheduled after the call; a pending one keeps its
+  own. `run()` reads `m_delay` under the same lock. Called from the
+  `initialize` handler after `handleInitialize`.
+- The edit -> diagnostics benchmark keeps the 300 ms default, so perf
+  numbers stay comparable.
+- *Tests:* `test_server_state` extraction matrix (valid, 0, negative,
+  too large, wrong type, absent); `test_change_debouncer` (setDelay
+  shortens later schedules, leaves a pending deadline);
+  `test_server_debounce` (a `debounceMs` of 50 fires sooner end to end).
+  Emacs: a test with `debounceMs` 50 that still publishes once per burst.
+  `docs/usage.md` documents the option.
+
+**S5 -- the §6.22 follow-up: rename in the UVM corpus.**
+- `tests/uvm_corpus/test_rename_uvm.cpp`, through the corpus fixture
+  like `test_references_uvm.cpp`. Cases: a local member (every edit is in
+  the file, the count matches references'), a library method
+  (`get_full_name`: the WorkspaceEdit's file and edit counts equal
+  references' locations, no edit inside a macro body), a name rename must
+  refuse (a built-in / a keyword position -> error, as the unit tests
+  pin).
+- Tests only; no perf rule applies. Runs with the corpus.
+
+#### Decisions (taken 2026-12-04: the recommendations)
+
+- **D1 -- ranges for 'import' and 'call' rows too:** yes, in S1. The
+  missing-argument row moves from the call's start to its name.
+- **D2 -- a strict check in `#(.T(X))` when the formal is a type
+  parameter:** no, not in v1; every bare name gets the any-kind check.
+- **D3 -- S3's cost:** re-check at every live compile while it stays
+  inside the performance rule above (stricter than the ~20 ms first
+  proposed). Past it, the name index (`unit_check_names`, schema v26)
+  comes in S3 itself; if the index doesn't bring it under either,
+  re-flagging stays at refresh/recompile time (stopped, as today).
+- **D4 -- casts in S2:** yes; if their lookups break the performance
+  rule, casts are stopped and `#(...)` ships alone.
+
+#### Verification (each step)
+
+- Unit and Emacs suites after every step. The UVM corpus, `make
+  test-integration-uvm` and UVM `--build-db` (0 'reference' rows) once,
+  after the last step (the batch rule). `make perf-check` per the
+  performance rule after S1, S2 and S3, each against the step before it.
 
 ---
 
