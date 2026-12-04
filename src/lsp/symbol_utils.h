@@ -183,6 +183,44 @@ std::string portValueType(const std::string& detail);
 // row's detail unchanged.
 std::string displayDetail(const SymbolRow& row);
 
+// A function/task argument's (Port row's) label: "<direction> <type>
+// <name>[<unpacked dims>][ = <default>]" ("int width = 8", "ref C q[$]"),
+// from the detail's PARAM_DEFAULT_VALUE_SEP split (see enterTf_port_item,
+// sv_tree_walker.cpp). A module/interface/program port's detail has no
+// separator and reads "<direction> <name>".
+std::string portLabel(const SymbolRow& port);
+
+// A Function/Task's signature, in parts (plan.md §6.46 S1): `ret` the
+// displayed return type (empty for a task, a constructor or an implicit
+// one; a `void` function keeps `void`) and `params` its arguments'
+// portLabels. A caller may map `ret` and `params` (substituteFormals) before
+// formatting.
+struct CallableSignature {
+    std::string              name;
+    std::string              ret;
+    std::vector<std::string> params;
+    bool                     isTask = false;
+};
+
+// `row` (a Function or Task) and its ports as SymbolDatabase::portsOf
+// returns them, in order.
+CallableSignature callableSignature(const SymbolRow& row, const std::vector<SymbolRow>& ports);
+
+// "(int a, int b)"; "()" with no arguments.
+std::string paramList(const CallableSignature& sig);
+
+// "int f(int a, int b)", "task run(uvm_phase phase)", "new(string name)".
+// Without `taskKeyword` a task reads "run(uvm_phase phase)" (hover, whose
+// header names the kind already).
+std::string signatureLine(const CallableSignature& sig, bool taskKeyword = true);
+
+// signatureLine laid out one argument per line, for a signature too long
+// for one (hover past 80 characters):
+//   void f(
+//       int a,
+//       int b)
+std::string signatureBlock(const CallableSignature& sig);
+
 // A scope chain for display (hover, workspace symbols): unnamed block
 // segments ("@<line>.<col>", plan.md §6.30) removed, so "m::f::@12.4" reads
 // "m::f"; a named block's label stays.

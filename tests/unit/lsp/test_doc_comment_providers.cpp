@@ -85,7 +85,7 @@ TEST_CASE("hover shows a declaration's doc under the header", "[lsp][hover][phas
 TEST_CASE("hover on an undocumented symbol is unchanged", "[lsp][hover][phase6.31]") {
     Fixture f;
     f.cc.compile(kPath, kSrc);
-    CHECK(hoverText(f, 16, 17) == "**Function** `run` → `void`\n\nin *docp_c*");
+    CHECK(hoverText(f, 16, 17) == "**Function** `void run()`\n\nin *docp_c*");
 }
 
 TEST_CASE("hover shows a macro's doc", "[lsp][hover][phase6.31]") {

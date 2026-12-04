@@ -1060,7 +1060,8 @@ void LanguageServer::registerHandlers()
                     const auto doc = m_store.find(params.textDocument.uri);
                     if (!doc) return lsp::TextDocument_CompletionResult{nullptr};
                     auto result = CompletionProvider::getCompletion(
-                        params, req.db(), doc->text, m_state.fuzzyCompletionEnabled());
+                        params, req.db(), doc->text, m_state.fuzzyCompletionEnabled(),
+                        m_state.labelDetailsSupported());
                     // While indexing, or answered from the previous compile
                     // (a save's wait timed out, plan.md §6.40 D2), the list
                     // is incomplete: the client asks again as the user types

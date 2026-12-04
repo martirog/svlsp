@@ -161,7 +161,7 @@ run_test "${SC_TESTS[6]}" \
 run_test "${SC_TESTS[7]}" \
     "(condition-case err
        (let ((s (sc-hover \"// @tb\" \"    c = sc_comp::type_id::create(\\\"c\\\", null);\" \"create\")))
-         (if (and (stringp s) (string-match-p \"→ \`sc_comp\`\" s)
+         (if (and (stringp s) (string-match-p \"\`sc_comp create(string name, sc_component parent)\`\" s)
                   (string-match-p \"with T = sc_comp\" s))
              t s))
      (error (format \"elisp-error: %s\" (error-message-string err))))" \

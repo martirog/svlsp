@@ -73,6 +73,11 @@ public:
     // wait. 1000 unless present and a non-negative number.
     int saveWaitTimeoutMs() const { return m_saveWaitTimeoutMs; }
 
+    // The client's `textDocument.completion.completionItem.
+    // labelDetailsSupport` (plan.md §6.46 S3): a function's arguments go in
+    // the item's labelDetails, else in its detail.
+    bool labelDetailsSupported() const { return m_labelDetails; }
+
     // The client's `window.workDoneProgress` capability: it accepts
     // `window/workDoneProgress/create` and `$/progress` (plan.md §6.34 S4).
     bool workDoneProgressSupported() const { return m_workDoneProgress; }
@@ -95,6 +100,7 @@ private:
     bool               m_protectedNotesEnabled{true};
     int                m_saveWaitTimeoutMs{1000};
     bool               m_workDoneProgress{false};
+    bool               m_labelDetails{false};
     std::string        m_databasePath;
     bool               m_watchedFiles{false};
 

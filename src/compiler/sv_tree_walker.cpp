@@ -851,7 +851,7 @@ public:
         // Unpacked dimensions and a default value are rendered *after* the
         // name ("C q[$]", "int width = 8"), unlike direction/type which
         // precede it -- stored past a sentinel byte (never produced by real
-        // SV source) so portLabel() in signature_help.cpp can split
+        // SV source) so portLabel() in symbol_utils.cpp can split
         // prefix/suffix back apart, and portValueType() can tell `q.` is a
         // queue. Module/interface/program ports never contain this
         // sentinel, so their existing "<direction> <name>" rendering is

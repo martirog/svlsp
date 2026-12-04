@@ -148,12 +148,25 @@ std::optional<ReceiverType> resolveReceiverType(SymbolDatabase& db, const std::s
 // name, else a type resolved from the cursor's context (so an imported
 // class needs no `pkg::`). nullopt when a segment names nothing.
 struct QualifierScope {
-    std::string scope;
-    bool        isClass;
+    std::string  scope;
+    bool         isClass;
+    TypeBindings bindings{}; // a class's, from its written `#(...)` (plan.md §6.45 S2)
 };
 std::optional<QualifierScope> resolveQualifier(SymbolDatabase& db, const std::string& path,
                                                const std::string& text,
                                                const std::vector<std::string>& qualifier, SrcPos at);
+
+// For each class on `classScope`'s `extends` chain (itself first; a
+// top-level one may be written `$unit::C`), the bindings in force for the
+// members it declares when `classScope` is bound by `bindings` -- what a
+// member's formals stand for when reached through it (plan.md §6.45
+// leftover, completion item detail). A class with none is left out, so
+// the map is empty when nothing on the chain is specialized.
+std::map<std::string, TypeBindings> classMemberBindings(SymbolDatabase& db,
+                                                        const std::string& path,
+                                                        const std::string& text,
+                                                        const std::string& classScope,
+                                                        const TypeBindings& bindings);
 
 // Every Module/Interface/Program declared at the top level -- what
 // `$root.` names.

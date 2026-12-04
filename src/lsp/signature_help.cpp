@@ -192,22 +192,6 @@ ActiveParam computeActiveParam(const std::string& text, size_t parenOffset, size
     return {index, std::nullopt};
 }
 
-// A function/task parameter's detail carries a "<direction> <type>" prefix
-// and, if a default value is present, a "= <value>" suffix past
-// PARAM_DEFAULT_VALUE_SEP (see enterTf_port_item, sv_tree_walker.cpp) --
-// rendered as "<prefix> <name> <suffix>", e.g. "int width = 8". A plain
-// module/interface/program port's detail never contains the separator, so
-// it falls through to the original "<direction> <name>" shape unchanged.
-std::string portLabel(const SymbolRow& port)
-{
-    auto sep = port.detail.find(PARAM_DEFAULT_VALUE_SEP);
-    const std::string prefix = sep == std::string::npos ? port.detail : port.detail.substr(0, sep);
-    const std::string suffix = sep == std::string::npos ? "" : port.detail.substr(sep + 1);
-    std::string label = prefix.empty() ? port.name : prefix + " " + port.name;
-    label += suffix;
-    return label;
-}
-
 // A system task/function call (`$display(`, plan.md §6.29 part C), from the
 // static table in sv_system_tasks.h. activeParameter clamps to a variadic
 // tail (`args...`) once past the fixed parameters. `$fatal([finish_number],

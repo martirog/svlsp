@@ -604,3 +604,63 @@ TEST_CASE("scopeCompletionContext: an out-of-block method header (plan.md §6.44
     CHECK(header("function void f(); C::").empty());
     CHECK(header("foo(C::").empty());
 }
+
+// ---------------------------------------------------------------------------
+// portLabel / callableSignature (plan.md §6.46 S1)
+// ---------------------------------------------------------------------------
+
+namespace {
+SymbolRow sigRow(const std::string& kind, const std::string& name, const std::string& detail)
+{
+    SymbolRow r{};
+    r.kind   = kind;
+    r.name   = name;
+    r.detail = detail;
+    return r;
+}
+std::string sep() { return std::string(1, PARAM_DEFAULT_VALUE_SEP); }
+} // namespace
+
+TEST_CASE("portLabel renders direction, type, unpacked dims and default", "[symbol_utils][phase6.46]")
+{
+    CHECK(portLabel(sigRow("Port", "a", "int")) == "int a");
+    CHECK(portLabel(sigRow("Port", "width", "int" + sep() + " = 8")) == "int width = 8");
+    CHECK(portLabel(sigRow("Port", "q", "ref C" + sep() + "[$]")) == "ref C q[$]");
+    CHECK(portLabel(sigRow("Port", "clk", "input")) == "input clk");
+    CHECK(portLabel(sigRow("Port", "x", "")) == "x");
+}
+
+TEST_CASE("callableSignature formats functions, tasks and constructors", "[symbol_utils][phase6.46]")
+{
+    const std::vector<SymbolRow> ab{sigRow("Port", "a", "int"), sigRow("Port", "b", "int" + sep() + " = 8")};
+
+    const auto f = callableSignature(sigRow("Function", "add", "int"), ab);
+    CHECK(f.ret == "int");
+    CHECK(f.params == std::vector<std::string>{"int a", "int b = 8"});
+    CHECK(paramList(f) == "(int a, int b = 8)");
+    CHECK(signatureLine(f) == "int add(int a, int b = 8)");
+
+    const auto v = callableSignature(sigRow("Function", "go", "void"), {});
+    CHECK(signatureLine(v) == "void go()");
+    CHECK(paramList(v) == "()");
+
+    const auto t = callableSignature(sigRow("Task", "run", ""), {sigRow("Port", "phase", "uvm_phase")});
+    CHECK(t.ret.empty());
+    CHECK(signatureLine(t) == "task run(uvm_phase phase)");
+    CHECK(signatureLine(t, /*taskKeyword=*/false) == "run(uvm_phase phase)");
+
+    const auto c = callableSignature(sigRow("Function", "new", ""),
+                                     {sigRow("Port", "name", "string"), sigRow("Port", "parent", "uvm_component")});
+    CHECK(signatureLine(c) == "new(string name, uvm_component parent)");
+
+    const auto q = callableSignature(sigRow("Function", "f", "void"), {sigRow("Port", "q", "ref C" + sep() + "[$]")});
+    CHECK(signatureLine(q) == "void f(ref C q[$])");
+}
+
+TEST_CASE("signatureBlock puts one argument per line", "[symbol_utils][phase6.46]")
+{
+    const auto f = callableSignature(sigRow("Function", "add", "int"),
+                                     {sigRow("Port", "a", "int"), sigRow("Port", "b", "int")});
+    CHECK(signatureBlock(f) == "int add(\n    int a,\n    int b)");
+    CHECK(signatureBlock(callableSignature(sigRow("Function", "g", "void"), {})) == "void g()");
+}

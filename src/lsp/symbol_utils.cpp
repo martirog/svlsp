@@ -641,6 +641,55 @@ std::string displayDetail(const SymbolRow& row)
     return d;
 }
 
+std::string portLabel(const SymbolRow& port)
+{
+    const auto sep = port.detail.find(PARAM_DEFAULT_VALUE_SEP);
+    const std::string prefix = sep == std::string::npos ? port.detail : port.detail.substr(0, sep);
+    const std::string suffix = sep == std::string::npos ? "" : port.detail.substr(sep + 1);
+    std::string label = prefix.empty() ? port.name : prefix + " " + port.name;
+    label += suffix;
+    return label;
+}
+
+CallableSignature callableSignature(const SymbolRow& row, const std::vector<SymbolRow>& ports)
+{
+    CallableSignature sig;
+    sig.name   = row.name;
+    sig.isTask = row.kind == "Task";
+    if (!sig.isTask && row.name != "new") sig.ret = displayDetail(row);
+    sig.params.reserve(ports.size());
+    for (const auto& p : ports) sig.params.push_back(portLabel(p));
+    return sig;
+}
+
+std::string paramList(const CallableSignature& sig)
+{
+    std::string out = "(";
+    for (size_t i = 0; i < sig.params.size(); ++i) out += (i ? ", " : "") + sig.params[i];
+    return out + ")";
+}
+
+namespace {
+std::string signatureHead(const CallableSignature& sig, bool taskKeyword)
+{
+    if (sig.isTask) return (taskKeyword ? "task " : "") + sig.name;
+    return sig.ret.empty() ? sig.name : sig.ret + " " + sig.name;
+}
+} // namespace
+
+std::string signatureLine(const CallableSignature& sig, bool taskKeyword)
+{
+    return signatureHead(sig, taskKeyword) + paramList(sig);
+}
+
+std::string signatureBlock(const CallableSignature& sig)
+{
+    std::string out = signatureHead(sig, /*taskKeyword=*/true) + "(";
+    for (size_t i = 0; i < sig.params.size(); ++i)
+        out += "\n    " + sig.params[i] + (i + 1 < sig.params.size() ? "," : "");
+    return out + ")";
+}
+
 // True if the '(' at `parenPos` opens a named port connection ("
 // .portName(" -- ubiquitous in real SV instantiations), i.e. an identifier
 // immediately precedes it and a '.' that starts a fresh argument (preceded

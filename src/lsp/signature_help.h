@@ -25,7 +25,7 @@
 //      recorded by enterTf_port_item (sv_tree_walker.cpp), reusing the
 //      same kind since a function/task parameter is semantically the same
 //      shape (name + direction + type, plus an optional default value
-//      rendered after the name -- see portLabel() below and
+//      rendered after the name -- see portLabel() in symbol_utils.h and
 //      PARAM_DEFAULT_VALUE_SEP in parse_record.h).
 //   3. Dotted calls (`obj.method(`, or a longer chain `obj.field.method(`).
 //   Shapes 2 and 3 resolve the call name with resolveSymbolAt

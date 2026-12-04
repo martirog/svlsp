@@ -720,11 +720,8 @@ MacroRow SymbolDatabase::macroRowFromStmt(Database::Statement& stmt)
     return row;
 }
 
-std::vector<SymbolRow> SymbolDatabase::portsOf(const std::string& scope) const
+std::vector<SymbolRow> SymbolDatabase::firstPortSet(std::vector<SymbolRow> ports)
 {
-    std::vector<SymbolRow> ports;
-    for (auto& row : findSymbolsInScope(scope))
-        if (row.kind == "Port") ports.push_back(row);
     std::sort(ports.begin(), ports.end(), [](const SymbolRow& a, const SymbolRow& b) {
         if (a.filePath != b.filePath) return a.filePath < b.filePath;
         return a.line != b.line ? a.line < b.line : a.col < b.col;
@@ -737,6 +734,58 @@ std::vector<SymbolRow> SymbolDatabase::portsOf(const std::string& scope) const
         first.push_back(std::move(p));
     }
     return first;
+}
+
+std::vector<SymbolRow> SymbolDatabase::portsOf(const std::string& scope) const
+{
+    auto byScope = portsOfScopes({scope});
+    auto it = byScope.find(scope);
+    return it == byScope.end() ? std::vector<SymbolRow>{} : std::move(it->second);
+}
+
+std::vector<SymbolRow> SymbolDatabase::rowsOfKindInScopes(const std::string& kind,
+                                                          std::vector<std::string> scopes) const
+{
+    std::sort(scopes.begin(), scopes.end());
+    scopes.erase(std::unique(scopes.begin(), scopes.end()), scopes.end());
+
+    // Each value is bound once per attached DB: stay well under SQLite's
+    // host-parameter limit (999 on older builds).
+    const size_t perDb = 899 / (1 + m_attachedLibraryPaths.size()); // kind + scopes
+    const size_t chunk = perDb > 1 ? perDb - 1 : 1;
+    std::vector<SymbolRow> rows;
+    for (size_t start = 0; start < scopes.size(); start += chunk) {
+        const size_t n = std::min(chunk, scopes.size() - start);
+        std::string cond = "s.kind = ? AND s.scope IN (";
+        for (size_t i = 0; i < n; ++i) cond += i ? ",?" : "?";
+        cond += ")";
+        std::vector<std::string> binds{kind};
+        binds.insert(binds.end(), scopes.begin() + start, scopes.begin() + start + n);
+        auto part = queryAcrossAttachedDbs(cond, binds);
+        rows.insert(rows.end(), std::make_move_iterator(part.begin()),
+                    std::make_move_iterator(part.end()));
+    }
+    return rows;
+}
+
+std::unordered_map<std::string, std::vector<SymbolRow>> SymbolDatabase::portsOfScopes(
+    const std::vector<std::string>& scopes) const
+{
+    std::unordered_map<std::string, std::vector<SymbolRow>> raw;
+    for (auto& row : rowsOfKindInScopes("Port", scopes)) {
+        std::string scope = row.scope;
+        raw[std::move(scope)].push_back(std::move(row));
+    }
+    for (auto& [scope, ports] : raw) ports = firstPortSet(std::move(ports));
+    return raw;
+}
+
+std::unordered_set<std::string> SymbolDatabase::scopesWithTypeParameters(
+    const std::vector<std::string>& scopes) const
+{
+    std::unordered_set<std::string> out;
+    for (auto& row : rowsOfKindInScopes("TypeParameter", scopes)) out.insert(std::move(row.scope));
+    return out;
 }
 
 std::vector<ImportRow> SymbolDatabase::importsForFile(const std::string& path) const

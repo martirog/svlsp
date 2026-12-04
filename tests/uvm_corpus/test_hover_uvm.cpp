@@ -73,7 +73,7 @@ TEST_CASE("hover: an extern prototype with only a tag above shows its body's doc
                                           uvmCorpusDb(), text);
     REQUIRE_FALSE(result.isNull());
     const std::string val{std::get<lsp::MarkupContent>(result->contents).value};
-    CHECK(val.find("**Function** `build`") == 0);
+    CHECK(val.find("**Function** `void build()`") == 0);
     CHECK(val.find("contains default behavior for build_phase()") != std::string::npos);
     CHECK(val.find("@uvm") == std::string::npos);
 }
@@ -88,7 +88,7 @@ TEST_CASE("hover: a method whose doc sits one blank line above a tag shows none"
                                           uvmCorpusDb(), text);
     REQUIRE_FALSE(result.isNull());
     const std::string val{std::get<lsp::MarkupContent>(result->contents).value};
-    CHECK(val.find("**Function** `get_name`") == 0);
+    CHECK(val.find("**Function** `string get_name()`") == 0);
     CHECK(val.find("Returns the name") == std::string::npos);
     CHECK(val.find("@uvm") == std::string::npos);
 }
@@ -117,4 +117,19 @@ TEST_CASE("doc comments: count recorded across the UVM corpus",
     // of m_warn_if_no_positive_ops left behind is gone.
     CHECK(symbols == 18736);
     CHECK(documented == 965);
+}
+
+TEST_CASE("hover: a long UVM method signature is laid out one argument per line",
+          "[uvm_corpus][hover][phase6.46]") {
+    const std::string text = readCorpusFile("base/uvm_component.svh");
+    // Line 1255 (1-based) -> 0-based 1254:
+    // "  extern function void set_report_severity_id_action_hier(uvm_severity severity,"
+    auto result = HoverProvider::getHover(makeParams("base/uvm_component.svh", 1254, 30),
+                                          uvmCorpusDb(), text);
+    REQUIRE_FALSE(result.isNull());
+    const std::string val{std::get<lsp::MarkupContent>(result->contents).value};
+    INFO(val);
+    CHECK(val.find("**Function** `set_report_severity_id_action_hier`\n\n```systemverilog\n"
+                   "void set_report_severity_id_action_hier(\n"
+                   "    uvm_severity severity,\n    string id,\n    uvm_action action)\n```") == 0);
 }

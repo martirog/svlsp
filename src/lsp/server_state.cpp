@@ -29,6 +29,12 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
         if (ms && ms->isNumber() && ms->number() >= 0 && ms->number() <= 3600000)
             m_saveWaitTimeoutMs = static_cast<int>(ms->number());
     }
+    {
+        const auto& td = params.capabilities.textDocument;
+        m_labelDetails = td && td->completion && td->completion->completionItem &&
+                         td->completion->completionItem->labelDetailsSupport &&
+                         *td->completion->completionItem->labelDetailsSupport;
+    }
     m_workDoneProgress = params.capabilities.window && params.capabilities.window->workDoneProgress &&
                          *params.capabilities.window->workDoneProgress;
     m_phase.store(Phase::Active);

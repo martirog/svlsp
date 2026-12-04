@@ -5,6 +5,8 @@
 #include "lsp/sv_keywords.h"
 #include "lsp/sv_builtin_methods.h"
 #include <algorithm>
+#include <functional>
+#include <map>
 #include <optional>
 #include <cstdio>
 #include <set>
@@ -24,6 +26,13 @@ struct Candidate {
     std::optional<SymbolRow> row{};  // the DB symbol, for resolve's `data`
     int                      rank = 0; // lower sorts first, before the score
 };
+
+// What the formals of the classes candidates were reached through stand
+// for, by the scope a member is declared in (classMemberBindings; plan.md
+// §6.45 leftover). Computed only when an item kept needs it: walking the
+// class chain costs more than the rest of a typical completion.
+using ScopeBindings = std::map<std::string, TypeBindings>;
+using Binder        = std::function<ScopeBindings()>;
 
 // One candidate per (name, kind): an extern method's prototype and its
 // out-of-class body are both visible inside the class (plan.md §6.30 step
@@ -88,8 +97,35 @@ std::vector<Candidate> candidatesFromMethods(std::span<const BuiltinMethod> meth
 // fuzzy match can legitimately score low, which isn't the same thing as
 // "no ranking should apply", so this is a distinct code path rather than a
 // special-cased score threshold.
+// A completion list's argument list past this many bytes is cut with `…`
+// (plan.md §6.46 S3).
+constexpr size_t kMaxLabelParams = 60;
+
+std::string cutParamList(const std::string& list)
+{
+    if (list.size() <= kMaxLabelParams) return list;
+    size_t n = kMaxLabelParams - 4;
+    while (n > 0 && (static_cast<unsigned char>(list[n]) & 0xC0) == 0x80) --n; // UTF-8
+    return list.substr(0, n) + "…)";
+}
+
+bool isCallableRow(const SymbolRow& row) { return row.kind == "Function" || row.kind == "Task"; }
+
+std::string qualifiedName(const SymbolRow& row)
+{
+    return row.scope.empty() ? row.name : row.scope + "::" + row.name;
+}
+
+// `labelDetails` (the client's labelDetailsSupport): a Function/Task item
+// gets its argument list there and keeps its return type in `detail`
+// (plan.md §6.46 S3); without it, `detail` is the whole signature line.
+// The ports of every item kept come from one portsOfScopes call. When an
+// item kept is declared in a class with type parameters, `binder`'s
+// bindings are substituted in both, and the ones used travel in
+// `data.bindings` for resolve.
 lsp::TextDocument_CompletionResult buildCompletionItems(
-    const std::vector<Candidate>& candidates, const std::string& prefix, bool fuzzyEnabled)
+    SymbolDatabase& db, const std::vector<Candidate>& candidates, const std::string& prefix,
+    bool fuzzyEnabled, bool labelDetails, const Binder& binder = {})
 {
     if (candidates.empty()) return nullptr;
 
@@ -128,6 +164,25 @@ lsp::TextDocument_CompletionResult buildCompletionItems(
         });
     }
 
+    std::vector<std::string> callableScopes;
+    for (const auto& sc : scored)
+        if (sc.candidate->row && isCallableRow(*sc.candidate->row))
+            callableScopes.push_back(qualifiedName(*sc.candidate->row));
+    const auto ports = callableScopes.empty()
+                           ? std::unordered_map<std::string, std::vector<SymbolRow>>{}
+                           : db.portsOfScopes(callableScopes);
+    static const std::vector<SymbolRow> noPorts;
+
+    ScopeBindings scopeBindings;
+    if (binder) {
+        std::vector<std::string> scopes;
+        for (const auto& sc : scored)
+            if (sc.candidate->row && !sc.candidate->row->scope.empty())
+                scopes.push_back(sc.candidate->row->scope);
+        if (!scopes.empty() && !db.scopesWithTypeParameters(scopes).empty())
+            scopeBindings = binder();
+    }
+
     lsp::Array<lsp::CompletionItem> items;
     items.reserve(scored.size());
     for (size_t i = 0; i < scored.size(); ++i) {
@@ -136,8 +191,23 @@ lsp::TextDocument_CompletionResult buildCompletionItems(
         lsp::CompletionItem item;
         item.label = c.name;
         item.kind  = c.kind;
-        if (!c.detail.empty())
-            item.detail = c.detail;
+        std::vector<std::pair<std::string, std::string>> used;
+        static const TypeBindings noBindings;
+        const auto bit = c.row ? scopeBindings.find(c.row->scope) : scopeBindings.end();
+        const TypeBindings& bindings = bit == scopeBindings.end() ? noBindings : bit->second;
+        std::string detail = substituteFormals(c.detail, bindings, &used);
+        if (c.row && isCallableRow(*c.row)) {
+            const auto it = ports.find(qualifiedName(*c.row));
+            CallableSignature sig = callableSignature(*c.row, it == ports.end() ? noPorts : it->second);
+            sig.ret = substituteFormals(sig.ret, bindings, &used);
+            for (auto& p : sig.params) p = substituteFormals(p, bindings, &used);
+            if (labelDetails)
+                item.labelDetails = lsp::CompletionItemLabelDetails{.detail = cutParamList(paramList(sig))};
+            else
+                detail = signatureLine(sig);
+        }
+        if (!detail.empty())
+            item.detail = std::move(detail);
         if (c.row) {
             lsp::json::Object data;
             data["path"]  = lsp::json::String(c.row->filePath);
@@ -145,6 +215,11 @@ lsp::TextDocument_CompletionResult buildCompletionItems(
             data["col"]   = lsp::json::Integer(c.row->col);
             data["kind"]  = lsp::json::String(c.row->kind);
             data["scope"] = lsp::json::String(c.row->scope);
+            if (!used.empty()) {
+                lsp::json::Object b;
+                for (auto& [formal, actual] : used) b[formal] = lsp::json::String(actual);
+                data["bindings"] = lsp::json::Value(std::move(b));
+            }
             item.data = lsp::json::Value(std::move(data));
         }
         if ((fuzzyEnabled && !prefix.empty()) || ranked) {
@@ -262,7 +337,8 @@ std::vector<Candidate> candidatesForOutOfBlockBody(SymbolDatabase& db,
 
 std::optional<std::vector<Candidate>> candidatesForQualifier(
     SymbolDatabase& db, const std::string& path, const std::string& docText,
-    const std::vector<std::string>& qualifier, SrcPos at, const std::string& outOfBlock)
+    const std::vector<std::string>& qualifier, SrcPos at, const std::string& outOfBlock,
+    Binder& binder)
 {
     if (qualifier.size() == 1 && qualifier[0] == "std")
         return candidatesFromMethods(STD_PACKAGE_ITEMS);
@@ -280,6 +356,9 @@ std::optional<std::vector<Candidate>> candidatesForQualifier(
         const auto cursorClasses = db.enclosingClassScopesAt(path, at);
         auto rows = accessibleClassMembers(db, classScope, path, cursorClasses, seenNames);
         if (!rows) return std::nullopt;
+        binder = [&db, &path, &docText, classScope, b = q->bindings] {
+            return classMemberBindings(db, path, docText, classScope, b);
+        };
         const auto chain = db.baseClassChain(classScope, path);
         if (!chain.empty() && !cursorHierarchy(db, cursorClasses, path).count(chain.front())) {
             std::unordered_map<std::string, std::unordered_set<std::string>> statics; // by scope
@@ -389,7 +468,7 @@ Candidate superNewCandidate(SymbolDatabase& db, const std::string& parentScope,
 
 lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
     const lsp::CompletionParams& params, SymbolDatabase& db, const std::string& docText,
-    bool fuzzyEnabled)
+    bool fuzzyEnabled, bool labelDetails)
 {
     const std::string path{params.textDocument.uri.path()};
     // LSP lines are 0-based; scope lookups use 1-based lines.
@@ -407,16 +486,18 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
         wordBeforePosition(docText, params.position.line, params.position.character);
 
     if (auto sc = scopeCompletionContext(docText, params.position.line, params.position.character)) {
-        auto candidates =
-            candidatesForQualifier(db, path, docText, sc->qualifier, at, sc->outOfBlock);
+        Binder binder;
+        auto candidates = candidatesForQualifier(db, path, docText, sc->qualifier, at,
+                                                 sc->outOfBlock, binder);
         if (!candidates) return nullptr;
-        return buildCompletionItems(*candidates, prefix, fuzzyEnabled);
+        return buildCompletionItems(db, *candidates, prefix, fuzzyEnabled, labelDetails, binder);
     }
 
     if (auto dot = dotCompletionContext(docText, params.position.line, params.position.character)) {
         auto recv = resolveReceiverType(db, path, docText, dot->segments, at);
         if (!recv) return nullptr;
         std::vector<Candidate> candidates;
+        Binder binder;
         if (recv->builtin == "$root") {
             candidates = candidatesFromRows(topLevelDesignUnits(db));
         } else if (recv->owner && recv->owner->kind != "Class") {
@@ -436,12 +517,16 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
                                    : recv->owner->scope.empty()
                                        ? "$unit::" + recv->owner->name
                                        : recv->owner->scope + "::" + recv->owner->name;
+            if (recv->owner)
+                binder = [&db, &path, &docText, type, b = recv->bindings] {
+                    return classMemberBindings(db, path, docText, type, b);
+                };
             candidates =
                 candidatesForResolvedType(db, type, path, db.enclosingClassScopesAt(path, at));
             if (isSuperInConstructor(db, path, at, dot->segments))
                 candidates.push_back(superNewCandidate(db, type, path));
         }
-        return buildCompletionItems(candidates, prefix, fuzzyEnabled);
+        return buildCompletionItems(db, candidates, prefix, fuzzyEnabled, labelDetails, binder);
     }
 
     // A trigger character (`.`, `:`) opens member and scope completion only
@@ -463,8 +548,12 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
     // chain only covers the cursor's file, and an out-of-class body may live
     // in another one.
     auto rows = db.findSymbolsVisibleAt(path, at);
+    Binder binder; // an inherited member's formals, as the cursor's class binds them
     if (const auto classes = db.enclosingClassScopesAt(path, at); !classes.empty()) {
         const std::string& cls = classes.front();
+        binder = [&db, &path, &docText, cls] {
+            return classMemberBindings(db, path, docText, cls, {});
+        };
         const auto chain = db.baseClassChain(
             cls.find("::") == std::string::npos ? "$unit::" + cls : cls, path);
         for (size_t i = 0; i < chain.size(); ++i) {
@@ -481,7 +570,7 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
     candidates.insert(candidates.end(),
                        std::make_move_iterator(keywords.begin()),
                        std::make_move_iterator(keywords.end()));
-    return buildCompletionItems(candidates, prefix, fuzzyEnabled);
+    return buildCompletionItems(db, candidates, prefix, fuzzyEnabled, labelDetails, binder);
 }
 
 lsp::CompletionItem CompletionProvider::resolve(lsp::CompletionItem item, SymbolDatabase& db)
@@ -506,5 +595,28 @@ lsp::CompletionItem CompletionProvider::resolve(lsp::CompletionItem item, Symbol
     row.scope    = scope->string();
     if (std::string doc = symbolDoc(db, row); !doc.empty())
         item.documentation = lsp::MarkupContent{lsp::MarkupKind::Markdown, docMarkdown(doc)};
+
+    // A Function/Task's detail becomes its whole signature line (plan.md
+    // §6.46 S3), with the formals the list substituted substituted again.
+    if (row.kind == "Function" || row.kind == "Task") {
+        std::optional<SymbolRow> full;
+        for (auto& r : db.findSymbolsInScope(row.scope, row.name))
+            if (r.kind == row.kind && r.filePath == row.filePath && r.line == row.line &&
+                r.col == row.col) {
+                full = std::move(r);
+                break;
+            }
+        if (full) {
+            TypeBindings bindings;
+            if (const auto* b = data.find("bindings"); b && b->isObject())
+                for (const auto& [formal, actual] : b->object().keyValueMap())
+                    if (actual.isString())
+                        bindings.emplace(formal, TypeBinding{actual.string(), "", SrcPos{}});
+            CallableSignature sig = callableSignature(*full, db.portsOf(qualifiedName(*full)));
+            sig.ret = substituteFormals(sig.ret, bindings);
+            for (auto& p : sig.params) p = substituteFormals(p, bindings);
+            item.detail = signatureLine(sig);
+        }
+    }
     return item;
 }

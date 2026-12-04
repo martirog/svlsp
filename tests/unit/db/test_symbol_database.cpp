@@ -626,6 +626,57 @@ TEST_CASE("portsOf lists one declaration's ports in order when a prototype and i
     CHECK(f.sdb.portsOf("C::nope").empty());
 }
 
+TEST_CASE("portsOfScopes answers many scopes at once, as portsOf does for each",
+          "[db][symbol-db][ports][phase6.46]") {
+    Fixture f;
+    f.sdb.replaceSymbols(f.sdb.upsertFile("/a.sv", "h"), {
+        {ParseRecordKind::Class,    "C", 1, 6, "",  "",       9, ""},
+        {ParseRecordKind::Function, "m", 2, 23, "C", "void",   0, "C"},
+        {ParseRecordKind::Port,     "a", 2, 29, "m", "int",    0, "C::m"},
+        {ParseRecordKind::Port,     "b", 2, 36, "m", "int",    0, "C::m"},
+        {ParseRecordKind::Task,     "t", 3, 7,  "C", "",       5, "C"},
+        {ParseRecordKind::Port,     "p", 3, 14, "t", "input bit", 0, "C::t"},
+        {ParseRecordKind::Function, "n", 6, 16, "C", "int",    7, "C"},
+        {ParseRecordKind::Function, "m", 10, 17, "C", "void", 12, "C"},
+        {ParseRecordKind::Port,     "a", 10, 23, "C::m", "int", 0, "C::m"},
+        {ParseRecordKind::Port,     "b", 10, 30, "C::m", "int", 0, "C::m"},
+    });
+    const auto all = f.sdb.portsOfScopes({"C::m", "C::t", "C::n", "C::m", "C::nope"});
+    for (const std::string scope : {"C::m", "C::t", "C::n", "C::nope"}) {
+        const auto one = f.sdb.portsOf(scope);
+        const auto it = all.find(scope);
+        if (one.empty()) {
+            CHECK(it == all.end());
+            continue;
+        }
+        REQUIRE(it != all.end());
+        REQUIRE(it->second.size() == one.size());
+        for (size_t i = 0; i < one.size(); ++i) {
+            CHECK(it->second[i].name == one[i].name);
+            CHECK(it->second[i].line == one[i].line);
+        }
+    }
+    CHECK(all.at("C::m").size() == 2);
+    CHECK(all.at("C::t").size() == 1);
+    CHECK(f.sdb.portsOfScopes({}).empty());
+}
+
+TEST_CASE("portsOfScopes splits a long scope list into chunks", "[db][symbol-db][ports][phase6.46]") {
+    Fixture f;
+    std::vector<ParseRecord> recs;
+    std::vector<std::string> scopes;
+    for (int i = 0; i < 2000; ++i) {
+        const std::string fn = "f" + std::to_string(i);
+        recs.push_back({ParseRecordKind::Function, fn, i + 1, 9, "", "int", 0, ""});
+        recs.push_back({ParseRecordKind::Port, "x", i + 1, 20, fn, "int", 0, fn});
+        scopes.push_back(fn);
+    }
+    f.sdb.replaceSymbols(f.sdb.upsertFile("/many.sv", "h"), recs);
+    const auto all = f.sdb.portsOfScopes(scopes);
+    CHECK(all.size() == 2000);
+    CHECK(all.at("f1999").at(0).name == "x");
+}
+
 // ---------------------------------------------------------------------------
 // baseClassChain (plan.md §6.26 -- scope/type-aware
 // method-call resolution, fixing the false positives §6.23's own

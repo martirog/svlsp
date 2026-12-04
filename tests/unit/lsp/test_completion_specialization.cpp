@@ -363,7 +363,7 @@ TEST_CASE("Specialization: hover shows a bound formal's actual (plan.md §6.45 S
     std::string h = hoverText(
         f, typeAt(kSrc, "@tb", "    c = my_comp::type_id::create(\"c\", null);", "create"));
     INFO(h);
-    CHECK(contains(h, "`create` → `my_comp`"));
+    CHECK(contains(h, "`my_comp create(string name, uvm_component parent)`"));
     CHECK(contains(h, "with T = my_comp"));
     h = hoverText(f, typeAt(kSrc, "@in_drv", "      req = null;", "req"));
     INFO(h);
@@ -450,4 +450,79 @@ TEST_CASE("Specialization: hover/definition on a member after create(...) resolv
     REQUIRE(r);
     CHECK(r->exact);
     CHECK(r->row.scope == "my_pkg::my_comp");
+}
+
+namespace {
+lsp::Array<lsp::CompletionItem> itemsAt(Fixture& f, const Typed& t)
+{
+    lsp::CompletionParams p;
+    p.textDocument.uri   = lsp::DocumentUri::fromPath("/spec.sv");
+    p.position.line      = t.line;
+    p.position.character = t.col;
+    auto r = CompletionProvider::getCompletion(p, f.sdb, t.doc);
+    REQUIRE_FALSE(r.isNull());
+    return r.get<lsp::Array<lsp::CompletionItem>>();
+}
+
+const lsp::CompletionItem* item(const lsp::Array<lsp::CompletionItem>& items,
+                                const std::string& label)
+{
+    for (const auto& it : items)
+        if (it.label == label) return &it;
+    return nullptr;
+}
+} // namespace
+
+TEST_CASE("Specialization: completion item detail shows bound types (plan.md §6.45 leftover)",
+          "[completion][specialization][phase6.46]")
+{
+    Fixture f;
+    f.ctrl.compile("/spec.sv", kSrc);
+
+    // `::` -- the qualifier's bindings: create's return type and resolve's
+    // signature line.
+    auto items = itemsAt(f, typeAt(kSrc, "@tb", "    c = my_comp::type_id::"));
+    const auto* create = item(items, "create");
+    REQUIRE(create != nullptr);
+    CHECK(create->detail == "my_comp");
+    REQUIRE(create->labelDetails.has_value());
+    CHECK(create->labelDetails->detail == "(string name, uvm_component parent)");
+    CHECK(CompletionProvider::resolve(*create, f.sdb).detail ==
+          "my_comp create(string name, uvm_component parent)");
+
+    // `::` with a written `#(...)`: an argument's type.
+    items = itemsAt(f, typeAt(kSrc, "@tb", "    void'(uvm_config_db #(my_comp)::"));
+    const auto* get = item(items, "get");
+    REQUIRE(get != nullptr);
+    CHECK(contains(CompletionProvider::resolve(*get, f.sdb).detail.value_or(""),
+                   "inout my_comp value)"));
+    const auto* last = item(items, "last_value");
+    REQUIRE(last != nullptr);
+    CHECK(last->detail == "my_comp");
+
+    // A dot receiver of a specialized type.
+    items = itemsAt(f, typeAt(kSrc, "@in_drv", "      fifo."));
+    REQUIRE(item(items, "last") != nullptr);
+    CHECK(item(items, "last")->detail == "my_item");
+    REQUIRE(item(items, "peek") != nullptr);
+    CHECK(item(items, "peek")->detail == "my_item");
+
+    // A bare name inherited through `extends uvm_driver #(my_item)`, and
+    // through a further level (`leaf_drv extends mid_drv #(my_item)`).
+    items = itemsAt(f, typeAt(kSrc, "@in_drv", "      r"));
+    REQUIRE(item(items, "req") != nullptr);
+    CHECK(item(items, "req")->detail == "my_item");
+    REQUIRE(item(items, "rsp") != nullptr);
+    CHECK(item(items, "rsp")->detail == "my_item");
+    items = itemsAt(f, typeAt(kSrc, "@in_leaf", "      r"));
+    REQUIRE(item(items, "req") != nullptr);
+    CHECK(item(items, "req")->detail == "my_item");
+
+    // Unbound: the formal stays.
+    items = itemsAt(f, typeAt(kSrc, "@in_plain", "      plain_fifo."));
+    REQUIRE(item(items, "last") != nullptr);
+    CHECK(item(items, "last")->detail == "T");
+    items = itemsAt(f, typeAt(kSrc, "@in_plain", "      r"));
+    REQUIRE(item(items, "req") != nullptr);
+    CHECK(item(items, "req")->detail == "REQ");
 }

@@ -191,10 +191,34 @@ public:
     std::optional<QualifierScope> qualifierScopeOf(const std::vector<std::string>& segs,
                                                    SrcPos at) const
     {
-        auto scope = resolveQualifierScope(segs, m_path, at);
+        TypeBindings qb;
+        auto scope = resolveQualifierScope(segs, m_path, at, &qb);
         if (!scope) return std::nullopt;
         const bool isClass = classRowForScope(*scope).has_value();
-        return QualifierScope{std::move(*scope), isClass};
+        return QualifierScope{std::move(*scope), isClass, std::move(qb)};
+    }
+    // classMemberBindings' entry point: one walk up the chain, each class's
+    // `extends B #(...)` binding B's formals in terms of its own.
+    std::map<std::string, TypeBindings> memberBindingsOf(const std::string& classScope,
+                                                         const TypeBindings& bindings) const
+    {
+        std::map<std::string, TypeBindings> out;
+        const std::string scope =
+            classScope.rfind("$unit::", 0) == 0 ? classScope.substr(7) : classScope;
+        const auto cls = classRowForScope(scope);
+        if (!cls) return out;
+        const auto chain = classChainRows(*cls);
+        TypeBindings cur = bindings;
+        for (size_t i = 0; i < chain.size(); ++i) {
+            if (!cur.empty()) out[qualifiedScopeOf(chain[i])] = cur;
+            if (i + 1 < chain.size()) {
+                const auto& args = typeArgsOf(chain[i]).args;
+                cur = args.empty() ? TypeBindings{}
+                                   : bindArgs(chain[i + 1], args, chain[i].filePath,
+                                              posOf(chain[i]), cur);
+            }
+        }
+        return out;
     }
 
     Resolver(SymbolDatabase& db, const std::string& path, const std::string& text)
@@ -1479,6 +1503,15 @@ std::optional<QualifierScope> resolveQualifier(SymbolDatabase& db, const std::st
                                                const std::vector<std::string>& qualifier, SrcPos at)
 {
     return Resolver(db, path, text).qualifierScopeOf(qualifier, at);
+}
+
+std::map<std::string, TypeBindings> classMemberBindings(SymbolDatabase& db,
+                                                        const std::string& path,
+                                                        const std::string& text,
+                                                        const std::string& classScope,
+                                                        const TypeBindings& bindings)
+{
+    return Resolver(db, path, text).memberBindingsOf(classScope, bindings);
 }
 
 std::vector<SymbolRow> topLevelDesignUnits(SymbolDatabase& db)

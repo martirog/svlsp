@@ -581,6 +581,21 @@ public:
     // (which precedes the body in the same file) still applies.
     std::vector<SymbolRow> portsOf(const std::string& scope) const;
 
+    // The scopes among `scopes` that declare a TypeParameter (a
+    // parameterized class's own scope), in one query per chunk.
+    std::unordered_set<std::string> scopesWithTypeParameters(
+        const std::vector<std::string>& scopes) const;
+
+    // One scope's Port rows put in declaration order (file, line, column)
+    // and cut at the first repeated name, as portsOf returns them.
+    static std::vector<SymbolRow> firstPortSet(std::vector<SymbolRow> ports);
+
+    // portsOf for many scopes in one query per chunk (plan.md §6.46 S1):
+    // scope -> its ports, ordered and de-duplicated as portsOf does. A
+    // scope with no ports has no entry.
+    std::unordered_map<std::string, std::vector<SymbolRow>> portsOfScopes(
+        const std::vector<std::string>& scopes) const;
+
     // Cross-file prefix search: symbols whose name starts with `prefix`.
     // Used for workspace/symbol queries and completion filtering.
     std::vector<SymbolRow> findSymbolsByNamePrefix(const std::string& prefix) const;
@@ -707,6 +722,10 @@ private:
     // The same with `cond` taking one `?` per `bindValues` entry, in order.
     std::vector<SymbolRow> queryAcrossAttachedDbs(
         const std::string& cond, const std::vector<std::string>& bindValues) const;
+    // Rows of `kind` whose scope is one of `scopes` (deduplicated), in
+    // queries chunked under SQLite's host-parameter limit.
+    std::vector<SymbolRow> rowsOfKindInScopes(const std::string& kind,
+                                              std::vector<std::string> scopes) const;
 
     // The macros-table counterpart: `cond` references only m/f and exactly
     // one `?`. Unordered.
