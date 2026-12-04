@@ -1,6 +1,6 @@
 # svlsp — Handoff Document
 
-**Last updated:** 2026-11-30 (§6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
+**Last updated:** 2026-12-04 (§6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
 
 This file covers only **current state, what's next, and what you need to know
 to work in the repo**. The full design and implementation history of every
@@ -976,6 +976,27 @@ by name instead of from the typedef's scope, and merged duplicated helpers
   `dynamic_array_variable_identifier`): use `declaredVariable(vda)` in the
   walker, never `vda->variable_identifier()` directly.
 
+**What §6.46 changed that other work must know about:**
+- `portLabel` lives in `symbol_utils` now (with `CallableSignature`,
+  `callableSignature`, `paramList`, `signatureLine`, `signatureBlock`).
+  Any new place that shows a function's arguments uses these, and maps
+  `ret`/`params` through `substituteFormals` when it has bindings.
+- `SymbolDatabase::portsOfScopes(scopes)` answers many callables in one
+  query; never call `portsOf` per item in a list. `firstPortSet` is the
+  prototype + body de-duplication, public for a caller that already has
+  the Port rows (document symbols).
+- Hover on a Function/Task no longer contains `` `name` → `ret` ``: test
+  checks on a callable's hover match the signature header.
+- Completion: `buildCompletionItems(db, candidates, prefix, fuzzy,
+  labelDetails, binder)`. A `Binder` is a closure returning
+  `classMemberBindings`; it runs only when a kept item's scope has
+  TypeParameter rows (`scopesWithTypeParameters`). Computing it on every
+  completion cost +6 ms on `uvm` typing -- keep it lazy.
+  `data.bindings` (formal -> actual) carries the substitutions to resolve.
+- `getCompletion(params, db, text, fuzzy = true, labelDetails = true)`;
+  the server passes the client's `labelDetailsSupport`
+  (`ServerState::labelDetailsSupported`).
+
 ## Next up — candidates
 
 - The "Other open work" list below.
@@ -1025,16 +1046,20 @@ What §6.29 changed that other work must know about:
   typedef/class); hover and signature help substitute bound formals and
   add `with T = X`; `#(...)` on function/task arguments, TypeParameter
   defaults and module-level `C #(x) v;` recorded; an older library DB
-  gets a LogMessage note (`libraryDbNotes`). Not done: completion item
-  detail with bound types.
-- **§6.46** function/task signatures -- planned 2026-12-01, not started.
-  Hover never showed arguments (signature help does). S1 one
-  `callableSignature` helper + batched `portsOfScopes`, S2 hover header
-  `int f(int a, int b)` (doc comment and scope kept), S3 completion
-  `labelDetails` + resolve detail, S4 documentSymbol detail
-  `int (int a, int b)`. Decisions taken 2026-12-01: inline hover header,
-  a fenced block past 80 chars; arguments in the completion list's
-  labelDetails, resolve-only if perf-check regresses; order S1-S4.
+  gets a LogMessage note (`libraryDbNotes`). Completion item detail with
+  bound types: done 2026-12-04 with §6.46.
+- **§6.46** function/task signatures -- done 2026-12-04 (S1-S4). Hover
+  header is the signature (``**Function** `int f(int a, int b)` ``, a
+  fenced block past 80 chars), doc and scope kept; completion items carry
+  the arguments in `labelDetails` (return type stays in `detail`; the
+  whole line in `detail` for a client without `labelDetailsSupport`),
+  resolve's `detail` is the signature line; documentSymbol detail
+  `int (int a, int b)`. With it, §6.45's leftover: completion item detail,
+  arguments and resolve show bound types (`create` -> `my_comp`), computed
+  lazily (`Binder`). Unit 1380/1380, Emacs 373/373 (test_67), corpus
+  1565 / 32, UVM integration 15/15; perf: no regression against 53ff374
+  measured the same day, but the committed `uvm` baseline (a72cc17) flags
+  typing completion -- refresh it on the commit this lands on.
 - **§6.47** preprocessor + parser as their own repo (`svfront`, a
   submodule) -- planned 2026-12-03, not started. S1 source map +
   `ParseError` out of `parse_record.h`, S2 `parseSource` apart from the

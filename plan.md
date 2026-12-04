@@ -10105,7 +10105,8 @@ to be handled").
 
 ### 6.45 Specialization Leftovers: `C #(X)::`, Bound Types in Hover and Signature Help
 
-**Status:** done 2026-12-03 (S1-S5); decisions taken 2026-12-01
+**Status:** done 2026-12-03 (S1-S5); the completion-item leftover done
+2026-12-04 with §6.46; decisions taken 2026-12-01
 (the user took the recommendations). These are the items §6.44 S6
 left open ("S6 outcome", "Not done"), plus the library-DB fallback S6
 relies on. Asked for by the user: "plan the S6 leftovers as §6.45".
@@ -10260,8 +10261,9 @@ relies on. Asked for by the user: "plan the S6 leftovers as §6.45".
   with `→ <return type>` when that was bound and ends with the `with`
   line. `parseCallHeader` now reads `C #(X)::f(` -- before, signature help
   gave nothing for `uvm_config_db #(cfg)::get(`. Completion item `detail`
-  not done: the bindings don't reach `candidatesFromRows` without a new
-  parameter through every caller. Tests: hover on `create`, `req`, `rsp`,
+  not done here: the bindings don't reach `candidatesFromRows` without a new
+  parameter through every caller (done later with §6.46, 2026-12-04: see
+  "§6.45 leftover" under §6.46 S3). Tests: hover on `create`, `req`, `rsp`,
   `fifo.last`, unbound `T` without a `with` line; signature help on
   `uvm_config_db #(my_comp)::get(`, `type_id::create(`, `fifo = new(`,
   unbound; `substituteFormals` (strings, `p::T`, `x.T`, `8'hT`).
@@ -10360,7 +10362,8 @@ relies on. Asked for by the user: "plan the S6 leftovers as §6.45".
 
 ### 6.46 Function and Task Signatures in Hover, Completion and Document Symbols
 
-**Status:** planned 2026-12-01, not started; decisions taken 2026-12-01
+**Status:** done 2026-12-04 (S1-S4, with the §6.45 leftover: bound types
+in completion items); decisions taken 2026-12-01
 (the user took the recommendations). Asked for by
 the user: hover no longer seemed to show a function's arguments ("plan
 1-3 plus hover. the information taken from the comments should still
@@ -10405,6 +10408,17 @@ also be showed").
   unpacked dims (`ref C q[$]`), no ports, task, `new`; `portsOfScopes`
   matches `portsOf` per scope, including a prototype + `C::` body.
 
+- **Done 2026-12-04.** `portLabel`, `CallableSignature`,
+  `callableSignature`, `paramList`, `signatureLine(sig, taskKeyword)` and
+  `signatureBlock` (one argument per line) in `symbol_utils`.
+  `SymbolDatabase::portsOfScopes` and `firstPortSet` (public static, so
+  document symbols can apply it to a file's own rows); both go through
+  `rowsOfKindInScopes(kind, scopes)`, chunked so that (1 + scopes) binds
+  per attached DB stay under 899. `portsOf` is a one-scope
+  `portsOfScopes`. An `input` direction isn't recorded (the walker drops
+  the default), so `task t(input bit go)` reads `(bit go)`; `output`,
+  `inout`, `ref` are kept.
+
 **S2 -- hover.**
 - For a Function/Task: the header becomes the signature,
   ``**Function** `int dcmt_add(int a, int b)` ``, instead of
@@ -10420,6 +10434,21 @@ also be showed").
   function shows signature **and** doc; a call site and the declaration
   give the same text; a default value; a task; `new`; a long signature
   wraps; a prototype + out-of-block body shows the arguments once.
+
+- **Done 2026-12-04.** `callableHeader` (`hover.cpp`). Inline:
+  ``**Function** `int f(int a, int b = 8)` ``, a task without the
+  `task` keyword (``**Task** `run(uvm_phase phase)` ``), `new(...)` with
+  no return type. Past 80 characters: ``**Function** `name` `` then a
+  fenced `systemverilog` block from `signatureBlock`. The return type
+  and every argument go through `substituteFormals` with the resolved
+  bindings, so the `with T = X` line covers them (hover on
+  `my_comp::type_id::create` reads `my_comp create(string name,
+  uvm_component parent)`; it used to read `` `create` → `my_comp` ``).
+  Tests: new `tests/unit/lsp/test_signatures.cpp`; `test_doc_comment_providers`,
+  `test_completion_specialization`, `test_hover_uvm` (2) and Emacs
+  test_66 updated to the new header; a corpus case on
+  `uvm_component::set_report_severity_id_action_hier` (wraps;
+  `set_report_id_action` is 56 characters and doesn't).
 
 **S3 -- completion.**
 - The list: a Function/Task item gets `labelDetails.detail =
@@ -10442,6 +10471,49 @@ also be showed").
   resolve's detail + doc, a member reached by dot completion, the
   no-labelDetailsSupport fallback.
 
+- **Done 2026-12-04.** `buildCompletionItems` takes the DB and
+  `labelDetails`: one `portsOfScopes` over the Function/Task items kept
+  after filtering; `labelDetails.detail` = `paramList`, cut at 60 bytes
+  with `…)`; `detail` stays the return type. Without
+  `labelDetailsSupport`, `detail` = `signatureLine`.
+  `ServerState::labelDetailsSupported()` reads
+  `textDocument.completion.completionItem.labelDetailsSupport`
+  (lsp-mode sends it); `getCompletion(..., labelDetails = true)`.
+  Resolve looks the row up again (`findSymbolsInScope(scope, name)` at
+  the item's path/line/col) and sets `detail` = `signatureLine`.
+  Decision 2 held: the arguments stay in the list. A/B on `uvm` (server
+  time, against the change with ports and bindings both off): the
+  unprefixed 1067-item list 5.1 -> 6.4 ms, dot on a member 4.4 -> 5.4 ms,
+  typing about +1 ms.
+
+**§6.45 leftover -- bound types in completion items (done 2026-12-04).**
+§6.45 S3 left completion item `detail` showing formals (`T`, `REQ`),
+because the bindings didn't reach `candidatesFromRows`. Now:
+- `classMemberBindings(db, path, text, classScope, bindings)`
+  (`symbol_resolution.h`): for each class on the `extends` chain, the
+  bindings in force for the members it declares; one walk up the chain
+  (`Resolver::memberBindingsOf`). `QualifierScope` gained `bindings` (the
+  qualifier's written `#(...)`).
+- Completion passes `buildCompletionItems` a `Binder` (a closure
+  computing that map) from `::` (the qualifier's class and bindings),
+  dot (the receiver's class and `ReceiverType::bindings`) and bare names
+  inside a class (the cursor's class, unbound: its inherited members see
+  their `extends ... #(...)` actuals). The item's detail, its
+  `labelDetails` arguments and resolve's signature line are substituted.
+  The formals used travel in `data.bindings` (formal -> actual) for
+  resolve.
+- **Lazy.** The first version computed the map on every completion:
+  `uvm` A/B +2 ms per completion and +6 ms on typing (the chain walk
+  resolves each parent). The `Binder` now runs only when an item kept
+  after filtering is declared in a scope that has TypeParameter rows
+  (`SymbolDatabase::scopesWithTypeParameters`, one indexed query), which
+  `perf_peer.get_fu` (all unparameterized UVM bases) never is.
+- Tests: `test_completion_specialization` -- `my_comp::type_id::` `create`
+  detail `my_comp` + resolve line, `uvm_config_db #(my_comp)::`
+  `last_value` and `get`'s `inout my_comp value`, `fifo.` `last`/`peek`,
+  bare `req`/`rsp` in a driver and through `mid_drv #(X)`, unbound `T` /
+  `REQ` kept.
+
 **S4 -- document symbols.**
 - A Function/Task's `detail` becomes `int (int a, int b)` (clangd's
   shape: the name is already the symbol's name); a task `(uvm_phase
@@ -10451,6 +10523,26 @@ also be showed").
   back to `portsOfScopes` for those scopes, one call.
 - Tests: unit -- detail of a function, a task, a no-argument function, a
   class's methods.
+
+- **Done 2026-12-04.** `DocumentSymbolsProvider`: Port rows grouped by
+  scope, `firstPortSet` per callable; callables with no ports in the
+  file (no arguments, or a body whose ports live elsewhere) go to one
+  `portsOfScopes`. Detail `int (int a, int b)`, `void ()`, a task
+  `(bit go)`, `new` `(string name)`. Tests: unit, including a body
+  compiled alone in its own file.
+
+**Verified 2026-12-04 (S1-S4 + the §6.45 leftover):** unit 1380/1380
+(debug), Emacs **373/373** (test_67 new, test_66 updated), corpus
+**1565 / 32** (+1 case; log `build/release/corpus_2026-12-04.log`),
+`make test-integration-uvm` 15/15. `make perf-check` against the
+committed `uvm` baseline flags typing completion (p90 15.1 -> 22.9 ms),
+but that baseline is from a72cc17, and requests this change doesn't
+touch (signatureHelp, hover, definition on inherited library methods)
+are ~1.5 ms slower there too. Against 53ff374 (HEAD before this change)
+built and measured the same day: no regression on `small` or `uvm`;
+typing server 13.5 -> 14.6 ms, completion +0.1 to +1.8 ms server. The
+committed `uvm` baseline wants a refresh (`make perf-baseline
+SCENARIO=uvm`) on the commit this lands on.
 
 #### Not in this plan
 - Snippet insertion with argument placeholders, and inlay hints for
