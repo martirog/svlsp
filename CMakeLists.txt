@@ -250,6 +250,7 @@ add_library(svlsp_lib STATIC
     src/lsp/change_debouncer.cpp
     src/lsp/compile_queue.cpp
     src/lsp/load_order.cpp
+    src/lsp/block_context.cpp
     src/lsp/completion.cpp
     src/lsp/definition.cpp
     src/lsp/document_symbols.cpp
@@ -306,6 +307,7 @@ add_executable(unit_tests
     tests/unit/lsp/test_symbol_resolution.cpp
     tests/unit/lsp/test_completion_visibility.cpp
     tests/unit/lsp/test_completion_scope.cpp
+    tests/unit/lsp/test_completion_with.cpp
     tests/unit/lsp/test_completion_specialization.cpp
     tests/unit/lsp/test_fuzzy_match.cpp
     tests/unit/lsp/test_completion.cpp

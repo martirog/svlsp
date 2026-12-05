@@ -242,3 +242,27 @@ TEST_CASE("completion: a function argument is a dot receiver, its dimensions inc
     CHECK(hasItem(elem, "m_tr_h")); // uvm_component's own local: cursor is inside it
     CHECK_FALSE(hasItem(elem, "push_back"));
 }
+
+TEST_CASE("completion: a `uvm_do constraint argument offers the randomized sequence's members "
+          "(plan.md §6.49 S2)",
+          "[uvm_corpus][completion][s49]") {
+    // uvm_reg_bit_bash_seq::body (line 260); line 262 is inside it. reg_seq
+    // is a uvm_reg_single_bit_bash_seq, whose `rg` the constraint names.
+    // `uvm_do(SEQ_OR_ITEM, SEQR, PRIORITY, CONSTRAINTS) -> `uvm_rand_send ->
+    // SEQ_OR_ITEM.randomize() with CONSTRAINTS.
+    auto itemsAt = [](const std::string& probe) {
+        const size_t col = probe.find('|');
+        const std::string text = std::string(261, '\n') + probe.substr(0, col) + probe.substr(col + 1);
+        auto result = CompletionProvider::getCompletion(
+            makeParams("reg/sequences/uvm_reg_bit_bash_seq.svh", 261, static_cast<unsigned>(col)),
+            uvmCorpusDb(), text);
+        REQUIRE_FALSE(result.isNull());
+        return result.get<lsp::Array<lsp::CompletionItem>>();
+    };
+    const auto viaMacro = itemsAt("      `uvm_do(reg_seq,,, { r| })");
+    CHECK(hasItem(viaMacro, "rg"));
+    const auto inline_ = itemsAt("      void'(reg_seq.randomize() with { r| });");
+    CHECK(hasItem(inline_, "rg"));
+    const auto plain = itemsAt("      r|");
+    CHECK_FALSE(hasItem(plain, "rg")); // not a member of the cursor's class
+}

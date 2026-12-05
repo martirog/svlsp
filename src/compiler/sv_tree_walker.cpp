@@ -1106,21 +1106,138 @@ public:
         }
     }
 
+    // A sequence, property or let is a scope (plan.md §6.49 S4): its
+    // formal arguments and local variables are declared in it.
+    void enterAssertionScope(ParseRecordKind kind, antlr4::tree::TerminalNode* id,
+                             antlr4::ParserRuleContext* ctx) {
+        if (!id) {
+            m_assertionScopes.push_back(-1);
+            return;
+        }
+        m_assertionScopes.push_back(static_cast<int>(m_records.size()));
+        pushId(kind, id, ctx, currentScope());
+        pushScope(id->getText());
+    }
+    void exitAssertionScope(antlr4::ParserRuleContext* ctx) {
+        if (m_assertionScopes.empty()) return;
+        const int i = m_assertionScopes.back();
+        m_assertionScopes.pop_back();
+        if (i < 0) return;
+        const EndPos end = translatedEnd(ctx->stop);
+        if (static_cast<size_t>(i) < m_records.size()) {
+            m_records[i].endLine = end.line;
+            m_records[i].endCol  = end.col;
+        }
+        popScope();
+    }
+
     void enterSequence_declaration(SvParser::Sequence_declarationContext* ctx) override {
-        if (!ctx->sequence_identifier().empty())
-            pushId(ParseRecordKind::Sequence, ctx->sequence_identifier(0)->IDENTIFIER(), ctx,
-                   currentScope());
+        enterAssertionScope(ParseRecordKind::Sequence,
+                            ctx->sequence_identifier().empty()
+                                ? nullptr
+                                : ctx->sequence_identifier(0)->IDENTIFIER(),
+                            ctx);
+    }
+    void exitSequence_declaration(SvParser::Sequence_declarationContext* ctx) override {
+        exitAssertionScope(ctx);
     }
 
     void enterProperty_declaration(SvParser::Property_declarationContext* ctx) override {
-        if (!ctx->property_identifier().empty())
-            pushId(ParseRecordKind::Property, ctx->property_identifier(0)->IDENTIFIER(), ctx,
-                   currentScope());
+        enterAssertionScope(ParseRecordKind::Property,
+                            ctx->property_identifier().empty()
+                                ? nullptr
+                                : ctx->property_identifier(0)->IDENTIFIER(),
+                            ctx);
+    }
+    void exitProperty_declaration(SvParser::Property_declarationContext* ctx) override {
+        exitAssertionScope(ctx);
     }
 
     void enterLet_declaration(SvParser::Let_declarationContext* ctx) override {
-        if (auto* id = ctx->let_identifier())
-            pushId(ParseRecordKind::Let, id->IDENTIFIER(), ctx, currentScope());
+        enterAssertionScope(ParseRecordKind::Let,
+                            ctx->let_identifier() ? ctx->let_identifier()->IDENTIFIER() : nullptr,
+                            ctx);
+    }
+    void exitLet_declaration(SvParser::Let_declarationContext* ctx) override {
+        exitAssertionScope(ctx);
+    }
+
+    // A formal argument (plan.md §6.49 S4, D3): a Port of its sequence,
+    // property or let, as a function's. Its detail is the type as written
+    // (`untyped` when none is; `local input int`), then the dimensions
+    // and default after PARAM_DEFAULT_VALUE_SEP, as enterTf_port_item's.
+    void pushAssertionFormal(antlr4::ParserRuleContext* item,
+                             SvParser::Formal_port_identifierContext* fid,
+                             antlr4::ParserRuleContext* type, antlr4::ParserRuleContext* dataType,
+                             const std::string& local,
+                             const std::vector<SvParser::Variable_dimensionContext*>& dims,
+                             antlr4::ParserRuleContext* dflt) {
+        if (!fid || m_assertionScopes.empty() || m_assertionScopes.back() < 0) return;
+        if (dataType) recordTypeRef(static_cast<SvParser::Data_typeContext*>(dataType));
+        std::string detail = type ? m_tokens->getText(type) : "untyped";
+        if (!local.empty()) detail = local + " " + detail;
+        std::string suffix;
+        for (auto* d : dims) suffix += m_tokens->getText(d);
+        if (dflt) suffix += " = " + m_tokens->getText(dflt);
+        if (!suffix.empty()) detail += PARAM_DEFAULT_VALUE_SEP + suffix;
+        pushId(ParseRecordKind::Port, fid->IDENTIFIER(), item, currentScope(), detail);
+    }
+
+    static bool hasLocalKeyword(antlr4::ParserRuleContext* ctx) {
+        for (auto* child : ctx->children)
+            if (auto* t = dynamic_cast<antlr4::tree::TerminalNode*>(child); t && t->getText() == "local")
+                return true;
+        return false;
+    }
+
+    void enterSequence_port_item(SvParser::Sequence_port_itemContext* ctx) override {
+        std::string local;
+        if (hasLocalKeyword(ctx)) {
+            local = "local";
+            if (auto* d = ctx->sequence_lvar_port_direction()) local += " " + d->getText();
+        }
+        auto* ft = ctx->sequence_formal_type();
+        pushAssertionFormal(ctx, ctx->formal_port_identifier(), ft, ft ? ft->data_type() : nullptr,
+                            local, ctx->variable_dimension(), ctx->sequence_actual_arg());
+    }
+
+    void enterProperty_port_item(SvParser::Property_port_itemContext* ctx) override {
+        std::string local;
+        if (hasLocalKeyword(ctx)) {
+            local = "local";
+            if (auto* d = ctx->property_lvar_port_direction()) local += " " + d->getText();
+        }
+        auto* ft = ctx->property_formal_type();
+        auto* sft = ft ? ft->sequence_formal_type() : nullptr;
+        pushAssertionFormal(ctx, ctx->formal_port_identifier(), ft, sft ? sft->data_type() : nullptr,
+                            local, ctx->variable_dimension(), ctx->property_actual_arg());
+    }
+
+    void enterLet_port_item(SvParser::Let_port_itemContext* ctx) override {
+        auto* ft = ctx->let_formal_type();
+        pushAssertionFormal(ctx, ctx->formal_port_identifier(), ft, ft ? ft->data_type() : nullptr,
+                            "", ctx->variable_dimension(), ctx->expression());
+    }
+
+    // A sequence's or property's local variable (plan.md §6.49 S4): a
+    // Signal of its scope, as a data declaration's.
+    void enterAssertion_variable_declaration(
+        SvParser::Assertion_variable_declarationContext* ctx) override {
+        if (m_assertionScopes.empty() || m_assertionScopes.back() < 0) return;
+        auto* vdt = ctx->var_data_type();
+        SvParser::Data_typeContext* dt = nullptr;
+        if (vdt) {
+            dt = vdt->data_type();
+            if (!dt && vdt->data_type_or_implicit()) dt = vdt->data_type_or_implicit()->data_type();
+        }
+        recordTypeRef(dt);
+        std::string type = dt ? dataTypeName(dt) : "";
+        if (type.empty() && dt) type = m_tokens->getText(dt); // `int`, `bit [3:0]`
+        auto* list = ctx->list_of_variable_decl_assignments();
+        if (!list) return;
+        for (auto* vda : list->variable_decl_assignment())
+            if (auto* id = declaredVariable(vda))
+                pushId(ParseRecordKind::Signal, id, vda, currentScope(), type);
     }
 
     void enterChecker_declaration(SvParser::Checker_declarationContext* ctx) override {
@@ -1561,6 +1678,9 @@ private:
     int                       m_lastTokenLine{0};  // output line of the last token visited
     std::vector<std::string>  m_lastTokenScopes;   // the scope stack at it
     std::vector<std::string>  m_scopeStack;
+    // Each open sequence/property/let: its record's index, -1 when unnamed
+    // (plan.md §6.49 S4).
+    std::vector<int>          m_assertionScopes;
     std::vector<bool>         m_blockFrames; // per open block/loop: pushed a scope?
     bool                      m_inExport{false};
     std::string               m_itemAccess;      // current class item's access ("" outside one)

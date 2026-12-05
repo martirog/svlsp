@@ -128,6 +128,14 @@ std::optional<CallHeader> parseCallHeader(const std::string& text, size_t parenO
     return CallHeader{std::move(name), qualified};
 }
 
+// What a call's parentheses can take arguments of: a function or task, and
+// a sequence, property or let with its formals (plan.md §6.49 S4).
+bool hasSignature(const SymbolRow& row)
+{
+    return row.kind == "Function" || row.kind == "Task" || row.kind == "Sequence" ||
+           row.kind == "Property" || row.kind == "Let";
+}
+
 // The call name ending at `nameEnd` resolved as hover/definition resolve it
 // (resolveSymbolAt: `::` qualifiers, `.` receiver chains, bare names
 // innermost-scope-first through imports), kept only if that is exact and a
@@ -140,8 +148,7 @@ std::optional<ResolvedSymbol> resolveCallName(SymbolDatabase& db, const std::str
 {
     const lsp::Position pos = positionForOffset(text, nameEnd - name.size());
     auto r = resolveSymbolAt(db, curPath, text, pos.line, pos.character);
-    if (!r || !r->exact || (r->row.kind != "Function" && r->row.kind != "Task"))
-        return std::nullopt;
+    if (!r || !r->exact || !hasSignature(r->row)) return std::nullopt;
     return r;
 }
 
@@ -436,8 +443,7 @@ lsp::TextDocument_SignatureHelpResult SignatureHelpProvider::getSignatureHelp(
             // same-named method elsewhere.
             if (!resolvedCallee && !callee->qualified) {
                 for (auto& row : db.findSymbolsByName(callee->name))
-                    if (row.kind == "Function" || row.kind == "Task")
-                        typeRows.push_back(row);
+                    if (hasSignature(row)) typeRows.push_back(row);
             }
         } else if (auto dotted = dottedCallName(docText, nameEnd)) {
             calleeName     = *dotted;

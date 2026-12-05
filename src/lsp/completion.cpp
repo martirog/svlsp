@@ -1,4 +1,6 @@
 #include "lsp/completion.h"
+#include "lsp/block_context.h"
+#include "lsp/sv_system_tasks.h"
 #include "lsp/symbol_resolution.h"
 #include "lsp/symbol_utils.h"
 #include "lsp/fuzzy_match.h"
@@ -25,6 +27,7 @@ struct Candidate {
     std::string              detail; // empty = omit item.detail
     std::optional<SymbolRow> row{};  // the DB symbol, for resolve's `data`
     int                      rank = 0; // lower sorts first, before the score
+    std::string              doc{};    // markdown, for a candidate with no row
 };
 
 // What the formals of the classes candidates were reached through stand
@@ -208,6 +211,8 @@ lsp::TextDocument_CompletionResult buildCompletionItems(
         }
         if (!detail.empty())
             item.detail = std::move(detail);
+        if (!c.doc.empty())
+            item.documentation = lsp::MarkupContent{lsp::MarkupKind::Markdown, c.doc};
         if (c.row) {
             lsp::json::Object data;
             data["path"]  = lsp::json::String(c.row->filePath);
@@ -464,6 +469,80 @@ Candidate superNewCandidate(SymbolDatabase& db, const std::string& parentScope,
     return {"new", completionKindFor("Function"), ""};
 }
 
+// Inside a `constraint` block or an inline constraint (plan.md §6.49 S5):
+// what a constraint item is written with, not the class-item keywords.
+std::vector<Candidate> constraintKeywords()
+{
+    static constexpr std::string_view words[] = {
+        "dist", "inside", "solve", "before", "soft", "foreach", "if", "else", "unique",
+        "disable", "local", "this", "null", "const", "signed", "unsigned"};
+    std::vector<Candidate> out;
+    for (auto w : words) out.push_back({std::string(w), lsp::CompletionItemKind::Keyword, ""});
+    return out;
+}
+
+// `$...` (plan.md §6.49 S5): the system tasks and functions signature help
+// knows, plus `$root` and `$unit`.
+std::vector<Candidate> systemTaskCandidates()
+{
+    std::vector<Candidate> out;
+    for (const auto& t : SYSTEM_TASKS)
+        out.push_back({std::string(t.name), lsp::CompletionItemKind::Function,
+                       std::string(t.name) + "(" + std::string(t.params) + ")", std::nullopt, 0,
+                       std::string(t.doc)});
+    out.push_back({"$root", lsp::CompletionItemKind::Keyword, ""});
+    out.push_back({"$unit", lsp::CompletionItemKind::Keyword, ""});
+    return out;
+}
+
+// A class receiver's qualified scope (`$unit::` for a top-level one, so
+// baseClassChain never picks a same-named class elsewhere).
+std::string classTypeOf(const SymbolRow& owner)
+{
+    return owner.scope.empty() ? "$unit::" + owner.name : owner.scope + "::" + owner.name;
+}
+
+// The block around the cursor, with a macro argument that is an inline
+// constraint (plan.md §6.49 S2) turned into one.
+std::optional<BlockContext> blockAt(SymbolDatabase& db, const std::string& docText, size_t offset)
+{
+    auto b = blockContextAt(docText, offset);
+    if (!b || b->kind != BlockContext::Kind::MacroArg) return b;
+    const MacroLookup lookup = [&db](const std::string& name) -> std::optional<MacroText> {
+        auto defs = db.findMacros(name);
+        if (defs.empty()) return std::nullopt;
+        return MacroText{defs.front().params, defs.front().body};
+    };
+    const auto obj = randomizedArgument(lookup, b->macro, b->argIndex);
+    if (!obj || *obj >= b->args.size()) return std::nullopt;
+    auto chain = chainOfExpression(b->args[*obj]);
+    if (!chain) return std::nullopt;
+    BlockContext ctx{BlockContext::Kind::InlineConstraint};
+    ctx.object = std::move(*chain);
+    return ctx;
+}
+
+// A chain whose last segment is indexed once more: an array's element.
+std::optional<std::vector<ChainSegment>> elementChain(std::vector<ChainSegment> array)
+{
+    if (array.empty() || array.back().isCall) return std::nullopt;
+    ++array.back().indexDepth;
+    return array;
+}
+
+// What an array method's iterator is (plan.md §6.49 S3), for its detail.
+std::string iteratorType(SymbolDatabase& db, const std::string& path, const std::string& docText,
+                         const BlockContext& b, SrcPos at)
+{
+    if (b.kind != BlockContext::Kind::ArrayMethod) return "";
+    auto elem = elementChain(b.array);
+    if (!elem) return "";
+    auto t = resolveReceiverType(db, path, docText, *elem, at);
+    if (!t) return "";
+    if (t->owner) return t->owner->name;
+    return t->builtin.rfind('$', 0) == 0 ? "" : t->builtin;
+}
+
 } // namespace
 
 lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
@@ -476,16 +555,37 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
                     static_cast<int>(params.position.character)};
 
     // Typing inside a comment or a string literal is prose, not code.
-    if (auto offset = offsetForPosition(docText, params.position.line, params.position.character);
-        offset && insideCommentOrString(docText, *offset))
-        return nullptr;
+    const auto offset =
+        offsetForPosition(docText, params.position.line, params.position.character);
+    if (offset && insideCommentOrString(docText, *offset)) return nullptr;
+    // The `with`/constraint/macro block around the cursor (plan.md §6.49),
+    // read once and only when asked for.
+    std::optional<std::optional<BlockContext>> blockMemo;
+    auto block = [&]() -> const std::optional<BlockContext>& {
+        if (!blockMemo) blockMemo = offset ? blockAt(db, docText, *offset) : std::nullopt;
+        return *blockMemo;
+    };
 
     // Only what is typed before the cursor filters: in `m_|children` or
     // `obj.|get_name` the rest of the word is not part of the prefix.
     const std::string prefix =
         wordBeforePosition(docText, params.position.line, params.position.character);
 
-    if (auto sc = scopeCompletionContext(docText, params.position.line, params.position.character)) {
+    // `$...`: the system tasks and functions (plan.md §6.49 S5).
+    if (!prefix.empty() && prefix[0] == '$' &&
+        !scopeCompletionContext(docText, params.position.line, params.position.character) &&
+        !dotCompletionContext(docText, params.position.line, params.position.character))
+        return buildCompletionItems(db, systemTaskCandidates(), prefix, fuzzyEnabled, labelDetails);
+
+    // `local::` names the scope of the call (an inline constraint's, LRM
+    // 18.7.1): the bare-name list without the object's members.
+    bool localOnly = false;
+    auto sc = scopeCompletionContext(docText, params.position.line, params.position.character);
+    if (sc && sc->qualifier.size() == 1 && sc->qualifier[0] == "local") {
+        localOnly = true;
+        sc.reset();
+    }
+    if (sc) {
         Binder binder;
         auto candidates = candidatesForQualifier(db, path, docText, sc->qualifier, at,
                                                  sc->outOfBlock, binder);
@@ -494,9 +594,46 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
     }
 
     if (auto dot = dotCompletionContext(docText, params.position.line, params.position.character)) {
-        auto recv = resolveReceiverType(db, path, docText, dot->segments, at);
-        if (!recv) return nullptr;
+        auto segments = dot->segments;
+        bool iteratorDot = false; // `item.`: `index` is offered too
+        auto& head = segments.front();
+        const bool plainHead = !head.isCall && head.indexDepth == 0;
+        if (head.qualifier.size() == 1 && head.qualifier[0] == "local") {
+            head.qualifier.clear(); // `local::cfg.`
+        } else if (head.qualifier.empty() && block()) {
+            const auto& b = *block();
+            std::vector<ChainSegment> rest(segments.begin() + 1, segments.end());
+            if ((b.kind == BlockContext::Kind::ArrayMethod) && plainHead &&
+                head.name == b.iterator) {
+                // The iterator is an element of the array (plan.md §6.49 S3).
+                auto elem = elementChain(b.array);
+                if (!elem) return nullptr;
+                iteratorDot = rest.empty();
+                segments = std::move(*elem);
+                segments.insert(segments.end(), rest.begin(), rest.end());
+            } else if (b.kind == BlockContext::Kind::InlineConstraint && !b.object.empty()) {
+                // The object's member first (plan.md §6.49 S1); `this` is
+                // the object (D1).
+                if (plainHead && head.name == "this") {
+                    segments = b.object;
+                    segments.insert(segments.end(), rest.begin(), rest.end());
+                } else if (b.restricted.empty() ||
+                           std::find(b.restricted.begin(), b.restricted.end(), head.name) !=
+                               b.restricted.end()) {
+                    auto viaObject = b.object;
+                    viaObject.insert(viaObject.end(), segments.begin(), segments.end());
+                    if (resolveReceiverType(db, path, docText, viaObject, at))
+                        segments = std::move(viaObject);
+                }
+            }
+        }
+        auto recv = resolveReceiverType(db, path, docText, segments, at);
+        if (!recv && !iteratorDot) return nullptr;
         std::vector<Candidate> candidates;
+        if (!recv) { // an iterator over a type with no members: `index` only
+            candidates.push_back({"index", lsp::CompletionItemKind::Method, "int index(int dimension = 1)"});
+            return buildCompletionItems(db, candidates, prefix, fuzzyEnabled, labelDetails);
+        }
         Binder binder;
         if (recv->builtin == "$root") {
             candidates = candidatesFromRows(topLevelDesignUnits(db));
@@ -526,6 +663,8 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
             if (isSuperInConstructor(db, path, at, dot->segments))
                 candidates.push_back(superNewCandidate(db, type, path));
         }
+        if (iteratorDot)
+            candidates.push_back({"index", lsp::CompletionItemKind::Method, "int index(int dimension = 1)"});
         return buildCompletionItems(db, candidates, prefix, fuzzyEnabled, labelDetails, binder);
     }
 
@@ -565,8 +704,49 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
             }
         }
     }
-    auto candidates = candidatesFromRows(rows);
-    auto keywords    = candidatesFromKeywords(db.scopeKindAtPosition(path, at));
+    // Inside a `with` or a constraint block (plan.md §6.49): an inline
+    // constraint's object members first (unless `local::`), an iterator,
+    // and the constraint keywords.
+    std::vector<Candidate> candidates;
+    bool inConstraint = false;
+    if (const auto& b = block()) {
+        using K = BlockContext::Kind;
+        inConstraint = b->kind == K::InlineConstraint || b->kind == K::Constraint;
+        if (b->kind == K::InlineConstraint && !b->object.empty() && !localOnly) {
+            auto recv = resolveReceiverType(db, path, docText, b->object, at);
+            if (recv && recv->owner && recv->owner->kind == "Class") {
+                const std::string type = classTypeOf(*recv->owner);
+                std::unordered_set<std::string> seen;
+                auto members = accessibleClassMembers(db, type, path,
+                                                      db.enclosingClassScopesAt(path, at), seen);
+                if (members) {
+                    if (!b->restricted.empty())
+                        std::erase_if(*members, [&](const SymbolRow& r) {
+                            return std::find(b->restricted.begin(), b->restricted.end(),
+                                             r.name) == b->restricted.end();
+                        });
+                    candidates = candidatesFromRows(*members);
+                    for (auto& c : candidates) c.rank = -1;
+                    Binder own = std::move(binder);
+                    binder = [&db, &path, &docText, type, bb = recv->bindings, own] {
+                        auto out = classMemberBindings(db, path, docText, type, bb);
+                        if (own) out.merge(own());
+                        return out;
+                    };
+                }
+            }
+        } else if (b->kind == K::ArrayMethod || b->kind == K::CoverBins) {
+            candidates.push_back({b->iterator, lsp::CompletionItemKind::Variable,
+                                  iteratorType(db, path, docText, *b, at)});
+            candidates.back().rank = -1;
+        }
+    }
+    auto local = candidatesFromRows(rows);
+    candidates.insert(candidates.end(), std::make_move_iterator(local.begin()),
+                      std::make_move_iterator(local.end()));
+    auto keywords = localOnly      ? std::vector<Candidate>{} // `local::` names only
+                    : inConstraint ? constraintKeywords()
+                                   : candidatesFromKeywords(db.scopeKindAtPosition(path, at));
     candidates.insert(candidates.end(),
                        std::make_move_iterator(keywords.begin()),
                        std::make_move_iterator(keywords.end()));

@@ -1256,7 +1256,8 @@ std::string SymbolDatabase::scopeAtPosition(
         std::string("SELECT CASE WHEN s.scope = '' THEN s.name ELSE s.scope || '::' || s.name END "
         "FROM symbols s JOIN files f ON f.id = s.file_id "
         "WHERE f.path = ? "
-        "  AND s.kind IN ('Module','Interface','Program','Package','Class','Function','Task'") +
+        "  AND s.kind IN ('Module','Interface','Program','Package','Class','Function','Task',"
+        "'Sequence','Property','Let'") +
         (withBlocks ? ",'Block'" : "") + ") " + kContains +
         "ORDER BY length(s.scope) DESC, s.line DESC, s.col DESC "
         "LIMIT 1");
@@ -1280,7 +1281,7 @@ std::vector<ScopeSpan> SymbolDatabase::scopeSpansOf(const std::string& path) con
         "FROM symbols s JOIN files f ON f.id = s.file_id "
         "WHERE f.path = ? "
         "  AND s.kind IN ('Module','Interface','Program','Package','Class','Function','Task',"
-        "'Block')");
+        "'Sequence','Property','Let','Block')");
     stmt.bind(1, path);
     std::vector<ScopeSpan> spans;
     while (stmt.step())

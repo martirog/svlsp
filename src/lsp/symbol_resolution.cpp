@@ -6,6 +6,7 @@
 #include <set>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -1460,6 +1461,10 @@ std::vector<std::optional<ResolvedSymbol>> resolveSymbolsAt(
     const std::vector<std::pair<unsigned, unsigned>>& positions)
 {
     Resolver resolver(db, path, text);
+    // Many positions (the call check's): each file's scopes read once. A
+    // file with a scope per sequence/property made a query per position
+    // grow with the file (plan.md §6.49 S4).
+    if (positions.size() > 1) resolver.cacheScopes();
     std::vector<std::optional<ResolvedSymbol>> results;
     results.reserve(positions.size());
     for (auto [line, character] : positions) {
@@ -1476,8 +1481,23 @@ std::vector<std::optional<SymbolRow>> resolveCallees(SymbolDatabase& db, const s
     std::vector<std::optional<SymbolRow>> callees(calls.size());
     std::vector<std::pair<unsigned, unsigned>> positions;
     std::vector<size_t> callOf; // positions[i] is calls[callOf[i]]'s name
+    // A name no function or task has anywhere resolves to none: a sequence
+    // or property instance (`s_req(a)`), a macro-made name. Skipped without
+    // the visible-set lookup -- 2000 of them in one file took 1.5 s, then
+    // 3 s once sequences and properties became scopes (plan.md §6.49 S4).
+    std::unordered_map<std::string, bool> anyCallable;
     for (size_t c = 0; c < calls.size(); ++c) {
         const CallRecord& call = calls[c];
+        auto it = anyCallable.find(call.calleeName);
+        if (it == anyCallable.end()) {
+            const auto rows = db.findSymbolsByName(call.calleeName);
+            it = anyCallable
+                     .emplace(call.calleeName,
+                              std::any_of(rows.begin(), rows.end(),
+                                          [](const SymbolRow& r) { return isCallable(r); }))
+                     .first;
+        }
+        if (!it->second) continue;
         if (!nameAt(text, call.nameLine, call.nameColumn, call.calleeName)) continue;
         positions.emplace_back(call.nameLine - 1, call.nameColumn);
         callOf.push_back(c);
