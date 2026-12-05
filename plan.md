@@ -791,6 +791,10 @@ client, not re-deriving that proof.
 
 ### 6.7 Semantic Diagnostics / Lint Rules — user-extensible pattern rules
 
+**Status:** superseded 2026-12-05 by **§6.50**, which replans it against
+today's code: severities, sources, file watching and stored checks all
+exist now. The outline below is kept as written in 2026-08.
+
 **Why this is needed:** today `publishDiagnostics` only ever carries ANTLR parse
 errors, hardcoded to `DiagnosticSeverity::Error` (`src/lsp/diagnostics.cpp:39`) —
 there is no way to flag semantically-valid-but-undesirable code (naming
@@ -11404,6 +11408,296 @@ which now scans 2000 more scope rows in the file. Two changes:
 
 The file now takes **0.5 s**, against 3.4 s on the baseline. The skip
 also made gen's edit and UVM's `--build-db` faster, as above.
+
+---
+
+### 6.50 Lint Rules: Project-Defined Warnings, Severity Overrides and Suppression
+
+**Status:** planned 2026-12-05; decisions D1-D6 taken the same day (the
+user took the recommendations, with: "all the linting does not need to be
+checked while parsing as it is a diagnostic and not something that needs
+to be in the DB for any of the other LSP functions. This can be done async
+after the update to the DB"). Asked for by the user ("plan §6.7 lint
+rules"). Replaces §6.7's 2026-08 outline.
+Same performance rule as §6.48 and §6.49: each step is measured against a
+release build of the commit before it, the same day. A step costing more
+than noise (~1 ms or ~3 %) on a request, on edit -> diagnostics or on
+UVM `--build-db` **with no rules configured** is reworked, or its slow
+part is stopped. With rules, each step has its own budget (below).
+
+**What a user gets.** A team writes its checks in a JSON file next to the
+project config and sees them as diagnostics while typing, with no rebuild.
+Examples:
+- "classes are `snake_case` and end in `_c`";
+- "no `$display` inside a class, use `` `uvm_info ``";
+- "active-low ports end in `_n`";
+- "don't call `set_config_int`";
+- "no `disable fork`";
+- "don't name `uvm_*_imp` classes outside `env/`".
+
+They can also turn a built-in check down or off ("the declared-type check
+is info in `legacy/`"). And they can silence one line with a comment
+(`// svlsp-disable-next-line no-display`). `svlsp --lint` runs the same
+checks in CI.
+
+**What exists today** (read 2026-12-05):
+- `diagnostics` has `severity` (v16), `end_col` (v19), and `source` and
+  `subject` (v12). Each producer replaces only its own rows: the sources
+  are 'compile', 'library', 'reference', 'call' and 'import'.
+  `ParseError` carries `severity` and `endColumn`. §6.7's migration and
+  severity mapping are done.
+- The project config (`.svlsp.json`, `svlsp.json`) is watched, and a
+  change refreshes the project (§6.34). Only files whose inputs changed
+  recompile.
+- What a file declares is in `symbols` (name, kind, scope, detail, line,
+  column, end). A unit's calls, type references and imports are stored in
+  `unit_checks` and re-run without parsing (`recheckUnits`, §6.34 D3,
+  §6.48). The scope at a line comes from `scopeSpansOf`.
+- No regex library is linked. System task calls (`$display`) aren't
+  `CallRecord`s.
+- `--build-db` loads a project without an editor (`LibraryDbBuilder`).
+
+**Lint runs after the commit, not in it** (the user's point, checked
+2026-12-05; true with five caveats, which the design handles):
+- Nothing but publishing and `--lint` reads lint rows. So lint is not on
+  the edit's path, and parse errors and the built-in checks publish as
+  fast as today.
+- A commit queues a **`Lint` job** for each of its files on the
+  `CompileQueue`. That is a new job kind at a new lowest rank,
+  `kLint = 7`, after everything else. One worker thread runs the queue,
+  so:
+  - every compile for typing runs before lint;
+  - a queued lint job for a file merges with the next one;
+  - lint never writes at the same time as a commit.
+- The job:
+  1. under the data mutex, reads the file's rows, stored records and
+     the commit generation;
+  2. without the mutex, evaluates the rules;
+  3. under the mutex again, writes its rows if the file's generation is
+     unchanged, else drops the result (the file changed meanwhile, and
+     its own lint job is queued);
+  4. publishes the file again, all sources merged. The client replaces
+     a file's diagnostics on each publish, so lint warnings arrive as a
+     second publish just after the first.
+- Caveats:
+  - The write still holds the write lock briefly: a small DELETE and
+    INSERT per file. Requests are unaffected, because they read through
+    the WAL reader connection.
+  - A compile arriving while a lint job runs waits for it. Hence the
+    per-file time limit on text rules (S2) and the job-length budget
+    below.
+  - Lint uses CPU the next parse could use.
+  - `--build-db` and `--lint` have no editor, so they lint inline
+    after the load.
+- So "edit -> diagnostics" isn't a lint budget. lsp_perf gains a "edit
+  -> lint diagnostics" measurement (the second publish), and lint has
+  its own budgets: below 5 ms per lint job on gen with the sample rules,
+  and 50 ms at most for any file (S2's limit).
+
+**The design in one paragraph.**
+- A lint job runs after a file's rows are committed. It reads only what
+  is stored (the file's symbol rows, its unit's stored calls and type
+  references) plus the file's text, never the parse tree. A changed rule
+  file therefore re-lints the project from the database with no
+  recompile.
+- Results are stored as `source = 'lint'` rows, with `subject` = the rule
+  id and the rule's severity.
+- A file is re-linted only when its text or the rule set changed. The key
+  is (file hash, rules hash), kept in a new table (D6).
+- Overrides and suppression comments are applied when diagnostics are
+  published, to every source, built-in ones included.
+
+**The rules file** (D1): `.svlsp-lint.json`
+```json
+{
+  "rules": [
+    { "id": "class-name", "match": "declaration", "kind": "Class",
+      "name": "^(?![a-z][a-z0-9_]*_c$)", "severity": "warning",
+      "message": "class '{name}' should be snake_case and end in _c" },
+    { "id": "no-display", "match": "text", "pattern": "\\$display\\b",
+      "within": ["Class"], "severity": "warning",
+      "message": "use `uvm_info, not $display, in a class" },
+    { "id": "active-low", "match": "declaration", "kind": "Port",
+      "name": "(rst|reset)(?!_n$)", "severity": "info",
+      "message": "active-low port '{name}' should end in _n" },
+    { "id": "no-set-config", "match": "call", "name": "^set_config_(int|string|object)$",
+      "severity": "warning", "message": "{name} is deprecated: use uvm_config_db" },
+    { "id": "internal-imp", "match": "type", "name": "^uvm_.*_imp$",
+      "excludeFiles": ["env/**"], "severity": "info",
+      "message": "'{name}' is meant for env/ only" }
+  ],
+  "overrides": [
+    { "source": "reference", "files": ["legacy/**"], "severity": "info" },
+    { "source": "call", "message": "missing argument 'phase'", "severity": "off" }
+  ]
+}
+```
+
+What each rule has:
+- **`id`** (required, unique), **`severity`** (`error`, `warning`,
+  `info` or `hint`) and **`message`**. The message may use `{name}`,
+  `{kind}`, `{type}`, `{scope}`, `{match}` and `{1}`...`{9}` (capture
+  groups).
+- **`files` / `excludeFiles`:** globs relative to the config's
+  directory. By default, files under that directory (D3).
+- **`within`:** the kinds of the innermost enclosing scope (Module,
+  Interface, Program, Package, Class, Function, Task, Sequence,
+  Property).
+- **`enabled`:** false switches a rule off.
+- **`match`:** one of
+  - `declaration`: a symbol row. Filters: `kind`, `name`, `type` (the
+    row's detail) and `scope`, each a regex, all of which must match.
+  - `text`: a regex over each source line. `in` is `code` (comments and
+    strings blanked; the default), `comments`, or `any`.
+  - `call`: a stored call. `name` is matched against the callee and
+    `qualifier` against its `C::`/`pkg::`.
+  - `type`: a stored type reference. `name` and `qualifier` as for
+    `call`.
+
+Regexes are ECMAScript (`std::regex`, D2) and are compiled once per
+rules load. A rule that doesn't load (a bad regex, a missing field, an
+unknown value) is skipped. One Error on the rules file at the rule's line
+says why (source 'lint-config'); the other rules still run.
+
+#### Steps (each ships alone, in this order)
+
+**S1 -- rules file, loader and `declaration` rules.**
+- *Loading.*
+  - `src/lint/lint_rules.{h,cpp}`: parse with `lsp::json`, validate,
+    and compute the rules hash.
+  - Found next to the active project config (D1), and watched with it
+    (one more glob in the watch registration). A change to it re-lints
+    the projects that use it.
+- *Evaluation.* `src/lint/lint_engine.{h,cpp}`: `lintFile(rules,
+  file's rows, text, scope spans) -> vector<ParseError>`, a pure
+  function. Declaration rules read the file's `symbols` rows.
+- *Hook.* After each commit, the server queues a `Lint` job (rank
+  `kLint`) for each of the unit's files whose (hash, rules hash) changed.
+  The job reads, evaluates, writes and republishes as described above,
+  checking the generation before it writes. A rules change queues a job
+  for every project file.
+- *Schema v27* (D6): `lint_files(file_id, rules_hash)`.
+- *Off by default.* With no rules file, the pass is skipped: one null
+  check.
+- *Budget:* no rules: within noise. With the 5-rule sample above:
+  gen edit -> diagnostics +1 ms at most; UVM `--build-db` +3 % at most.
+- *Tests.*
+  - Unit: the loader (valid, every malformed case, duplicate ids, the
+    hash), and each declaration filter and placeholder.
+  - Emacs: a rule flags one of two classes, and editing the rules file
+    on disk adds a second warning without a restart.
+
+**S2 -- `text` rules.**
+- *Matching.* Regex per line over the blanked text (`in`), with
+  `within` from `scopeSpansOf`.
+- *Prefilter.* A literal the pattern requires (its longest run of
+  plain characters, when there is one; else none) is searched with
+  `std::string::find` before the regex runs on a line.
+- *Guards.* Lines over 4 KB are skipped (libstdc++'s `std::regex`
+  recurses per character). A file's text rules stop after 50 ms, with
+  one Information on line 1 saying so.
+- *Budget:* the sample's `no-display` rule on gen: +1 ms per edit at
+  most; `uvm_src` with UVM as project files: +5 % `--build-db` at
+  most. Otherwise the slow part (the regex, or text rules altogether)
+  is reworked or stopped per the rule, and RE2 is reconsidered (D2).
+
+**S3 -- `call` and `type` rules.** They read the unit's stored calls and
+type references (`unit_checks`), grouped by file, so they need no new
+records. A type reference is stored only where the declared-type check
+runs (`checkTypes`). Elsewhere these rules see nothing, and that is
+documented. A rules change re-lints them from the database, as S1 does.
+
+**S4 -- overrides and suppression comments.** Applied when diagnostics
+are built for publishing (`toDiagnostics`, `storedDiagnostics`,
+`collectIncludedDiagnostics`), to every source (D4).
+- *Overrides* match on `source`, `rule` (a lint id), `message` (a regex)
+  and `files`, and set `severity` or `off`. The last match wins. The
+  source names are documented: `syntax` (parse and preprocessor errors,
+  today 'compile'), `call`, `reference`, `import`, `library`, `lint`.
+- *Comments.*
+  - `// svlsp-disable-line <ids>`;
+  - `// svlsp-disable-next-line <ids>`;
+  - `// svlsp-disable <ids>` ... `// svlsp-enable <ids>` (a region to
+    the end of the file if not closed).
+  - `<ids>` are rule ids or source names, or empty for all.
+  - Found by a `find("svlsp-")` over the file's text, only for files that
+    have diagnostics.
+- *Unchanged.* The database keeps the unmodified rows: `v_diagnostics`
+  shows what the checks found, and `docs/db-schema.md` says so.
+
+**S5 -- `svlsp --lint <config>` for CI** (D5).
+- It loads the project as `--build-db` does, in memory or into
+  `--output`, applies S4, and prints every diagnostic of the project's
+  files: `file:line:col: severity: message [id]`, sorted.
+- It exits 1 when any diagnostic is at or above `--fail-on` (default
+  `error`), else 0.
+
+**S6 -- documentation.** A usage.md section "Lint rules", with the format,
+each `match`, overrides, comments, `--lint`, and a sample file of UVM
+rules. `docs/db-schema.md`: source 'lint' and `subject` = the rule id.
+
+#### Decisions (taken 2026-12-05: the recommendations)
+
+- **D1 -- where the rules live.**
+  - *Recommendation:* `.svlsp-lint.json` in the project config's
+    directory, or the path in an optional `"lintRules"` key of
+    `.svlsp.json`.
+  - It works for `.svlsp.f` projects too, which can't hold JSON, and a
+    team can share one file across projects. It is watched with the
+    config.
+  - *Alternative:* a `"lint"` section inside `.svlsp.json` only, which
+    leaves `.f` projects out.
+- **D2 -- the regex engine.**
+  - *Recommendation:* `std::regex` (ECMAScript, so lookahead works but
+    lookbehind doesn't). It adds no dependency. It is slow and recursive
+    on long input, hence S2's prefilter, line cap and time budget.
+  - *Alternative:* vendoring RE2: linear time and fast, but a new
+    third-party library and longer builds. Taken only if S2 misses its
+    budget.
+- **D3 -- which files are linted.**
+  - *Recommendation:* by default, the project's files under the
+    config's directory. Files reached through include directories
+    elsewhere (a UVM checkout) and attached library databases are not
+    linted. A rule's `files` can still name them.
+  - *Alternative:* every compiled file, which would flag UVM's own
+    code in a project that compiles it.
+- **D4 -- where overrides and suppression apply.**
+  - *Recommendation:* at publish. One place for every source, and a
+    rules change needs no rewrite of stored rows. The database keeps
+    what the checks found.
+  - *Alternative:* when rows are stored. That has as many places as
+    there are producers (commit, re-checks, the library resolver), and
+    each would need the rules.
+- **D5 -- `--lint` in this plan.**
+  - *Recommendation:* yes (S5). It is the same machinery, and it is what
+    makes the rules a team's rather than one editor's.
+  - *Alternative:* later, as its own section.
+- **D6 -- remembering what was linted.**
+  - *Recommendation:* schema v27 `lint_files(file_id, rules_hash)`. A
+    server restart or a branch switch then re-lints only files whose
+    text or rules changed.
+  - *Alternative:* in memory only. Each start re-lints every file: cheap
+    for declaration rules, not for text rules on a large project.
+
+#### Verification (each step)
+
+- Unit tests per step as listed. One Emacs file,
+  `test_70_lint_rules.sh`, gets a case per step:
+  - a declaration warning, then a rules edit picked up live;
+  - a text rule with `within`;
+  - a call rule;
+  - an override that silences a built-in warning, and a
+    `svlsp-disable-next-line`;
+  - `--lint`'s output and exit code, run from the shell.
+
+  The full unit and Emacs suites run after every step.
+- Once after the last step, per the batch rule: the UVM corpus, `make
+  test-integration-uvm`, and UVM `--build-db` with no rules (symbols,
+  time, 0 'lint' rows) and with the sample rules (time, rows).
+- `make perf-check` (small, uvm, `uvm_src`, gen) against the commit
+  before, after S1, S2 and S4, with no rules (the noise rule). gen and
+  `uvm_src` are also run with the sample rules file (the step budgets).
+
 ---
 
 ## Appendix A — Technology Stack Summary
