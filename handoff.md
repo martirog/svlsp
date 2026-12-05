@@ -1,6 +1,6 @@
 # svlsp — Handoff Document
 
-**Last updated:** 2026-12-04 (§6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
+**Last updated:** 2026-12-05 (§6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
 
 This file covers only **current state, what's next, and what you need to know
 to work in the repo**. The full design and implementation history of every
@@ -1074,20 +1074,19 @@ What §6.29 changed that other work must know about:
    block's `genblk<n>` and a typedef's unpacked dimensions; no upward
    search by an ancestor's instance name (`$root` only, by decision).
 1. **§6.21** semantic reference-resolution diagnostics -- done 2026-10-31
-   for declared types. The leftovers are planned as **§6.48** (2026-12-04,
-   not started): S1 name-length ranges (no schema change, `end_col`
-   exists since v19), S2 types in `#(...)` and casts (`maybeValue`
-   refs, any-kind lookup), S3 re-flag other files at a live compile
-   (`recheckUnits` from `commit`), S4 = §6.12 `debounceMs`, S5 = the
-   §6.22 rename corpus follow-up. Decisions taken (recommendations);
-   performance rule: a step costing more than noise is reworked or
-   stopped.
+   for declared types; its leftovers done 2026-12-05 as **§6.48**: S1
+   name-length ranges, S2 names in `#(...)` and casts ("unknown type or
+   parameter"), S3 re-flag other units at a live compile (only names
+   reachable from other units; schema **v26** `unit_check_names` picks
+   the units). Nothing stopped under the performance rule; plan.md
+   §6.48 "Done" has the numbers. Perf baselines not refreshed (gen's
+   edit -> diagnostics drifted ~10 ms with the machine, not the code).
 2. **§6.24** compiler warnings -- done 2026-11-02 (0 warnings; debug
    `-Werror` since 2026-11-03).
-3. **§6.12** configurable debounce interval (`debounceMs`) — §6.48 S4.
+3. **§6.12** configurable debounce interval (`debounceMs`) — done 2026-12-05 (§6.48 S4).
 4. **§6.20** external read-only DB access — done 2026-11-29 (v22 views, docs/db-schema.md, tools/svlsp_graph.py).
-5. **§6.22 follow-up** (§6.48 S5): UVM-corpus coverage for rename (references has
-   it since §6.30 step B, `tests/uvm_corpus/test_references_uvm.cpp`).
+5. **§6.22 follow-up** -- done 2026-12-05 (§6.48 S5):
+   `tests/uvm_corpus/test_rename_uvm.cpp`.
 6. **§6.19** library-DB staleness detection (source changed since build) —
    done in §6.34 S7 (2026-11-07).
 7. **§6.5** performance — open; see "Known gaps" for the concrete costs.

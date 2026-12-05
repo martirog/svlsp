@@ -10854,8 +10854,9 @@ repo.**
 
 ### 6.48 §6.21 Leftovers: Name Ranges, Types in `#(...)` and Casts, Re-flagging at Once; with §6.12 and the §6.22 Follow-up
 
-**Status:** planned 2026-12-04; decisions D1-D4 taken the same day (the
-user took the recommendations). Asked for by the user ("plan the §6.21
+**Status:** **done 2026-12-05**, S1-S5 (results under "Done" below);
+planned 2026-12-04, decisions D1-D4 taken the same day (the user took
+the recommendations). Asked for by the user ("plan the §6.21
 leftovers"), then "take the recommendations, commit the plan and start
 all, performance is important at this time so stop anything that slows
 down anything in a medium fashion. and replan the task and put it in the
@@ -11052,6 +11053,66 @@ check is not shipped.
   test-integration-uvm` and UVM `--build-db` (0 'reference' rows) once,
   after the last step (the batch rule). `make perf-check` per the
   performance rule after S1, S2 and S3, each against the step before it.
+
+#### Done (2026-12-05)
+
+All five steps; nothing was stopped. Unit tests 1393/1393, Emacs
+377/377 (new `test_68_reference_leftovers.sh`, 4 cases), `make
+test-integration-uvm` 15/15, UVM corpus 37/37 cases.
+
+- **S1.** 'reference' and 'call' rows span the name (`endColumn` =
+  column + name length; a call row now sits at the callee's name, not
+  the call's start). No schema change.
+- **S4 (§6.12).** `initializationOptions.svlsp.debounceMs` (1-10000,
+  default 300) through `ServerState::extractIntOption` (shared with
+  `saveWaitTimeoutMs`) and `ChangeDebouncer::setDelay`. Documented in
+  usage.md.
+- **S5 (§6.22).** `tests/uvm_corpus/test_rename_uvm.cpp`: `cancel`,
+  `set_threshold` and `get_full_name` rename edits equal their
+  references; illegal names and `new` throw. `get_full_name`: 709 edits
+  in 748 ms.
+- **S2.** `TypeRefRecord::maybeValue` (6th stored field; a 5-field row
+  still reads as a type) for names in `#(...)` actuals (including a
+  lone `#(X)`, which parses as a net delay) and casts (`X'(...)`, also
+  in constants). Such a name may be a type or a value parameter/enum
+  literal: "unknown type or parameter 'X'". An actual that is clearly a
+  type (a specialized class, a virtual interface) stays strict. The
+  refresh subject carries the flag as a trailing `?`. Cost: gen's type
+  check went 76 -> 104 refs, 15 -> 18 ms; reworked by sharing the
+  type-lookup cache with the value lookups, back to 15 ms.
+- **S3 (D3).** A live commit diffs the unit's declarations before and
+  after and re-checks other units at once (`liveChangedNames`, then
+  `recheckUnits`). Reworked twice to meet the rule:
+  1. *Which names.* Only what another unit can reach by name: package-
+     or `$unit`-level declarations, and a package-level function's
+     ports (its callers). A class's members, type parameters and its
+     methods' ports are not (every class has `body`, `new`, `type_id`,
+     `T`); a reference whose qualifier names a changed name is
+     re-checked too. Before this, renaming a class in gen re-checked 453
+     calls and 391 refs in 121 units: **1.5 s** per edit.
+  2. *Which units* (schema **v26**, `unit_check_names`): each unit's
+     callees, type-reference names and qualifier segments, imports'
+     packages and items, written at its commit. A removal re-checks
+     only the units listed under its names. A DB upgraded from v25
+     reads every unit until each has its names
+     (`unitCheckNamesComplete`).
+  3. *Which files republish:* only those whose rows changed (same count
+     deleted and written for calls; had vs. has a row for refs/imports),
+     not every file of a re-checked unit.
+  4. *The diff's own cost:* the "before" set is kept in memory from the
+     unit's last live commit, so a commit runs one declaration query
+     (0.2-0.5 ms on gen).
+  Renaming `env_3_vseq` in gen now: 1 unit, 1 ref, 3 ms, 2 publishes
+  (the package and the one file that uses it).
+
+**Performance (release, same day, against a release build of 16417de).**
+small, uvm, `uvm_src`: `make perf-check` "no regression" on every
+request. gen, three alternating runs each, server time: edit ->
+diagnostics base 119.6/110.3/104.2 vs. new 104.1/101.0/101.7 ms; typing
+base 20.0/17.5/16.6 vs. new 19.3/18.1/18.3 ms -- within noise (the
+machine drifted ~10 ms over the day; the committed baselines lag). UVM
+`--build-db`: 4.67 s -> 4.63 s, 18736 symbols both, 0 diagnostics; the
+DB grows 176 KB (+2.6 %, 1034 `unit_check_names` rows).
 
 ---
 
