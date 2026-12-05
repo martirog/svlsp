@@ -1070,6 +1070,13 @@ What §6.29 changed that other work must know about:
   D1-D6 open: walker stays in svlsp, name, history, timing (after
   §6.45 S4), license, one antlr/Catch2 version.
 
+- **§6.49** completion inside `with` blocks, constraint blocks and
+  assertions -- planned 2026-12-05, decisions taken: S1 inline
+  constraints (`obj.randomize() with {}`), S2 macro arguments
+  (`` `uvm_do_with ``, traced through macro bodies), S3 array-method and
+  covergroup-bin iterators, S4 sequence/property/let formals and locals,
+  S5 `$` system tasks and constraint keywords.
+
 0. **§6.30 leftovers** -- done 2026-10-27 but an unnamed generate
    block's `genblk<n>` and a typedef's unpacked dimensions; no upward
    search by an ancestor's instance name (`$root` only, by decision).

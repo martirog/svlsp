@@ -1415,7 +1415,7 @@ restarting the server.
 
 ### 6.12 Configurable Debounce Interval
 
-**Status:** not started; scheduled as §6.48 S4 (2026-12-04). Resolves the open question §6.8 deliberately left
+**Status:** done 2026-12-05 as §6.48 S4 (`initializationOptions.svlsp.debounceMs`). Resolves the open question §6.8 deliberately left
 unresolved ("start with a fixed constant; revisit only if real usage shows
 one value doesn't suit both small and very large files") and item #10/§6.8's
 "Remaining open point" in `handoff.md`.
@@ -11114,6 +11114,203 @@ machine drifted ~10 ms over the day; the committed baselines lag). UVM
 `--build-db`: 4.67 s -> 4.63 s, 18736 symbols both, 0 diagnostics; the
 DB grows 176 KB (+2.6 %, 1034 `unit_check_names` rows).
 
+
+---
+
+### 6.49 Completion Inside `with` Blocks, Constraint Blocks and Assertions
+
+**Status:** planned 2026-12-05; decisions D1-D5 taken the same day (the
+user took the recommendations: "take the recommendations, commit the plan
+and start all").
+Asked for by the user: "start with the completion inside with blocks.
+this is not only for a randomize other structures uses with blocks. also
+check here if completions inside constraint blocks are supported. also
+check for inside assertion code if completions is supported". Same
+performance rule as §6.48: each step is measured against a release
+build of the commit before it, the same day; a step costing more than
+noise (~1 ms or ~3 %) on a request or on UVM `--build-db` is reworked,
+else its slow part is stopped and written down here.
+
+**What happens today** (probed 2026-12-05 with a scripted client on
+the release build, one completion request per marked position):
+
+| Where | Today |
+|---|---|
+| `constraint c { ad| }`, `next.|`, `if (...) le|` in a class | works: the class's members (the keyword list is the class-item one: `chandle`, `packed`, ...) |
+| `obj.randomize() with { ad| }` | **missing**: no member of `obj`'s class; only local names and statement keywords |
+| `obj.randomize() with { next.| }` (a member of `obj`) | **nothing**: `next` is looked up in the local scope |
+| `... with { local::lo| }` | **nothing** |
+| `obj.randomize() with (addr) { ... }` (restricted form) | as the plain form: missing |
+| `obj.randomize() with { obj.ad| }` | works (an ordinary dot) |
+| `std::randomize(v) with { lo| }`, `randomize(v) with` | works: the constraint's names are local |
+| `` `uvm_do_with(req, { ad| }) `` and user macros like it | **missing** |
+| `q.find with (item.| )`, `q.find(x) with (x.| )`, `q.sort(e) with (e.| )` | **nothing**: the iterator is unknown. A bare `item` is offered only when some class is called `item` |
+| covergroup `bins b[] = {...} with (ite| )` | **missing** (same) |
+| assertions: a module's signals, `s_req`/`p_hs` by name, `cb.` of a clocking block | works |
+| a sequence's/property's formal arguments (`sequence s(logic aa)`: `a|`) | **missing**: the walker records no formals, and the `Sequence`/`Property` row has no end, so it isn't a scope |
+| a sequence's/property's local variables (`int vv;`) | **missing** (same) |
+| `$ro|`, `$pa|`, `$dis|` anywhere | **missing**: completion has no `$` candidates. `sv_system_tasks.h` (137 entries, `$rose`/`$past`/`$cast` included) is used by signature help only |
+
+So constraint blocks work. `with` blocks work only where the names are
+local (`std::randomize`).
+
+**What `with` means where** (IEEE 1800-2017):
+- **18.7 inline constraints:** `obj.randomize(...) with [ ( ids ) ] {
+  constraint_block }`. An unqualified name resolves first in `obj`'s
+  class, then in the scope of the call. `local::` skips the first step
+  (18.7.1). The restricted form `with (a, b)` sends only the listed
+  names to `obj`. A bare `randomize() with` inside a class method
+  randomizes `this`: its members are already visible.
+- **7.12 array manipulation methods:** `arr.m [( iter )] [with ( expr
+  )]` for `find`, `find_index`, `find_first[_index]`, `find_last[_index]`,
+  `min`, `max`, `unique[_index]`, `sum`, `product`, `and`, `or`, `xor`,
+  `sort`, `rsort`. The iterator is `item` unless named, and its type is
+  the array's element type. `item.index[(dim)]` is the element's index.
+- **19.5 covergroup bins:** `bins b[] = {...} with ( expr )`. `item` is
+  the coverpoint's value: an integral, with no members.
+- **`std::randomize(v) with`** (18.12): the names are local. Already
+  right.
+
+#### Steps (each ships alone, in this order)
+
+**S1 -- inline constraints: `obj.randomize(...) with { ... }`.**
+- *Context.* A backward scan from the cursor finds the innermost
+  unmatched `{` or `(` that follows `with` (comments and strings
+  skipped). For `{` the scan also skips a restricted list `( ids )`.
+  Before `with` comes a call's `)`, matched back to its `(`, then
+  `randomize`, then the receiver chain, parsed by the existing
+  dot-chain helper. The scan reads the current statement only: it stops
+  at the first `;` or `begin`/`end` outside brackets, and at 8 KB, so
+  typing pays for one short scan.
+- *Bare names.* The receiver's class members (accessible, as for
+  `obj.`), ranked first, then what is visible at the cursor, as today.
+  Keywords are the constraint ones (S5).
+- *Dot.* The chain's head is looked up in the receiver's class first,
+  then locally (`next.` -> `obj.next`'s members). `this.` follows D1.
+- *`local::`.* The local scope only. The scope completion
+  (`scopeCompletionContext`) maps `local` to "what is visible at the
+  cursor".
+- *Restricted form `with (a, b) { ... }`.* The listed names go to the
+  object, everything else is local. Only the listed members are
+  offered from the class.
+- *Tests.* Unit tests for the context scanner (nesting, comments,
+  strings, multi-line, the restricted form, `std::randomize` left
+  alone) and for each candidate set. Emacs: `with {` completion offers
+  the object's member.
+
+**S2 -- macros that randomize with a constraint argument
+(`` `uvm_do_with ``, `` `uvm_do ``'s `CONSTRAINTS`, user macros).**
+Inside a macro call's argument, the cursor's argument is traced
+through the stored macro bodies (`macros.params`, `macros.body`):
+1. The argument is formal `F` of macro `M`. In `M`'s body,
+   `G.randomize(...) with F` binds the object to the argument given
+   for `G`.
+2. A call `` `N(..., F, ...) `` in the body is traced into `N` with
+   `F` at its position, following defaults and empty arguments, up to
+   depth 8.
+UVM's `` `uvm_do_with(SEQ_OR_ITEM, CONSTRAINTS) `` goes to `` `uvm_do(SEQ_OR_ITEM,
+get_sequencer(), -1, CONSTRAINTS) `` and then to `SEQ_OR_ITEM.randomize()
+with CONSTRAINTS`. With the object found, completion is S1's. The trace
+is cached per (macro, argument index) and dropped when the macro table
+changes. See D2.
+
+**S3 -- iterators: array methods' `with (...)` and covergroup bins.**
+- The same backward scan finds a `(` after `with`, before which comes
+  `arr.m[(iter)]`, with `m` one of the methods listed above.
+  - The iterator's name is `iter`, or `item`.
+  - The iterator's type is the receiver's type minus its outermost
+    unpacked dimension (`pkt q[$]` -> `pkt`), as the element-access
+    completion of §6.15 already computes.
+- Bare names: the iterator (a Variable, its detail the element type)
+  plus the visible names.
+- Dot on the iterator: the element type's members, plus `index` (a
+  built-in method). The receiver resolver learns "iterator `x` here
+  has type T": a binding passed in, not a new lookup path.
+- Covergroup `bins ... with (`: `item`, with no members. Its detail
+  stays empty: coverpoints aren't recorded, so their type isn't known.
+
+**S4 -- assertions: formal arguments and local variables of `sequence`,
+`property`, and `let`.**
+- *Walker.*
+  - A `Sequence`/`Property` row gets its end (`endsequence`/`endproperty`),
+    making it a scope, as a function is.
+  - Each formal is recorded as a Port. Its detail is the type as
+    written (`untyped`, `sequence`, `int`, ...), or `untyped` when
+    none is written. That follows D3.
+  - Each `assertion_variable_declaration` is recorded as a Variable in
+    that scope.
+  - A `let` gets the same treatment for its formals.
+- *Completion.* Bare-name completion is unchanged: the scope lookup
+  finds the new rows. Hover and definition on a formal come with them;
+  references and rename follow the rows (D4).
+- *Cost.* These are new rows of existing kinds, with no schema change.
+  UVM has almost no assertions, so `--build-db` should not move. An RTL
+  project with many properties gets a few rows per property. Measured
+  on `gen` and checked under the rule.
+
+**S5 -- `$` system tasks and functions; constraint keywords.**
+- *`$` names.*
+  - A word starting with `$` completes from `sv_system_tasks.h`. The
+    detail is the argument list and the documentation is the table's
+    text.
+  - Nothing else is offered after a `$`, and these names are not offered
+    when the word doesn't start with `$`.
+  - Plain `$` is not a trigger character (it would open a list on every
+    `$`); clients complete once a letter follows.
+  - See D5.
+- *Constraint keywords.* Inside a `constraint` block and an inline
+  constraint, the keywords are `dist`, `inside`, `solve`, `before`,
+  `soft`, `foreach`, `if`, `else`, `unique`, `implies`, `disable soft`
+  and the type casts, instead of the class-item list (`chandle`,
+  `packed`, ...). The walker records no constraint blocks (no kind,
+  no range), so the context comes from S1's backward scan: the
+  innermost unmatched `{` follows `constraint <name>` (or an inline
+  constraint's `with`). No new rows.
+
+#### Decisions (taken 2026-12-05: the recommendations)
+
+- **D1 -- `this.` inside an inline constraint.**
+  *Recommendation:* the object being randomized. 18.7.1's `local::this`
+  exists to name the caller's object, so plain `this` names the
+  object.
+- **D2 -- macro arguments (S2).**
+  - *Recommendation:* the generic trace through stored macro bodies. It
+    covers UVM 1.2 and 2020 and user wrappers alike.
+  - *Alternative:* a fixed table of UVM macro names and argument
+    positions. It is simpler but misses user macros and other UVM
+    versions.
+- **D3 -- the kind of a sequence/property formal.**
+  - *Recommendation:* `Port`, as a function's. Signature help for
+    `s_req(` then gets the arguments without new code, and hover shows
+    `aa: logic`.
+  - *Alternative:* a new kind. It needs a schema and kind-table change
+    for nothing a user sees.
+- **D4 -- references/rename for the new formals.**
+  - *Recommendation:* yes, they come for free from the rows. They get a
+    unit case each and no extra Emacs test beyond completion's.
+- **D5 -- which `$` names, where.**
+  - *Recommendation:* the whole table everywhere. Sampled-value
+    functions (`$rose`, `$past`) are legal in procedural code too.
+  - *Alternative:* filter by context (assertion-only functions inside
+    assertions). The filter would be wrong about as often as right.
+
+#### Verification (each step)
+
+- Unit tests per step, as listed above. One Emacs test file,
+  `test_69_with_completion.sh`, gets a case per step: an inline
+  constraint member, `uvm_do_with` in a fixture with its own copy of a
+  `do_with`-style macro chain, an iterator's `.`, a sequence formal, and
+  `$ro`. The full unit and Emacs suites run after every step.
+- The scripted probe of 2026-12-05 (one position per row of the table
+  above) is rerun after each step, and its output goes into "Done".
+- Once after the last step, per the batch rule: the UVM corpus, `make
+  test-integration-uvm`, and UVM `--build-db` (symbols and time against
+  the step before). The corpus gains a completion case in a UVM sequence
+  body: `` `uvm_do_with(req, { ... }) `` with a `uvm_sequence_item`
+  subclass.
+- `make perf-check` (small, uvm, `uvm_src`, `gen`) against the commit
+  before, after S1, S3, S4 and S5. Typing completion is the number to
+  watch: every bare completion now runs the backward scan.
 ---
 
 ## Appendix A — Technology Stack Summary
