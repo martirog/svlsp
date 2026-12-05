@@ -11119,9 +11119,9 @@ DB grows 176 KB (+2.6 %, 1034 `unit_check_names` rows).
 
 ### 6.49 Completion Inside `with` Blocks, Constraint Blocks and Assertions
 
-**Status:** planned 2026-12-05; decisions D1-D5 taken the same day (the
-user took the recommendations: "take the recommendations, commit the plan
-and start all").
+**Status:** **done 2026-12-05**, S1-S5 (results under "Done" below);
+planned the same day, decisions D1-D5 taken as recommended (the user:
+"take the recommendations, commit the plan and start all").
 Asked for by the user: "start with the completion inside with blocks.
 this is not only for a randomize other structures uses with blocks. also
 check here if completions inside constraint blocks are supported. also
@@ -11311,6 +11311,99 @@ changes. See D2.
 - `make perf-check` (small, uvm, `uvm_src`, `gen`) against the commit
   before, after S1, S3, S4 and S5. Typing completion is the number to
   watch: every bare completion now runs the backward scan.
+
+#### Done (2026-12-05)
+
+All five steps; nothing stopped. Unit tests 1403/1403 (new
+`tests/unit/lsp/test_completion_with.cpp`, 10 cases), Emacs 382/382 (new
+`test_69_with_completion.sh`, 5 cases, fixture `with_completion.sv`),
+`make test-integration-uvm` 15/15, UVM corpus 38/38 cases (a new
+`` `uvm_do(reg_seq,,, { r| }) `` case in `test_completion_uvm.cpp`).
+
+- **The scanner** (`src/lsp/block_context.{h,cpp}`): `blockContextAt`
+  reads back from the cursor over at most 8 KB, comments and strings
+  blanked, and stops at `begin`, `end`, `function`, ... outside brackets.
+  It returns the innermost unmatched `{`/`(` that is an inline constraint
+  (`with {` or `with (ids) {` after `randomize(...)`), a `constraint c {`,
+  an array method's or a bin's `with (`, or a macro call's argument.
+  17.8 µs per call on `uvm_component.svh`.
+- **S1.**
+  - Bare names: the object's accessible members (restricted to the
+    `with (ids)` list when there is one) ranked first, then the visible
+    names.
+  - A dot's head is tried in the object first: `next.` is `obj.next.`,
+    and `this.` is the object (D1).
+  - `local::` is the bare list without the object and without keywords,
+    in the scope completion as well as in a dot head.
+  - `std::randomize(...) with` stays local.
+- **S2.** `randomizedArgument` traces stored macro bodies
+  (`macros.params`/`body`, from `findMacros`):
+  `G.randomize(...) with F`, and calls ``` `N(..., F, ...) ``` up to depth
+  8. UVM's `` `uvm_do `` then reaches `` `uvm_rand_send ``. There is no
+  cache: the trace runs only inside a macro call's argument.
+- **S3.**
+  - An array method's iterator (`item`, or the name in `find(x)`) is
+    offered with the element type as its detail.
+  - Its `.` resolves as the array indexed once more, plus `index`. An
+    `int` array's iterator offers `index` only.
+  - A bin's `with (` offers `item`.
+- **S4.**
+  - `Sequence`/`Property`/`Let` rows get their end and are scopes; the
+    walker's `enterAssertionScope` does this. `scopeAtPosition` and
+    `scopeSpansOf` list the three kinds, and `scopeKindAtPosition` does
+    not, so keywords stay the module's.
+  - Formals are Ports. Their detail is the type as written, `untyped`
+    when none is, and `local input int` for a local formal. Locals are
+    Signals.
+  - Hover, definition and references follow from the rows.
+  - Signature help accepts Sequence/Property/Let callees
+    (`hasSignature`). This was not free as D3 expected: it was a
+    Function/Task check in two places.
+  - There is no schema change.
+- **S5.**
+  - A `$` word completes from `SYSTEM_TASKS`, with the detail
+    `name(params)` and the table's doc, plus `$root` and `$unit`.
+  - Constraint blocks and inline constraints get `dist`, `inside`,
+    `solve`, `before`, `soft`, `foreach`, `if`, `else`, `unique`,
+    `disable`, `local`, `this`, `null`, `const`, `signed` and
+    `unsigned`, instead of the scope's keywords.
+
+**The probe of 2026-12-05, after:** every "missing" row of the table
+above now completes:
+- `addr` in `with {` and in `` `do_with(req, { ad `` -- `next.`,
+  `local::lo` and `with (addr)` too;
+- `item.`, `x.` and `e.` give the element's members plus `index`;
+- `aa`, `nn`, `vv`, `sig_a` and `lim` inside their sequence or property;
+- `$ro`, `$pa` and `$dis` give `$rose`, `$past` and `$display`.
+
+(The probe's `##[1:/*P2*/n]` failed to parse because `:/` is the `dist`
+weight operator; that was the test file, not svlsp.)
+
+**Performance (release, same day, against a release build of de5891c).**
+- small, uvm, `uvm_src`, gen: `perf-check` reports "no regression".
+- Alternating runs:
+  - gen edit -> diagnostics: base 128.6/129.4/137.2 ms, new
+    118.6/120.3/122.6 ms.
+  - uvm typing: 22.3/25.0/25.2 ms vs. 25.4/26.0/26.4 ms. The scan is
+    18 µs, so this is noise.
+  - `uvm_src` typing: 21.1/21.2/21.8 ms vs. 19.9/20.6/21.1 ms.
+- UVM `--build-db`: base 5.21/5.26 s, new 4.91/5.00 s, with 18736
+  symbols and 0 diagnostics both.
+
+**Reworked under the rule (S4).** A generated module with 1000
+sequences, 1000 properties and 1000 asserts went from 3.4 s to **16 s**
+under `--build-db`. The cause was the missing-argument check: each of
+the 2000 `s<i>(...)`/`p<i>(...)` calls ran a `scopeAtPosition` query,
+which now scans 2000 more scope rows in the file. Two changes:
+1. `resolveSymbolsAt` caches each file's scopes (`cacheScopes`) when
+   it resolves more than one position: 16 -> 6.7 s.
+2. `resolveCallees` skips a call whose name no Function/Task has
+   anywhere (one `findSymbolsByName` per distinct name). Such a call
+   could never resolve to a callee, so the diagnostics are the same:
+   0 on both builds.
+
+The file now takes **0.5 s**, against 3.4 s on the baseline. The skip
+also made gen's edit and UVM's `--build-db` faster, as above.
 ---
 
 ## Appendix A — Technology Stack Summary

@@ -1,6 +1,6 @@
 # svlsp — Handoff Document
 
-**Last updated:** 2026-12-05 (§6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
+**Last updated:** 2026-12-05 (§6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
 
 This file covers only **current state, what's next, and what you need to know
 to work in the repo**. The full design and implementation history of every
@@ -1071,11 +1071,17 @@ What §6.29 changed that other work must know about:
   §6.45 S4), license, one antlr/Catch2 version.
 
 - **§6.49** completion inside `with` blocks, constraint blocks and
-  assertions -- planned 2026-12-05, decisions taken: S1 inline
-  constraints (`obj.randomize() with {}`), S2 macro arguments
-  (`` `uvm_do_with ``, traced through macro bodies), S3 array-method and
-  covergroup-bin iterators, S4 sequence/property/let formals and locals,
-  S5 `$` system tasks and constraint keywords.
+  assertions -- **done 2026-12-05**:
+  - inline constraints (object members first, `this.`, `local::`);
+  - `` `uvm_do_with ``-style macros, traced through stored bodies;
+  - array-method and bin iterators;
+  - sequence/property/let formals and locals, which are now scopes,
+    with signature help on their calls;
+  - `$` system tasks and constraint keywords.
+
+  The missing-argument check now skips names no function or task has.
+  That was a 16 s -> 0.5 s fix for assertion-heavy files, and it also
+  made gen and UVM faster. plan.md §6.49 "Done" has the numbers.
 
 0. **§6.30 leftovers** -- done 2026-10-27 but an unnamed generate
    block's `genblk<n>` and a typedef's unpacked dimensions; no upward
