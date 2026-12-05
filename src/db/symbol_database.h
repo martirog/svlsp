@@ -9,6 +9,7 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
+#include <set>
 #include <unordered_set>
 #include <vector>
 
@@ -429,7 +430,8 @@ public:
     void clearDiagnostics(const std::string& source, const std::vector<std::string>& paths);
 
     // Deletes `fileId`'s diagnostics from `source` at (line, col).
-    void deleteDiagnostic(int64_t fileId, int line, int col, const std::string& source);
+    // Whether a row was there to delete.
+    bool deleteDiagnostic(int64_t fileId, int line, int col, const std::string& source);
 
     // Re-anchors `fileId`'s 'library' diagnostics (LibraryResolver's
     // unresolved instantiations) to its current instantiations, once a
@@ -522,6 +524,13 @@ public:
                                                 bool all = false) const;
     // Every unit with stored check inputs, by primary path, sorted by path.
     std::vector<std::string> unitsWithChecks() const;
+    // The names `fileId`'s stored checks are about (plan.md §6.48 S3).
+    void replaceUnitCheckNames(int64_t fileId, const std::set<std::string>& names);
+    // The units whose stored checks are about one of `names`, by path.
+    std::vector<std::string> unitsCheckingNames(const std::unordered_set<std::string>& names) const;
+    // Whether every unit with stored calls/types/imports has its names
+    // (a DB from before v26 doesn't until each unit recompiles).
+    bool unitCheckNamesComplete() const;
     // `fileId`'s stored `kind` data, "" if none.
     std::string unitChecks(int64_t fileId, const std::string& kind) const;
 

@@ -37,11 +37,16 @@ public:
     // Cancels any pending fire for `key` (no-op if none pending).
     void cancel(const std::string& key);
 
+    // Changes the quiet period for keys scheduled from now on (plan.md
+    // §6.12, §6.48 S4); a pending deadline keeps the one it was given.
+    void setDelay(std::chrono::milliseconds delay);
+    std::chrono::milliseconds delay();
+
 private:
     using Clock = std::chrono::steady_clock;
 
     Callback                                 m_onFire;
-    std::chrono::milliseconds                m_delay;
+    std::chrono::milliseconds                m_delay; // guarded by m_mutex
     std::map<std::string, Clock::time_point> m_deadlines;
     std::mutex                               m_mutex;
     std::condition_variable                  m_cv;

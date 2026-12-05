@@ -176,7 +176,8 @@ public:
     // checkTypeRefs' entry point: nullopt if `ref` names a type visible
     // where it is written, else the warning's message.
     std::optional<std::string> typeRefProblem(const std::string& path, const TypeRefRecord& ref,
-                                              TypeRefCache& cache) const;
+                                              TypeRefCache& cache,
+                                              TypeRefCache* typeCache = nullptr) const;
     // resolveReceiverType's entry point.
     std::optional<ReceiverType> receiverTypeOf(const std::vector<ChainSegment>& segs, SrcPos at) const
     {
@@ -1542,13 +1543,24 @@ SymbolRow overrideFamilyRoot(SymbolDatabase& db, const SymbolRow& row)
 
 std::optional<std::string> Resolver::typeRefProblem(const std::string& path,
                                                     const TypeRefRecord& ref,
-                                                    TypeRefCache& cache) const
+                                                    TypeRefCache& cache,
+                                                    TypeRefCache* typeCache) const
 {
+    // `typeCache`, for a name that may be a value: what the type check has
+    // found visible counts too, and a type found here is one for it
+    // (plan.md §6.48 S2) -- each name is looked up once.
+    std::vector<TypeRefCache*> caches{&cache};
+    if (typeCache) caches.push_back(typeCache);
     const SrcPos at{ref.line, ref.column};
     const std::string& name = ref.name;
+    // A name in `#(...)` or a cast may be a value (plan.md §6.48 S2):
+    // anything of that name will do.
+    const KindFilter want = ref.maybeValue ? KindFilter::Any : KindFilter::TypeLike;
+    const std::string what = ref.maybeValue ? "type or parameter" : "type";
 
     if (!ref.qualifier.empty()) {
-        if (cache.qualified.count({ref.qualifier, name})) return std::nullopt;
+        for (auto* c : caches)
+            if (c->qualified.count({ref.qualifier, name})) return std::nullopt;
         std::vector<std::string> segs;
         for (size_t start = 0;;) {
             const size_t sep = ref.qualifier.find("::", start);
@@ -1567,54 +1579,66 @@ std::optional<std::string> Resolver::typeRefProblem(const std::string& path,
                     return std::nullopt; // exists, but we can't follow it
             return "unknown package or class '" + segs[0] + "'";
         }
-        if (auto m = memberInScope(*scope, name, KindFilter::TypeLike);
-            m && kindMatches(*m, KindFilter::TypeLike)) {
+        if (auto m = memberInScope(*scope, name, want); m && kindMatches(*m, want)) {
             cache.qualified.insert({ref.qualifier, name});
+            if (typeCache && kindMatches(*m, KindFilter::TypeLike))
+                typeCache->qualified.insert({ref.qualifier, name});
             return std::nullopt;
         }
-        return "unknown type '" + name + "' in '" + ref.qualifier + "'";
+        return "unknown " + what + " '" + name + "' in '" + ref.qualifier + "'";
     }
 
     if (isBuiltinClass(name)) return std::nullopt;
     const auto chain = scopeChain(path, at);
     // A top-level declaration is keyed by its file.
     auto scopeKey = [&](const std::string& s) { return s.empty() ? "\x1F" + path : s; };
-    if (auto it = cache.declaredIn.find(name); it != cache.declaredIn.end())
-        for (const auto& s : chain)
-            if (it->second.count(scopeKey(s))) return std::nullopt;
     const std::string inner = chain.empty() ? "" : chain.front();
-    if (cache.seen.count({path, inner, name})) return std::nullopt;
+    for (auto* c : caches) {
+        if (auto it = c->declaredIn.find(name); it != c->declaredIn.end())
+            for (const auto& s : chain)
+                if (it->second.count(scopeKey(s))) return std::nullopt;
+        if (c->seen.count({path, inner, name})) return std::nullopt;
+    }
 
     // Any visible declaration will do, not just the innermost: the visible
     // set first (one query), the walk through class members and ancestors
     // only when that has none.
     std::optional<SymbolRow> found;
     for (auto& r : m_db.findSymbolsVisibleAt(path, at, name, &chain))
-        if (kindMatches(r, KindFilter::TypeLike)) {
+        if (kindMatches(r, want)) {
             found = std::move(r);
             break;
         }
-    if (!found) found = lookupBare(path, at, name, KindFilter::TypeLike);
+    if (!found) found = lookupBare(path, at, name, want);
     if (auto r = found) {
-        if (std::find(chain.begin(), chain.end(), r->scope) != chain.end() &&
-            (!r->scope.empty() || r->filePath == path))
-            cache.declaredIn[name].insert(scopeKey(r->scope));
-        else
-            cache.seen.insert({path, inner, name}); // imported, inherited, another file's
+        for (auto* c : caches) {
+            if (c == typeCache && !kindMatches(*r, KindFilter::TypeLike)) continue;
+            if (std::find(chain.begin(), chain.end(), r->scope) != chain.end() &&
+                (!r->scope.empty() || r->filePath == path))
+                c->declaredIn[name].insert(scopeKey(r->scope));
+            else
+                c->seen.insert({path, inner, name}); // imported, inherited, another file's
+        }
         return std::nullopt;
     }
 
     // Not visible: say whether it exists somewhere else.
     std::vector<std::string> where;
+    // Where a value counts: a package's or class's parameter or enum
+    // literal, not another module's signal.
+    auto counts = [&](const SymbolRow& r) {
+        return kindMatches(r, KindFilter::TypeLike) ||
+               (ref.maybeValue && (r.kind == "Parameter" || r.kind == "EnumLiteral"));
+    };
     for (auto& r : m_db.findSymbolsByName(name))
-        if (kindMatches(r, KindFilter::TypeLike)) {
+        if (counts(r)) {
             const std::string s = r.scope.empty() ? "the compilation unit" : displayScope(r.scope);
             if (std::find(where.begin(), where.end(), s) == where.end()) where.push_back(s);
         }
-    if (where.empty()) return "unknown type '" + name + "'";
+    if (where.empty()) return "unknown " + what + " '" + name + "'";
     std::string list;
     for (const auto& s : where) list += (list.empty() ? "" : ", ") + s;
-    return "type '" + name + "' is not visible here (declared in " + list +
+    return what + " '" + name + "' is not visible here (declared in " + list +
            "; missing import?)";
 }
 
@@ -1627,7 +1651,9 @@ std::vector<std::optional<std::string>> checkTypeRefs(
     const std::string noText;
     Resolver resolver(db, path, noText);
     resolver.cacheScopes();
-    TypeRefCache cache;
+    // Apart for the names that may be values (plan.md §6.48 S2): a value
+    // found visible says nothing about a type of that name.
+    TypeRefCache cache, valueCache;
     // Each text's line starts, so testing a name's position doesn't rescan
     // the file from its start.
     std::unordered_map<std::string, std::vector<size_t>> lineStarts;
@@ -1653,7 +1679,9 @@ std::vector<std::optional<std::string>> checkTypeRefs(
         const std::string& file = refs[i].file.empty() ? path : refs[i].file;
         if (auto t = texts.find(file); t != texts.end() && !writtenAt(t->second, file, refs[i]))
             continue;
-        problems[i] = resolver.typeRefProblem(file, refs[i], cache);
+        problems[i] = refs[i].maybeValue
+                          ? resolver.typeRefProblem(file, refs[i], valueCache, &cache)
+                          : resolver.typeRefProblem(file, refs[i], cache);
     }
     return problems;
 }

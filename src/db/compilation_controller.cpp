@@ -10,6 +10,7 @@
 #include <functional>
 #include <optional>
 #include <ostream>
+#include <set>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -109,9 +110,12 @@ std::vector<ParseError> checkMissingArguments(
         for (size_t i = 0; i < ports.size(); ++i) {
             if (paramSupplied(i, call.args, ports[i].name)) continue;
             if (portHasDefault(ports[i].detail)) continue;
-            diags.push_back({call.line, call.column,
+            // Over the callee's name (plan.md §6.48 S1), where the call is
+            // resolved and what the user reads.
+            diags.push_back({call.nameLine, call.nameColumn,
                 "missing required argument '" + ports[i].name + "' in call to '" +
-                call.calleeName + "'"});
+                call.calleeName + "'", {}, 1,
+                call.nameColumn + static_cast<int>(call.calleeName.size())});
         }
     }
     return diags;
@@ -310,7 +314,8 @@ std::string serializeTypeRefs(const std::vector<TypeRefRecord>& refs)
     std::string out;
     for (const auto& r : refs)
         out += r.name + '\x1f' + r.qualifier + '\x1f' + std::to_string(r.line) + '\x1f' +
-               std::to_string(r.column) + '\x1f' + r.file + '\n';
+               std::to_string(r.column) + '\x1f' + r.file + '\x1f' + (r.maybeValue ? "1" : "0") +
+               '\n';
     return out;
 }
 
@@ -320,7 +325,8 @@ std::vector<TypeRefRecord> parseTypeRefs(const std::string& data)
     for (const auto& line : splitOn(data, '\n')) {
         const auto f = splitOn(line, '\x1f');
         if (f.size() < 5) continue;
-        refs.push_back({f[0], f[1], toInt(f[2]), toInt(f[3]), f[4]});
+        // A sixth field since plan.md §6.48 S2; an older row reads false.
+        refs.push_back({f[0], f[1], toInt(f[2]), toInt(f[3]), f[4], f.size() > 5 && f[5] == "1"});
     }
     return refs;
 }
@@ -384,6 +390,84 @@ std::optional<ParseError> importProblem(const SymbolDatabase& sdb, const ImportR
 }
 
 std::string importSubject(const ImportRecord& imp) { return imp.pkgName + "::" + imp.item; }
+
+// A 'reference' row's subject: the name as written, `q::T` or `T`, and a
+// trailing `?` when it may be a value (plan.md §6.48 S2), so a refresh
+// re-checks it the same way.
+std::string typeRefSubject(const TypeRefRecord& ref)
+{
+    return (ref.qualifier.empty() ? ref.name : ref.qualifier + "::" + ref.name) +
+           (ref.maybeValue ? "?" : "");
+}
+
+// The reference a subject stands for, at `line`/`col` of `file`.
+TypeRefRecord typeRefOfSubject(std::string subject, int line, int col, const std::string& file)
+{
+    const bool maybeValue = !subject.empty() && subject.back() == '?';
+    if (maybeValue) subject.pop_back();
+    const size_t sep = subject.rfind("::");
+    return {sep == std::string::npos ? subject : subject.substr(sep + 2),
+            sep == std::string::npos ? "" : subject.substr(0, sep), line, col, file, maybeValue};
+}
+
+std::string scopeTail(const std::string& scope)
+{
+    const auto sep = scope.rfind("::");
+    return sep == std::string::npos ? scope : scope.substr(sep + 2);
+}
+
+// Whether another unit's check can reach declaration `d` by its own name
+// (plan.md §6.48 S3): what is declared at package or compilation-unit
+// level -- a type, a function or task, a parameter, an enum literal, a
+// variable (an import's item, a call, a `#(N)`). A class's members aren't:
+// one is named through the class (`C::T`, and a reference whose qualifier
+// names a changed name is re-checked too), or through a handle as `body`,
+// `new`, `type_id`, `T` -- names every class has; re-checking those at each
+// edit cost 1.5 s on `gen`. A module's signal or a body's local isn't
+// either.
+bool othersCanUse(const SymbolDatabase::Declaration& d,
+                  const std::unordered_set<std::string>& packages)
+{
+    return d.scope.empty() || packages.count(d.scope) > 0;
+}
+
+} // namespace
+
+// What a live commit changed for other units (plan.md §6.48 S3): each
+// declaration others can use that went, and the function of a port added
+// or removed. Added names need no re-check: they clear warnings at the
+// commit (refreshTypeRefDiagnostics, refreshImportDiagnostics).
+CompilationController::RecheckNames CompilationController::liveChangedNames(
+    const std::vector<SymbolDatabase::Declaration>& before,
+    const std::vector<SymbolDatabase::Declaration>& after)
+{
+    std::vector<SymbolDatabase::Declaration> added, removed;
+    std::set_difference(after.begin(), after.end(), before.begin(), before.end(),
+                        std::back_inserter(added));
+    std::set_difference(before.begin(), before.end(), after.begin(), after.end(),
+                        std::back_inserter(removed));
+    std::unordered_set<std::string> packages;
+    for (const auto* set : {&before, &after})
+        for (const auto& d : *set)
+            if (d.kind == "Package") packages.insert(d.name);
+    RecheckNames names;
+    // A port's function is the scope it is in; a package-level one's
+    // scope is `pkg::f` or `f`.
+    auto portOfReachable = [&](const SymbolDatabase::Declaration& d) {
+        if (d.kind != "Port" || d.scope.empty()) return false;
+        const auto sep = d.scope.rfind("::");
+        return sep == std::string::npos || packages.count(d.scope.substr(0, sep)) > 0;
+    };
+    for (const auto& d : removed) {
+        if (portOfReachable(d)) names.changed.insert(scopeTail(d.scope));
+        else if (d.kind != "Port" && othersCanUse(d, packages)) names.changed.insert(d.name);
+    }
+    for (const auto& d : added)
+        if (portOfReachable(d)) names.changed.insert(scopeTail(d.scope));
+    return names;
+}
+
+namespace {
 
 // `resolved[i]`: whether calls[i]'s callee resolved when it was last
 // checked (a 10th field, "1" or "0").
@@ -865,6 +949,23 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
     std::unordered_map<std::string, std::vector<MacroRecord>> macrosByFile;
     for (const auto& mac : preprocessed.macros) macrosByFile[mac.file].push_back(mac);
 
+    // What the unit declared before this commit, when another unit's checks
+    // may depend on it (plan.md §6.48 S3): a name that goes re-checks them
+    // now, not at their next compile. A load re-checks once at its end.
+    std::optional<std::vector<SymbolDatabase::Declaration>> declaredBefore;
+    const auto liveStart = std::chrono::steady_clock::now();
+    double liveMs = 0;
+    if (deferRefresh) m_unitDeclarations.erase(path); // a load's: stale from here
+    if (!deferRefresh && m_typeChecker) {
+        // The last live commit's set, kept, saves a query (plan.md §6.48 S3).
+        if (auto it = m_unitDeclarations.find(path); it != m_unitDeclarations.end())
+            declaredBefore = std::move(it->second);
+        else
+            declaredBefore = m_sdb.declarationsOfUnit(path);
+        liveMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                           liveStart).count();
+    }
+
     // Persist primary file.
     int64_t fid = m_sdb.upsertFile(path, hash);
     m_sdb.replaceSymbols(fid,        recsByFile[""]  );
@@ -990,6 +1091,29 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
                             parsed.checkTypes ? serializeTypeRefs(walked.typeRefs) : "");
     m_sdb.replaceUnitChecks(fid, "imports",
                             parsed.checkTypes ? serializeImports(walked.imports) : "");
+    {
+        // What they are about, so a live commit finds them by name (plan.md
+        // §6.48 S3).
+        std::set<std::string> names;
+        for (const auto& c : walked.calls) names.insert(c.calleeName);
+        if (parsed.checkTypes) {
+            for (const auto& r : walked.typeRefs) {
+                names.insert(r.name);
+                for (size_t start = 0; !r.qualifier.empty();) {
+                    const size_t sep = r.qualifier.find("::", start);
+                    names.insert(r.qualifier.substr(
+                        start, sep == std::string::npos ? std::string::npos : sep - start));
+                    if (sep == std::string::npos) break;
+                    start = sep + 2;
+                }
+            }
+            for (const auto& i : walked.imports) {
+                names.insert(i.pkgName);
+                names.insert(i.item);
+            }
+        }
+        m_sdb.replaceUnitCheckNames(fid, names);
+    }
 
     // Always persisted (plan.md §6.4), independent of whether a caller asked
     // for `includedFiles` -- this is what lets a *different* file's own
@@ -1088,6 +1212,40 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
         parsed.checkTypes ? runImportCheck(fid, walked.imports, unitFiles)
                           : std::vector<ParseError>{};
     if (!deferRefresh) refreshImportDiagnostics(fid, allIncluded, refreshedFiles, declared);
+    if (declaredBefore) {
+        const auto afterStart = std::chrono::steady_clock::now();
+        auto declaredAfter = m_sdb.declarationsOfUnit(path);
+        const RecheckNames names = liveChangedNames(*declaredBefore, declaredAfter);
+        m_unitDeclarations[path] = std::move(declaredAfter);
+        liveMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                            afterStart).count();
+        if (m_log)
+            *m_log << "[live]     " << path << ": " << declaredBefore->size() << " declarations, "
+                   << names.changed.size() << " changed";
+        if (m_log) {
+            size_t shown = 0;
+            for (const auto& n : names.changed)
+                if (shown++ < 5) *m_log << (shown == 1 ? " (" : ", ") << n;
+            if (shown) *m_log << (shown > 5 ? ", ...)" : ")");
+            *m_log << ", " << liveMs << " ms\n";
+        }
+        std::vector<std::string> otherUnits;
+        if (!names.changed.empty())
+            // By the name index; an upgraded DB not yet indexed reads them all.
+            for (auto& u : m_sdb.unitCheckNamesComplete()
+                               ? m_sdb.unitsCheckingNames(names.changed)
+                               : m_sdb.unitsWithChecks())
+                if (u != path) otherUnits.push_back(std::move(u));
+        if (!otherUnits.empty()) {
+            std::vector<std::string> touched;
+            recheckUnits(otherUnits, names, &touched);
+            if (refreshedFiles)
+                for (auto& f : touched)
+                    if (std::find(refreshedFiles->begin(), refreshedFiles->end(), f) ==
+                        refreshedFiles->end())
+                        refreshedFiles->push_back(std::move(f));
+        }
+    }
 
     // Each file's identity as this compile read it (plan.md §6.34 S1), last:
     // the steps above may add rows for these files. An included file's rows
@@ -1180,8 +1338,7 @@ std::vector<ParseError> CompilationController::runTypeCheck(
         const auto diag = typeRefDiagnostic(refs[i], path, *problems[i], regions);
         if (!diag) continue;
         warningsByFile[refs[i].file].push_back(*diag);
-        subjectsByFile[refs[i].file].push_back(
-            refs[i].qualifier.empty() ? refs[i].name : refs[i].qualifier + "::" + refs[i].name);
+        subjectsByFile[refs[i].file].push_back(typeRefSubject(refs[i]));
     }
 
     m_sdb.clearDiagnostics("reference", unitFiles);
@@ -1277,7 +1434,8 @@ void CompilationController::refreshImportDiagnostics(int64_t fid,
 std::vector<ParseError> CompilationController::runCallCheck(
     const std::string& path, int64_t fid, const std::string& text,
     const std::vector<CallRecord>& calls, const std::vector<std::string>& unitFiles,
-    std::vector<bool>& resolved, const std::vector<size_t>* only)
+    std::vector<bool>& resolved, const std::vector<size_t>* only,
+    std::vector<std::string>* changedFiles)
 {
     resolved.resize(calls.size(), false);
     if (!only) m_sdb.clearDiagnostics("call", unitFiles);
@@ -1293,15 +1451,25 @@ std::vector<ParseError> CompilationController::runCallCheck(
         if (!filePath.empty() && !(incText = readFile(filePath))) continue;
         const int64_t fileId = filePath.empty() ? fid : knownFileId(m_sdb, filePath);
         std::vector<CallRecord> fileCalls;
+        size_t deleted = 0;
         for (size_t i : indices) {
             fileCalls.push_back(calls[i]);
-            if (only) m_sdb.deleteDiagnostic(fileId, calls[i].line, calls[i].column, "call");
+            if (only && m_sdb.deleteDiagnostic(fileId, calls[i].nameLine, calls[i].nameColumn,
+                                               "call"))
+                deleted += static_cast<size_t>(m_sdb.database().changes());
         }
         const auto callees = m_calleeResolver(m_sdb, filePath.empty() ? path : filePath,
                                               filePath.empty() ? text : *incText, fileCalls);
         for (size_t k = 0; k < indices.size() && k < callees.size(); ++k)
             resolved[indices[k]] = callees[k].has_value();
         auto diags = checkMissingArguments(m_sdb, fileCalls, callees);
+        // As many rows as before: the same ones (plan.md §6.48 S3 republishes
+        // only what changed).
+        if (changedFiles && diags.size() != deleted) {
+            const std::string f = filePath.empty() ? path : filePath;
+            if (std::find(changedFiles->begin(), changedFiles->end(), f) == changedFiles->end())
+                changedFiles->push_back(f);
+        }
         if (diags.empty()) continue;
         m_sdb.appendDiagnostics(fileId, diags, "call");
         if (filePath.empty()) primaryDiags = std::move(diags);
@@ -1310,10 +1478,16 @@ std::vector<ParseError> CompilationController::runCallCheck(
 }
 
 void CompilationController::recheckUnits(const std::vector<std::string>& units,
-                                         const RecheckNames& names)
+                                         const RecheckNames& names,
+                                         std::vector<std::string>* touchedFiles)
 {
     const auto start = std::chrono::steady_clock::now();
     size_t calls = 0, refs = 0, imports = 0;
+    auto touch = [&](const std::string& file) {
+        if (touchedFiles &&
+            std::find(touchedFiles->begin(), touchedFiles->end(), file) == touchedFiles->end())
+            touchedFiles->push_back(file);
+    };
     for (const auto& unit : units) {
         const int64_t fid = m_sdb.fileIdFor(unit);
         if (fid < 0) continue;
@@ -1331,10 +1505,25 @@ void CompilationController::recheckUnits(const std::vector<std::string>& units,
         // Type references: one whose name changed. A declaration added
         // clears warnings at the commit that adds it, or for a load's
         // commits in refreshDeferred (refreshTypeRefDiagnostics).
+        // Or one whose qualifier names a changed name (`C::T` when C goes,
+        // plan.md §6.48 S3).
+        auto qualifierChanged = [&](const std::string& q) {
+            for (size_t start = 0; !q.empty();) {
+                const size_t sep = q.find("::", start);
+                if (namesOneOf(names.changed, q.substr(start, sep == std::string::npos
+                                                                  ? std::string::npos
+                                                                  : sep - start)))
+                    return true;
+                if (sep == std::string::npos) return false;
+                start = sep + 2;
+            }
+            return false;
+        };
         std::vector<TypeRefRecord> unitRefs;
         if (const std::string types = m_sdb.unitChecks(fid, "types"); !types.empty())
             for (auto& r : parseTypeRefs(types))
-                if (namesOneOf(names.changed, r.name)) unitRefs.push_back(std::move(r));
+                if (namesOneOf(names.changed, r.name) || qualifierChanged(r.qualifier))
+                    unitRefs.push_back(std::move(r));
         // Imports (plan.md §6.37): one whose package or name changed or
         // was added. Their rows are replaced here, from the stored records.
         if (m_typeChecker) {
@@ -1347,10 +1536,11 @@ void CompilationController::recheckUnits(const std::vector<std::string>& units,
                 };
                 if (!touched(imp.pkgName) && !touched(imp.item)) continue;
                 const int64_t fileId = imp.file.empty() ? fid : knownFileId(m_sdb, imp.file);
-                m_sdb.deleteDiagnostic(fileId, imp.line, imp.column, "import");
-                m_sdb.deleteDiagnostic(fileId, imp.line, imp.pkgColumn, "import");
-                if (const auto diag = importDiagnostic(imp, regions))
-                    m_sdb.appendDiagnostics(fileId, {*diag}, "import", importSubject(imp));
+                bool had = m_sdb.deleteDiagnostic(fileId, imp.line, imp.column, "import");
+                had = m_sdb.deleteDiagnostic(fileId, imp.line, imp.pkgColumn, "import") || had;
+                const auto diag = importDiagnostic(imp, regions);
+                if (diag) m_sdb.appendDiagnostics(fileId, {*diag}, "import", importSubject(imp));
+                if (had != diag.has_value()) touch(imp.file.empty() ? unit : imp.file);
                 ++imports;
             }
         }
@@ -1361,7 +1551,8 @@ void CompilationController::recheckUnits(const std::vector<std::string>& units,
         std::vector<std::string> unitFiles{unit};
         for (auto& f : m_sdb.includedFilesOf(unit)) unitFiles.push_back(std::move(f));
         if (!callIdx.empty()) {
-            runCallCheck(unit, fid, *text, unitCalls, unitFiles, resolved, &callIdx);
+            runCallCheck(unit, fid, *text, unitCalls, unitFiles, resolved, &callIdx,
+                         touchedFiles);
             m_sdb.replaceUnitChecks(fid, "calls", serializeCalls(unitCalls, resolved));
             calls += callIdx.size();
         }
@@ -1375,13 +1566,13 @@ void CompilationController::recheckUnits(const std::vector<std::string>& units,
             for (size_t i = 0; i < unitRefs.size() && i < problems.size(); ++i) {
                 const auto& ref = unitRefs[i];
                 const int64_t fileId = ref.file.empty() ? fid : knownFileId(m_sdb, ref.file);
-                m_sdb.deleteDiagnostic(fileId, ref.line, ref.column, "reference");
-                if (!problems[i]) continue;
-                const auto diag = typeRefDiagnostic(ref, unit, *problems[i], regions);
+                const bool had = m_sdb.deleteDiagnostic(fileId, ref.line, ref.column, "reference");
+                const auto diag = problems[i]
+                                      ? typeRefDiagnostic(ref, unit, *problems[i], regions)
+                                      : std::nullopt;
+                if (had != diag.has_value()) touch(ref.file.empty() ? unit : ref.file);
                 if (!diag) continue;
-                m_sdb.appendDiagnostics(fileId, {*diag}, "reference",
-                                        ref.qualifier.empty() ? ref.name
-                                                              : ref.qualifier + "::" + ref.name);
+                m_sdb.appendDiagnostics(fileId, {*diag}, "reference", typeRefSubject(ref));
             }
             refs += unitRefs.size();
         }
@@ -1421,9 +1612,7 @@ void CompilationController::refreshTypeRefDiagnostics(int64_t fid,
             continue;
         // The type's own name (`p::T` names T; a package now declared
         // declares T with it).
-        const size_t sep = row.subject.rfind("::");
-        if (!declared.covers(sep == std::string::npos ? row.subject : row.subject.substr(sep + 2)))
-            continue;
+        if (!declared.covers(typeRefOfSubject(row.subject, 0, 0, "").name)) continue;
         rows.push_back(std::move(row));
     }
     for (size_t begin = 0; begin < rows.size();) {
@@ -1431,10 +1620,7 @@ void CompilationController::refreshTypeRefDiagnostics(int64_t fid,
         std::vector<TypeRefRecord> refs;
         for (; end < rows.size() && rows[end].fileId == rows[begin].fileId; ++end) {
             const auto& row = rows[end];
-            const size_t sep = row.subject.rfind("::");
-            refs.push_back({sep == std::string::npos ? row.subject : row.subject.substr(sep + 2),
-                            sep == std::string::npos ? "" : row.subject.substr(0, sep), row.line,
-                            row.col, row.filePath});
+            refs.push_back(typeRefOfSubject(row.subject, row.line, row.col, row.filePath));
         }
         const auto problems = m_typeChecker(m_sdb, rows[begin].filePath, {}, refs);
         bool cleared = false;
@@ -1484,8 +1670,9 @@ std::optional<ParseError> CompilationController::typeRefDiagnostic(
     const TypeRefRecord& ref, const std::string& unitPath, const std::string& message,
     std::optional<std::vector<ProtectedRegionRow>>& regions) const
 {
-    ParseError diag{ref.line, ref.column, message};
-    diag.severity = 2;
+    // Over the type's own name (plan.md §6.48 S1).
+    ParseError diag{ref.line, ref.column, message, {}, 2,
+                    ref.column + static_cast<int>(ref.name.size())};
     if (!regions) regions = m_sdb.protectedRegions();
     if (const auto region = m_sdb.protectedRegionReaching(
             *regions, ProtectedReach::Type, ref.file.empty() ? unitPath : ref.file,

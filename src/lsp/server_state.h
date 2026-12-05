@@ -73,6 +73,11 @@ public:
     // wait. 1000 unless present and a non-negative number.
     int saveWaitTimeoutMs() const { return m_saveWaitTimeoutMs; }
 
+    // `initializationOptions.svlsp.debounceMs` (plan.md §6.12, §6.48 S4):
+    // the quiet period after a change before its compile, in ms. 300
+    // unless present and a number in 1..10000.
+    int debounceMs() const { return m_debounceMs; }
+
     // The client's `textDocument.completion.completionItem.
     // labelDetailsSupport` (plan.md §6.46 S3): a function's arguments go in
     // the item's labelDetails, else in its detail.
@@ -99,6 +104,7 @@ private:
     bool               m_docCommentsEnabled{true};
     bool               m_protectedNotesEnabled{true};
     int                m_saveWaitTimeoutMs{1000};
+    int                m_debounceMs{300};
     bool               m_workDoneProgress{false};
     bool               m_labelDetails{false};
     std::string        m_databasePath;
@@ -113,4 +119,8 @@ private:
                                            std::string_view key);
     // `initializationOptions.svlsp.<key>` when present and a boolean, else true.
     static bool extractBoolOption(const lsp::InitializeParams& params, std::string_view key);
+    // `initializationOptions.svlsp.<key>` when present and a number in
+    // [lo, hi], else `fallback`.
+    static int extractIntOption(const lsp::InitializeParams& params, std::string_view key,
+                                int lo, int hi, int fallback);
 };

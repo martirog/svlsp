@@ -4,7 +4,7 @@ namespace db {
 
 // Current schema version.  Increment and add a migration in Database::initSchema
 // whenever the schema changes.
-inline constexpr int SCHEMA_VERSION = 25;
+inline constexpr int SCHEMA_VERSION = 26;
 
 // DDL executed on a fresh (version-0) database — always reflects the latest schema.
 inline constexpr const char* SCHEMA_DDL = R"sql(
@@ -199,6 +199,17 @@ CREATE TABLE unit_checks (
     data    TEXT    NOT NULL,
     PRIMARY KEY (file_id, kind)
 );
+
+-- The names a unit's stored checks are about (plan.md §6.48 S3, schema
+-- v26): each callee, each type reference's name and qualifier segments,
+-- each import's package and item. A live commit whose declarations lose a
+-- name re-checks only the units listed under it.
+CREATE TABLE unit_check_names (
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    name    TEXT    NOT NULL,
+    PRIMARY KEY (name, file_id)
+);
+CREATE INDEX idx_unit_check_names_file ON unit_check_names(file_id);
 
 -- What each unit read of the macros the files before it left (plan.md
 -- §6.43, schema v23): a name it looked up before defining or undefining
@@ -409,6 +420,19 @@ CREATE VIEW IF NOT EXISTS v_diagnostics AS
 SELECT f.path AS file, d.line AS line, d.col AS col, d.end_col AS end_col,
        d.severity AS severity, d.message AS message, d.source AS source
 FROM diagnostics d JOIN files f ON f.id = d.file_id;
+)sql";
+
+// SQL applied when migrating an existing v25 database to v26: the names
+// each unit's checks are about (plan.md §6.48 S3). Empty until each unit
+// recompiles (a new svlsp build resets every file anyway).
+inline constexpr const char* MIGRATION_V25_TO_V26 = R"sql(
+CREATE TABLE IF NOT EXISTS unit_check_names (
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    name    TEXT    NOT NULL,
+    PRIMARY KEY (name, file_id)
+);
+CREATE INDEX IF NOT EXISTS idx_unit_check_names_file ON unit_check_names(file_id);
+UPDATE schema_version SET version = 26;
 )sql";
 
 // SQL applied when migrating an existing v24 database to v25: class type

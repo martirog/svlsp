@@ -21,14 +21,8 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
     m_fuzzyCompletionEnabled = extractBoolOption(params, "fuzzyCompletion");
     m_docCommentsEnabled     = extractBoolOption(params, "docComments");
     m_protectedNotesEnabled  = extractBoolOption(params, "protectedNotes");
-    m_saveWaitTimeoutMs      = 1000;
-    if (params.initializationOptions && params.initializationOptions->isObject()) {
-        const auto* svlsp = params.initializationOptions->object().find("svlsp");
-        const auto* ms = svlsp && svlsp->isObject() ? svlsp->object().find("saveWaitTimeoutMs")
-                                                    : nullptr;
-        if (ms && ms->isNumber() && ms->number() >= 0 && ms->number() <= 3600000)
-            m_saveWaitTimeoutMs = static_cast<int>(ms->number());
-    }
+    m_saveWaitTimeoutMs      = extractIntOption(params, "saveWaitTimeoutMs", 0, 3600000, 1000);
+    m_debounceMs             = extractIntOption(params, "debounceMs", 1, 10000, 300);
     {
         const auto& td = params.capabilities.textDocument;
         m_labelDetails = td && td->completion && td->completion->completionItem &&
@@ -155,4 +149,16 @@ void ServerState::requireActive(const char* method) const
     if (phase == Phase::Shutdown || phase == Phase::Inactive)
         throw lsp::RequestError(lsp::MessageError::InvalidRequest,
                                 std::string(method) + ": server is shut down");
+}
+
+int ServerState::extractIntOption(const lsp::InitializeParams& params, std::string_view key,
+                                  int lo, int hi, int fallback)
+{
+    if (!params.initializationOptions || !params.initializationOptions->isObject())
+        return fallback;
+    const auto* svlsp = params.initializationOptions->object().find("svlsp");
+    if (!svlsp || !svlsp->isObject()) return fallback;
+    const auto* v = svlsp->object().find(std::string{key});
+    if (!v || !v->isNumber() || v->number() < lo || v->number() > hi) return fallback;
+    return static_cast<int>(v->number());
 }

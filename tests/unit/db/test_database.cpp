@@ -14,14 +14,14 @@ TEST_CASE("open in-memory database succeeds", "[db][database]") {
 TEST_CASE("initSchema creates tables and sets current version", "[db][database]") {
     Database db(":memory:");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
 }
 
 TEST_CASE("initSchema is idempotent", "[db][database]") {
     Database db(":memory:");
     db.initSchema();
     CHECK_NOTHROW(db.initSchema());
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
 }
 
 TEST_CASE("schemaVersion returns 0 on fresh database", "[db][database]") {
@@ -157,7 +157,7 @@ TEST_CASE("migration to v9 adds the macros table (plan.md §6.29 part A)", "[db]
     // Reshape into a v8 database: no macros table.
     db.execute("DROP TABLE macros; UPDATE schema_version SET version = 8;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     auto chk = db.prepare("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='macros'");
     REQUIRE(chk.step());
     CHECK(chk.columnInt(0) == 1);
@@ -173,7 +173,7 @@ TEST_CASE("migration to v10 adds macros.body", "[db][database]") {
                " is_function_like INTEGER NOT NULL DEFAULT 0, params TEXT NOT NULL DEFAULT '');"
                "UPDATE schema_version SET version = 9;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     CHECK_NOTHROW(db.prepare("SELECT body FROM macros"));
 }
 
@@ -188,7 +188,7 @@ TEST_CASE("migration to v11 adds symbol_docs and macros.doc (plan.md §6.31)", "
                " body TEXT NOT NULL DEFAULT '');"
                "UPDATE schema_version SET version = 10;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     CHECK_NOTHROW(db.prepare("SELECT doc FROM macros"));
     CHECK_NOTHROW(db.prepare("SELECT file_id, line, col, doc FROM symbol_docs"));
 }
@@ -203,7 +203,7 @@ TEST_CASE("migration to v12 adds diagnostics.source and .subject", "[db][databas
                " message TEXT NOT NULL);"
                "UPDATE schema_version SET version = 11;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     CHECK_NOTHROW(db.prepare("SELECT source, subject FROM diagnostics"));
 }
 
@@ -215,7 +215,7 @@ TEST_CASE("migration to v13 adds symbols.access", "[db][database]") {
                "ALTER TABLE symbols DROP COLUMN access;"
                "UPDATE schema_version SET version = 12;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     CHECK_NOTHROW(db.prepare("SELECT access FROM symbols"));
 }
 
@@ -227,7 +227,7 @@ TEST_CASE("migration to v14 adds imports.scope", "[db][database]") {
                "ALTER TABLE imports DROP COLUMN scope;"
                "UPDATE schema_version SET version = 13;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     CHECK_NOTHROW(db.prepare("SELECT scope FROM imports"));
 }
 
@@ -239,7 +239,7 @@ TEST_CASE("migration to v15 adds symbols.end_col", "[db][database]") {
                "ALTER TABLE symbols DROP COLUMN end_col;"
                "UPDATE schema_version SET version = 14;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     CHECK_NOTHROW(db.prepare("SELECT end_col FROM symbols"));
 }
 
@@ -252,7 +252,7 @@ TEST_CASE("migration to v16 adds include_sites and diagnostics.severity", "[db][
                "ALTER TABLE diagnostics DROP COLUMN severity;"
                "UPDATE schema_version SET version = 15;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     CHECK_NOTHROW(db.prepare("SELECT primary_file_id, included_file_id, includer_file_id, "
                              "line, scope FROM include_sites"));
     CHECK_NOTHROW(db.prepare("SELECT severity FROM diagnostics"));
@@ -272,7 +272,7 @@ TEST_CASE("migration to v17 adds the files' identity columns (plan.md §6.34 S1)
                "DROP TABLE include_directives;"
                "UPDATE schema_version SET version = 16;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     auto row = db.prepare("SELECT size, mtime_ns, stat_ns, inputs_fp FROM files");
     REQUIRE(row.step());
     CHECK(row.columnInt(0) == -1); // unknown: the next check reads the file
@@ -288,7 +288,7 @@ TEST_CASE("a development v16 database without include_sites gets it", "[db][data
     db.initSchema();
     db.execute("DROP TABLE include_sites;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     CHECK_NOTHROW(db.prepare("SELECT scope FROM include_sites"));
 }
 
@@ -299,7 +299,7 @@ TEST_CASE("migration to v18 adds projects, units and stored checks (plan.md §6.
     db.execute("DROP TABLE project_info; DROP TABLE project_units; DROP TABLE unit_checks;"
                "UPDATE schema_version SET version = 17;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     CHECK_NOTHROW(db.prepare("SELECT config_path, config_fp, svlsp_version FROM project_info"));
     CHECK_NOTHROW(db.prepare("SELECT config_path, file_id, origin FROM project_units"));
     CHECK_NOTHROW(db.prepare("SELECT file_id, kind, data FROM unit_checks"));
@@ -315,7 +315,7 @@ TEST_CASE("migration to v19 adds the diagnostics' end column (plan.md §6.35 P2)
                "ALTER TABLE diagnostics DROP COLUMN end_col;"
                "UPDATE schema_version SET version = 18;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     auto row = db.prepare("SELECT end_col FROM diagnostics");
     REQUIRE(row.step());
     CHECK(row.columnInt(0) == 0); // a one-character range, as before
@@ -331,7 +331,7 @@ TEST_CASE("migration to v20 adds instantiations.conditional (plan.md §6.39 S3)"
                "ALTER TABLE instantiations DROP COLUMN conditional;"
                "UPDATE schema_version SET version = 19;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     auto row = db.prepare("SELECT conditional FROM instantiations");
     REQUIRE(row.step());
     CHECK(row.columnInt(0) == 0); // not known to be in a branch: an Error, as before
@@ -342,7 +342,7 @@ TEST_CASE("migration to v21 adds protected_regions (plan.md §6.41)", "[db][data
     db.initSchema();
     db.execute("DROP TABLE protected_regions; UPDATE schema_version SET version = 20;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     db.execute("INSERT INTO files (path, content_hash) VALUES ('/a.sv', 'h');"
                "INSERT INTO protected_regions (file_id, line, end_line, scope) "
                "VALUES (1, 3, 9, 'p');");
@@ -378,7 +378,7 @@ TEST_CASE("migration to v22 creates the external views (plan.md §6.20)",
     db.execute(std::string(db::VIEWS_DROP) + "UPDATE schema_version SET version = 21;");
     REQUIRE(viewCount(db) == 0);
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     CHECK(viewCount(db) == 7);
 }
 
@@ -394,7 +394,7 @@ TEST_CASE("a migration that changes a column a view reads still succeeds (plan.m
     db.execute(std::string(db::VIEWS_DROP) +
                "ALTER TABLE symbols DROP COLUMN access; UPDATE schema_version SET version = 12;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     CHECK(viewCount(db) == 7);
     CHECK_NOTHROW(db.prepare("SELECT access FROM v_class_members"));
 }
@@ -405,8 +405,20 @@ TEST_CASE("migration to v23 adds macro_reads (plan.md §6.43)", "[db][database][
     db.execute(std::string(db::VIEWS_DROP) +
                "DROP TABLE macro_reads; UPDATE schema_version SET version = 22;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     CHECK_NOTHROW(db.prepare("SELECT file_id, name, seen FROM macro_reads"));
+    CHECK(viewCount(db) == 7);
+}
+
+TEST_CASE("migration to v26 adds unit_check_names (plan.md §6.48 S3)",
+          "[db][database][s48]") {
+    Database db(":memory:");
+    db.initSchema();
+    db.execute(std::string(db::VIEWS_DROP) +
+               "DROP TABLE unit_check_names; UPDATE schema_version SET version = 25;");
+    db.initSchema();
+    CHECK(db.schemaVersion() == 26);
+    CHECK_NOTHROW(db.prepare("SELECT file_id, name FROM unit_check_names"));
     CHECK(viewCount(db) == 7);
 }
 
@@ -418,7 +430,7 @@ TEST_CASE("migration to v25 adds symbols.type_params and type_args (plan.md §6.
                "ALTER TABLE symbols DROP COLUMN type_params; "
                "ALTER TABLE symbols DROP COLUMN type_args; UPDATE schema_version SET version = 24;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     CHECK_NOTHROW(db.prepare("SELECT type_params, type_args FROM symbols"));
     CHECK(viewCount(db) == 7);
 }
@@ -431,7 +443,7 @@ TEST_CASE("migration to v24 adds symbols.is_static and v_class_members.is_static
     db.execute(std::string(db::VIEWS_DROP) +
                "ALTER TABLE symbols DROP COLUMN is_static; UPDATE schema_version SET version = 23;");
     db.initSchema();
-    CHECK(db.schemaVersion() == 25);
+    CHECK(db.schemaVersion() == 26);
     CHECK_NOTHROW(db.prepare("SELECT is_static FROM symbols"));
     CHECK_NOTHROW(db.prepare("SELECT is_static FROM v_class_members"));
     CHECK(viewCount(db) == 7);

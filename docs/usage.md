@@ -24,7 +24,8 @@ implemented. Editor setup for Vim and Neovim is under "Editor setup" below.
       "protectedNotes": false,
       "projectConfig": "/path/to/.svlsp.json",
       "database": "/path/to/project.db",
-      "saveWaitTimeoutMs": 1000
+      "saveWaitTimeoutMs": 1000,
+      "debounceMs": 300
     }
   }
 }
@@ -46,6 +47,19 @@ one) via `:initialization-options` when registering the client:
   :server-id       'svlsp
   :initialization-options
   (lambda () (list :svlsp (list :fuzzyCompletion :json-false)))))
+```
+
+### The pause before a recompile (`debounceMs`)
+
+While you type, `svlsp` waits for a pause before it recompiles the file
+and republishes its diagnostics: each change restarts the wait, so a burst
+of keystrokes costs one compile. `debounceMs` is that pause, in
+milliseconds (default 300; 1 to 10000, anything else means the default).
+Raise it for very large files whose compile is slower than your typing; a
+save always compiles at once, whatever the value.
+
+```json
+{ "initializationOptions": { "svlsp": { "debounceMs": 800 } } }
 ```
 
 ### Requests after a save (`saveWaitTimeoutMs`)

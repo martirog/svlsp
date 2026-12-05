@@ -38,6 +38,18 @@ void ChangeDebouncer::cancel(const std::string& key)
     m_cv.notify_all();
 }
 
+void ChangeDebouncer::setDelay(std::chrono::milliseconds delay)
+{
+    std::lock_guard lock{m_mutex};
+    m_delay = delay;
+}
+
+std::chrono::milliseconds ChangeDebouncer::delay()
+{
+    std::lock_guard lock{m_mutex};
+    return m_delay;
+}
+
 void ChangeDebouncer::run()
 {
     std::unique_lock lock{m_mutex};

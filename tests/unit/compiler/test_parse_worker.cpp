@@ -102,6 +102,13 @@ TEST_CASE("parse worker: a walk result survives encode/decode", "[parse_worker]"
     CHECK(back2.parseErrors[0].endColumn == 17);
     CHECK(back2.parseErrors[0].severity == 2);
 
+    // A type reference's maybeValue (plan.md §6.48 S2) survives.
+    auto withValue = walked;
+    withValue.typeRefs[0].maybeValue = !withValue.typeRefs[0].maybeValue;
+    WalkResult backValue;
+    REQUIRE(decodeWalkResult(encodeWalkResult(withValue), backValue));
+    CHECK(backValue.typeRefs[0].maybeValue == withValue.typeRefs[0].maybeValue);
+
     // isStatic (plan.md §6.44 S2) survives too.
     auto withStatic = walked;
     withStatic.records[0].isStatic = true;

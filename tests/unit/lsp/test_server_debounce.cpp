@@ -215,6 +215,20 @@ public:
         sendRaw(R"({"jsonrpc":"2.0","method":"initialized","params":{}})");
     }
 
+    // initialize() with `svlspOptions` (a JSON object's members) as
+    // initializationOptions.svlsp.
+    void initializeWithOptions(const std::string& svlspOptions)
+    {
+        sendRaw(R"({"jsonrpc":"2.0","id":1,"method":"initialize",)"
+                R"("params":{"processId":null,"rootUri":null,)"
+                R"("initializationOptions":{"svlsp":{)" + svlspOptions + "}},"
+                R"("capabilities":{}}})");
+        auto response = recvMessage();
+        REQUIRE(response.isObject());
+        REQUIRE(response.object().find("result") != nullptr);
+        sendRaw(R"({"jsonrpc":"2.0","method":"initialized","params":{}})");
+    }
+
     // initialize() for a client that supports work-done progress, with
     // `svlspOptions` (a JSON object's members) as initializationOptions.svlsp.
     void initializeWithProgress(const std::string& svlspOptions = "")
@@ -616,6 +630,34 @@ TEST_CASE("a rapid-fire burst of didChange produces exactly one publish, "
 
     client.didClose(uri);
     client.shutdownAndExit();
+}
+
+// plan.md §6.12 / §6.48 S4: initializationOptions.svlsp.debounceMs sets the
+// quiet period. A long one is measurable: the publish can't come before it.
+TEST_CASE("debounceMs sets the quiet period before a change's compile",
+          "[lsp][server][debounce][s4]")
+{
+    auto msUntilPublish = [](const std::string& options) {
+        TestClient client;
+        if (options.empty()) client.initialize();
+        else client.initializeWithOptions(options);
+        const std::string uri = "file:///debounce_test_ms.sv";
+        client.didOpen(uri, kValidSv, 1);
+        (void)client.recvMessage();
+        const auto start = std::chrono::steady_clock::now();
+        client.didChange(uri, kBadSv, 2);
+        auto [version, count] = asPublishDiagnostics(client.recvMessage());
+        CHECK(version == 2);
+        CHECK(count > 0);
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - start).count();
+        client.didClose(uri);
+        client.shutdownAndExit();
+        return ms;
+    };
+    CHECK(msUntilPublish(R"("debounceMs":1500)") >= 1500);
+    // Out of range: the 300 ms default.
+    CHECK(msUntilPublish(R"("debounceMs":0)") < 1500);
 }
 
 TEST_CASE("didChange and requests are handled while a compile is parsing",

@@ -141,3 +141,22 @@ TEST_CASE("ChangeDebouncer cancel() on an unknown key is a harmless no-op",
     std::this_thread::sleep_for(kDelay * 2);
     REQUIRE(log.snapshot().empty());
 }
+
+TEST_CASE("ChangeDebouncer setDelay() applies to later schedules, not a pending one",
+          "[lsp][change_debouncer][s4]")
+{
+    FireLog log;
+    ChangeDebouncer debouncer{[&](const std::string& key) { log.record(key); }, 400ms};
+    debouncer.schedule("pending.sv");        // keeps its 400 ms deadline
+    debouncer.setDelay(kDelay);
+    CHECK(debouncer.delay() == kDelay);
+    const auto start = std::chrono::steady_clock::now();
+    debouncer.schedule("later.sv");          // 40 ms
+    auto fired = log.waitForAtLeast(1);
+    REQUIRE(fired.size() == 1);
+    CHECK(fired[0] == "later.sv");
+    CHECK(std::chrono::steady_clock::now() - start < 400ms);
+    fired = log.waitForAtLeast(2);
+    REQUIRE(fired.size() == 2);
+    CHECK(fired[1] == "pending.sv");
+}

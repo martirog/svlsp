@@ -240,6 +240,7 @@ void put(Writer& w, const TypeRefRecord& t)
     w.i32(t.line);
     w.i32(t.column);
     w.str(t.file);
+    w.u8(t.maybeValue ? 1 : 0);
 }
 
 void get(Reader& r, TypeRefRecord& t)
@@ -249,6 +250,7 @@ void get(Reader& r, TypeRefRecord& t)
     t.line      = r.i32();
     t.column    = r.i32();
     t.file      = r.str();
+    t.maybeValue = r.u8() != 0;
 }
 
 template <class T>

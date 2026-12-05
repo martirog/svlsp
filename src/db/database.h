@@ -45,6 +45,9 @@ public:
     // Throws std::runtime_error on failure.
     void execute(const std::string& sql);
 
+    // Rows the last INSERT/UPDATE/DELETE on this connection changed.
+    int changes() const;
+
     // Lightweight RAII prepared statement.
     class Statement {
     public:

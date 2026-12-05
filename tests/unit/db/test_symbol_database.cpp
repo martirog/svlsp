@@ -1226,3 +1226,28 @@ TEST_CASE("scopeAt over scopeSpansOf agrees with scopeAtPosition at every positi
         start = end + 1;
     }
 }
+
+TEST_CASE("unit check names: replaced per unit, found by name, complete once every unit has them "
+          "(plan.md §6.48 S3)",
+          "[db][symbol_database][s48]")
+{
+    Database db{":memory:"};
+    db.initSchema();
+    SymbolDatabase sdb{db};
+    const int64_t a = sdb.upsertFile("/ucn/a.sv", "h");
+    const int64_t b = sdb.upsertFile("/ucn/b.sv", "h");
+    sdb.replaceUnitChecks(a, "types", "x");
+    sdb.replaceUnitChecks(b, "calls", "y");
+    sdb.replaceUnitCheckNames(a, {"C", "p"});
+    CHECK_FALSE(sdb.unitCheckNamesComplete()); // b has checks, no names yet
+    sdb.replaceUnitCheckNames(b, {"f", "C"});
+    CHECK(sdb.unitCheckNamesComplete());
+    CHECK(sdb.unitsCheckingNames({"C"}) == std::vector<std::string>{"/ucn/a.sv", "/ucn/b.sv"});
+    CHECK(sdb.unitsCheckingNames({"p", "nope"}) == std::vector<std::string>{"/ucn/a.sv"});
+    sdb.replaceUnitCheckNames(a, {"D"});
+    CHECK(sdb.unitsCheckingNames({"C"}) == std::vector<std::string>{"/ucn/b.sv"});
+    // A unit's macro_effect alone doesn't count as checks.
+    const int64_t c = sdb.upsertFile("/ucn/c.sv", "h");
+    sdb.replaceUnitChecks(c, "macro_effect", "z");
+    CHECK(sdb.unitCheckNamesComplete());
+}

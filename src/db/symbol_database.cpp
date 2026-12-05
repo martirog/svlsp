@@ -926,12 +926,13 @@ void SymbolDatabase::clearDiagnostics(const std::string& source,
     del.step();
 }
 
-void SymbolDatabase::deleteDiagnostic(int64_t fileId, int line, int col, const std::string& source)
+bool SymbolDatabase::deleteDiagnostic(int64_t fileId, int line, int col, const std::string& source)
 {
     auto del = m_db.prepare(
         "DELETE FROM diagnostics WHERE file_id = ? AND line = ? AND col = ? AND source = ?");
     del.bind(1, fileId).bind(2, line).bind(3, col).bind(4, source);
     del.step();
+    return m_db.changes() > 0;
 }
 
 std::vector<ParseError> SymbolDatabase::refreshLibraryDiagnostics(int64_t fileId)
@@ -1978,6 +1979,42 @@ std::vector<std::string> SymbolDatabase::unitsWithChecks() const
     std::vector<std::string> result;
     while (stmt.step()) result.push_back(stmt.columnText(0));
     return result;
+}
+
+void SymbolDatabase::replaceUnitCheckNames(int64_t fileId, const std::set<std::string>& names)
+{
+    auto del = m_db.prepare("DELETE FROM unit_check_names WHERE file_id = ?");
+    del.bind(1, fileId);
+    del.step();
+    auto ins = m_db.prepare("INSERT OR IGNORE INTO unit_check_names (file_id, name) VALUES (?, ?)");
+    for (const auto& n : names) {
+        ins.reset();
+        ins.bind(1, fileId).bind(2, n);
+        ins.step();
+    }
+}
+
+std::vector<std::string> SymbolDatabase::unitsCheckingNames(
+    const std::unordered_set<std::string>& names) const
+{
+    std::set<std::string> paths;
+    auto stmt = m_db.prepare("SELECT f.path FROM unit_check_names n "
+                             "JOIN files f ON f.id = n.file_id WHERE n.name = ?");
+    for (const auto& n : names) {
+        stmt.reset();
+        stmt.bind(1, n);
+        while (stmt.step()) paths.insert(stmt.columnText(0));
+    }
+    return {paths.begin(), paths.end()};
+}
+
+bool SymbolDatabase::unitCheckNamesComplete() const
+{
+    auto stmt = m_db.prepare(
+        "SELECT (SELECT COUNT(DISTINCT file_id) FROM unit_checks "
+        "        WHERE kind IN ('calls', 'types', 'imports')) "
+        "     = (SELECT COUNT(DISTINCT file_id) FROM unit_check_names)");
+    return stmt.step() && stmt.columnInt(0) != 0;
 }
 
 std::string SymbolDatabase::unitChecks(int64_t fileId, const std::string& kind) const

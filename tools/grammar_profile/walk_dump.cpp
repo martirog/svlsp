@@ -96,7 +96,8 @@ int main(int argc, char** argv) {
     }
     for (const auto& t : r.typeRefs)
         lines.push_back("typeref " + std::to_string(t.line) + ':' + std::to_string(t.column) + ' ' +
-                        (t.qualifier.empty() ? "" : t.qualifier + "::") + t.name);
+                        (t.qualifier.empty() ? "" : t.qualifier + "::") + t.name +
+                        (t.maybeValue ? " value" : ""));
     for (const auto& i : r.imports)
         lines.push_back("import " + std::to_string(i.line) + ' ' + i.pkgName + "::" + i.item +
                         (i.isExport ? " export" : "") + " scope=" + i.scope);

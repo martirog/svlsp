@@ -237,7 +237,17 @@ public:
     // added (plan.md §6.37). What a refresh does for the
     // units it didn't recompile. Their rows are replaced one by one; the
     // other checks' rows stay.
-    void recheckUnits(const std::vector<std::string>& units, const RecheckNames& names);
+    // `touchedFiles`, when given, gets each file whose rows it re-made
+    // (plan.md §6.48 S3: a live commit republishes them).
+    void recheckUnits(const std::vector<std::string>& units, const RecheckNames& names,
+                      std::vector<std::string>* touchedFiles = nullptr);
+
+    // What a live commit changed for other units' checks (plan.md §6.48
+    // S3), from the unit's declarations before and after (each sorted):
+    // the names others can use that went, and the function of a port added
+    // or removed.
+    static RecheckNames liveChangedNames(const std::vector<SymbolDatabase::Declaration>& before,
+                                         const std::vector<SymbolDatabase::Declaration>& after);
 
     // Recomputes the "`include'd in N scopes" Information row of each of
     // `files`, whose include sites changed outside a compile of them.
@@ -259,7 +269,8 @@ private:
                                          const std::vector<CallRecord>& calls,
                                          const std::vector<std::string>& unitFiles,
                                          std::vector<bool>& resolved,
-                                         const std::vector<size_t>* only);
+                                         const std::vector<size_t>* only,
+                                         std::vector<std::string>* changedFiles = nullptr);
     Parsed parseTo(Prepared&& job, std::ostream* log) const;
     std::string inputsKeyFor(const std::string& path, const ProjectConfig* config,
                              std::optional<IncludeSiteRow>* context,
@@ -287,6 +298,9 @@ private:
         bool covers(const std::string& name) const { return all || names.count(name) > 0; }
     };
     std::optional<DeclaredNames> m_deferred; // what deferred commits declared
+    // Each unit's declarations at its last live commit (plan.md §6.48 S3):
+    // the next commit's "before", without a query.
+    std::unordered_map<std::string, std::vector<SymbolDatabase::Declaration>> m_unitDeclarations;
     void refreshTypeRefDiagnostics(int64_t fid, const std::vector<std::string>& included,
                                    std::vector<std::string>* refreshedFiles,
                                    const DeclaredNames& declared);

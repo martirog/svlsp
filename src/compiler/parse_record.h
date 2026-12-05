@@ -219,4 +219,7 @@ struct TypeRefRecord {
     int         line{0};    // of `name`, 1-based in `file`
     int         column{0};  // of `name`, 0-based
     std::string file{};     // empty = same as compiled file
+    // The name may be a value (plan.md §6.48 S2): a bare name in a `#(...)`
+    // or a cast's prefix (`#(W)`, `N'(x)`) -- checked as naming anything.
+    bool        maybeValue{false};
 };

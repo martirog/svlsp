@@ -996,7 +996,10 @@ public:
         // and go through enterData_declaration.
         std::string typeArgs;
         if (auto* dc = ctx->delay_control(); dc && ctx->net_type_identifier())
-            if (auto* mtm = dc->mintypmax_expression()) typeArgs = argText(mtm);
+            if (auto* mtm = dc->mintypmax_expression()) {
+                typeArgs = argText(mtm);
+                recordValueOrTypeRef(mtm); // the actual (plan.md §6.48 S2)
+            }
         if (auto* list = ctx->list_of_net_decl_assignments()) {
             for (auto* nda : list->net_decl_assignment()) {
                 auto* ni = nda->net_identifier();
@@ -1422,6 +1425,96 @@ public:
         if (!psci || !psci->class_identifier()) return;
         recordTypeRef(psci->class_identifier()->IDENTIFIER(),
                       packageScopeName(psci->package_scope()));
+    }
+
+    // ---- Types inside `#(...)` and casts (plan.md §6.48 S2) ----
+    // A bare name there may be a value (`#(W)`, `N'(x)`): recorded with
+    // maybeValue, checked as naming anything. Only a class type with its
+    // own `#(...)` or a virtual interface is a type for certain.
+
+    // Tokens [first, last] (default channel) spelling `[$unit::|q::...]name`
+    // and nothing else: the name's token and the qualifier, else nullptr.
+    std::pair<antlr4::Token*, std::string> plainName(size_t first, size_t last) const {
+        std::vector<antlr4::Token*> toks;
+        for (size_t i = first; i <= last && i < m_tokens->size(); ++i) {
+            auto* t = m_tokens->get(i);
+            if (t->getChannel() == antlr4::Token::DEFAULT_CHANNEL) toks.push_back(t);
+        }
+        if (toks.empty() || toks.size() % 2 == 0) return {nullptr, ""};
+        std::string qualifier;
+        for (size_t i = 0; i < toks.size(); ++i) {
+            const bool isName = toks[i]->getType() == SvParser::IDENTIFIER ||
+                                (i == 0 && toks.size() > 1 && toks[i]->getText() == "$unit");
+            if (i % 2 == 0 ? !isName : toks[i]->getText() != "::") return {nullptr, ""};
+            if (i % 2 == 0 && i + 1 < toks.size())
+                qualifier += (qualifier.empty() ? "" : "::") + toks[i]->getText();
+        }
+        return {toks.back(), qualifier};
+    }
+
+    void recordValueOrTypeRef(antlr4::ParserRuleContext* ctx) {
+        if (!ctx || !ctx->getStart() || !ctx->getStop()) return;
+        recordValueOrTypeRef(ctx->getStart()->getTokenIndex(), ctx->getStop()->getTokenIndex());
+    }
+
+    void recordValueOrTypeRef(size_t first, size_t last) {
+        auto [tok, qualifier] = plainName(first, last);
+        if (!tok) return;
+        const int compiledLine = static_cast<int>(tok->getLine());
+        auto [file, line] = translateLine(compiledLine, m_sourceMap);
+        const int col = translateColumn(compiledLine,
+                                        static_cast<int>(tok->getCharPositionInLine()),
+                                        m_sourceMap);
+        m_typeRefs.push_back({tok->getText(), std::move(qualifier), line, col, file, true});
+    }
+
+    // Each actual of a `#(...)`, wherever it is written (declarations,
+    // instantiations, `C #(X)::` in expressions); a nested one has its own.
+    void enterParameter_value_assignment(SvParser::Parameter_value_assignmentContext* ctx) override {
+        auto* list = ctx->list_of_parameter_assignments();
+        if (!list) return;
+        for (auto* o : list->ordered_parameter_assignment()) recordTypeArg(o->param_expression());
+        for (auto* n : list->named_parameter_assignment()) recordTypeArg(n->param_expression());
+    }
+
+    void recordTypeArg(SvParser::Param_expressionContext* pe) {
+        if (!pe) return;
+        if (auto* dt = pe->data_type()) {
+            auto* ct = dt->class_type();
+            if ((ct && !ct->parameter_value_assignment().empty()) || dt->interface_identifier()) {
+                recordTypeRef(dt); // a type for certain
+                return;
+            }
+            if (ct || dt->type_identifier()) recordValueOrTypeRef(dt);
+            return;
+        }
+        recordValueOrTypeRef(pe->mintypmax_expression());
+    }
+
+    // `T'(x)` / `N'(x)` in an expression: a plain scoped name, then the cast.
+    void enterCast_tail(SvParser::Cast_tailContext* ctx) override {
+        auto* tail = dynamic_cast<antlr4::ParserRuleContext*>(ctx->parent);
+        if (!dynamic_cast<SvParser::Plain_name_tailContext*>(tail) &&
+            !dynamic_cast<SvParser::Name_tailContext*>(tail))
+            return;
+        auto* sn = dynamic_cast<SvParser::Scoped_nameContext*>(tail->parent);
+        if (!sn || sn->dotted_identifier()) return;
+        auto* primary = dynamic_cast<SvParser::PrimaryContext*>(sn->parent);
+        auto* from = primary ? static_cast<antlr4::ParserRuleContext*>(primary) : sn;
+        const size_t tailStart = tail->getStart()->getTokenIndex();
+        if (tailStart == 0) return;
+        recordValueOrTypeRef(from->getStart()->getTokenIndex(), tailStart - 1);
+    }
+
+    // The same in a constant expression: `T'(x)` (simple_type) or
+    // `N'(x)` (a constant_primary that is a plain name).
+    void enterConstant_primary(SvParser::Constant_primaryContext* ctx) override {
+        if (!ctx->SINGLE_QUOTE()) return;
+        if (auto* st = ctx->simple_type()) {
+            recordValueOrTypeRef(st);
+        } else if (auto* inner = ctx->constant_primary()) {
+            recordValueOrTypeRef(inner);
+        }
     }
 
     // ---- Parameters ----

@@ -875,6 +875,7 @@ void LanguageServer::registerHandlers()
                 m_projects.setExplicitConfigPath(m_state.explicitProjectConfigPath());
                 m_compiler.setCollectDocs(m_state.docCommentsEnabled());
                 m_symbolDb.setProtectedNotes(m_state.protectedNotesEnabled());
+                m_debouncer.setDelay(std::chrono::milliseconds{m_state.debounceMs()});
                 // The same string --build-db records (LibraryDbBuilder::build).
                 m_buildVersion = m_version.empty() || m_state.docCommentsEnabled()
                     ? m_version

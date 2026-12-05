@@ -3003,7 +3003,68 @@ TEST_CASE("type references: identifiers read as a data_type inside expressions a
         "  initial for (int i = 0; i < 2; i++) ;\n"
         "endmodule\n");
     REQUIRE(r.parseErrors.empty());
-    CHECK(r.typeRefs.empty());
+    // Only the `#(...)` actual, as a name that may be a value (plan.md
+    // §6.48 S2); `$bits(sig)` and `arr[SIZE]` record nothing.
+    REQUIRE(r.typeRefs.size() == 1);
+    CHECK(r.typeRefs[0].name == "SIZE");
+    CHECK(r.typeRefs[0].line == 7);
+    CHECK(r.typeRefs[0].maybeValue);
+}
+
+TEST_CASE("type references: #(...) actuals and casts (plan.md §6.48 S2)",
+          "[compiler][listener][typeref][s48]") {
+    const auto r = walkSource(
+        "module m48 #(parameter int N = 4);\n"                                  // 1
+        "  Box #(int, N, p::T, $unit::U) a;\n"                                   // 2
+        "  Box #(Box #(Inner)) b;\n"                                             // 3
+        "  Box #(virtual vif, N + 1, 3, $) c;\n"                                 // 4
+        "  sub #(.P(Q)) u();\n"                                                  // 5
+        "  localparam int K = N'(3);\n"                                          // 6
+        "  logic [7:0] x, y;\n"                                                  // 7
+        "  initial begin y = W'(x); y = q::T2'(x); y = int'(x); y = 8'(x); y = x[1]'(x); end\n" // 8
+        "  initial y = Cfg #(Arg)::get();\n"                                     // 9
+        "endmodule\n");
+    REQUIRE(r.parseErrors.empty());
+    auto one = [&](const std::string& name) {
+        const auto v = typeRefsNamed(r, name);
+        REQUIRE(v.size() == 1);
+        return v[0];
+    };
+    // Line 2: the declared type Box (strict), then N, p::T, $unit::U.
+    CHECK_FALSE(typeRefsNamed(r, "Box")[0].maybeValue);
+    const auto n = typeRefsNamed(r, "N"); // line 2's actual, line 6's cast
+    REQUIRE(n.size() == 2);
+    CHECK(n[0].maybeValue);
+    CHECK(n[0].line == 2);
+    CHECK(n[0].column == 13);
+    CHECK(n[1].line == 6);
+    CHECK(n[1].maybeValue);
+    CHECK(one("T").qualifier == "p");
+    CHECK(one("T").maybeValue);
+    CHECK(one("U").qualifier == "$unit");
+    // Line 3: the nested class type is a type for certain; its own actual
+    // may be a value.
+    const auto boxes = typeRefsNamed(r, "Box");
+    REQUIRE(boxes.size() == 4); // lines 2, 3 (declared), 3 (actual), 4
+    CHECK(boxes[2].line == 3);
+    CHECK_FALSE(boxes[2].maybeValue);
+    CHECK(one("Inner").maybeValue);
+    // Line 4: a virtual interface is a type; an expression, a literal or
+    // `$` names nothing.
+    CHECK_FALSE(one("vif").maybeValue);
+    // Line 5: an instantiation's named actual.
+    CHECK(one("Q").maybeValue);
+    // Line 6: a constant cast; line 8: expression casts, a qualified one;
+    // built-in, sized-literal and selected casts name nothing.
+    CHECK(one("W").maybeValue);
+    CHECK(one("W").line == 8);
+    CHECK(one("T2").qualifier == "q");
+    CHECK(typeRefsNamed(r, "x").empty());
+    // Line 9: `#(...)` on a class scope in an expression.
+    CHECK(one("Arg").maybeValue);
+    const auto n6 = std::count_if(r.typeRefs.begin(), r.typeRefs.end(),
+                                  [](const TypeRefRecord& t) { return t.line == 6; });
+    CHECK(n6 == 1);
 }
 
 TEST_CASE("type references: positions are translated through the source map",

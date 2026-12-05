@@ -211,6 +211,7 @@ void Database::initSchema()
         execute(col.step() ? "UPDATE schema_version SET version = 25;"
                            : db::MIGRATION_V24_TO_V25);
     }
+    if (v < 26) execute(db::MIGRATION_V25_TO_V26);
     // v22: the external read-only views (plan.md §6.20), re-created on
     // every migration.
     // (Also when the v16 repair set back a current database.)
@@ -344,4 +345,9 @@ void Database::Transaction::commit()
     if (!m_open) return;
     m_db.execute("RELEASE " + m_name);
     m_open = false;
+}
+
+int Database::changes() const
+{
+    return sqlite3_changes(m_db);
 }

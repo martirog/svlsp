@@ -350,3 +350,29 @@ TEST_CASE("ServerState: saveWaitTimeoutMs defaults to 1000 ms; a non-negative nu
     CHECK(withOptions(R"({"svlsp":{"saveWaitTimeoutMs":-5}})") == 1000);
     CHECK(withOptions(R"({"svlsp":{"saveWaitTimeoutMs":"fast"}})") == 1000);
 }
+
+// ---------------------------------------------------------------------------
+// debounceMs (plan.md §6.12, §6.48 S4)
+// ---------------------------------------------------------------------------
+
+TEST_CASE("ServerState: debounceMs defaults to 300 ms; a number in 1..10000 sets it",
+          "[lsp][server-state][s4]")
+{
+    auto withOptions = [](const char* json) {
+        ServerState s;
+        auto params = makeParams();
+        if (json) params.initializationOptions = lsp::json::parse(json);
+        s.handleInitialize(params);
+        return s.debounceMs();
+    };
+    CHECK(withOptions(nullptr) == 300);
+    CHECK(withOptions(R"({"svlsp":{"debounceMs":50}})") == 50);
+    CHECK(withOptions(R"({"svlsp":{"debounceMs":1}})") == 1);
+    CHECK(withOptions(R"({"svlsp":{"debounceMs":10000}})") == 10000);
+    // 0 would never coalesce; out of range or not a number: the default.
+    CHECK(withOptions(R"({"svlsp":{"debounceMs":0}})") == 300);
+    CHECK(withOptions(R"({"svlsp":{"debounceMs":-5}})") == 300);
+    CHECK(withOptions(R"({"svlsp":{"debounceMs":10001}})") == 300);
+    CHECK(withOptions(R"({"svlsp":{"debounceMs":"fast"}})") == 300);
+    CHECK(withOptions(R"({"svlsp":[]})") == 300);
+}
