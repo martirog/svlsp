@@ -12315,7 +12315,14 @@ function. Emacs: three `lsp-extend-selection` steps.
 
 ### 6.59 Go to Type Definition, and Go to Declaration
 
-**Status:** planned 2026-12-06, not started.
+**Status:** done 2026-12-07. S1 and S2 as planned, D1 as recommended
+(`typeDefinitionOf`, `symbol_resolution.h`;
+`DefinitionProvider::getTypeDefinition` / `getDeclaration`). The element
+type is the last non-container layer of the declared type, its `#(...)`
+dropped; a virtual interface's `intf.mp` goes to the interface, an
+instance to its module. Tests: 4 unit cases (`test_type_definition.cpp`),
+`test_75_type_definition.sh` (2 Emacs cases). lsp_perf, release, p90:
+small 1.1 ms, uvm 1.3 ms, gen 1.9 ms.
 
 **What a user gets.**
 - `lsp-find-type-definition` on a variable, port, member or argument
