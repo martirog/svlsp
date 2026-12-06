@@ -675,6 +675,127 @@ To get no diagnostic at all for such names instead of the note:
 and `svlsp --build-db ... --no-protected-notes` for a database built
 ahead.
 
+## Lint rules: `.svlsp-lint.json`
+
+A project can add its own checks. Put a `.svlsp-lint.json` beside the
+project config (`.svlsp.json` or `.svlsp.f`), or name another file with
+the config's `"lintRules"` key. Its findings show as diagnostics while
+you type, a moment after the compile's own. An edit to the rules file
+takes effect without a restart: the server watches files named
+`*lint*.json`, and `svlsp.refresh` rereads it too.
+
+```json
+{
+  "rules": [
+    { "id": "class-name", "match": "declaration", "kind": "Class",
+      "name": "^(?![a-z][a-z0-9_]*_c$)", "severity": "warning",
+      "message": "class '{name}' should be snake_case and end in _c" },
+    { "id": "no-display", "match": "text", "pattern": "\\$display\\b",
+      "within": ["Class"], "severity": "warning",
+      "message": "use `uvm_info, not $display, in a class" },
+    { "id": "active-low", "match": "declaration", "kind": "Port",
+      "name": "(rst|reset)(?!_n$)", "severity": "info",
+      "message": "active-low port '{name}' should end in _n" },
+    { "id": "no-set-config", "match": "call",
+      "name": "^set_config_(int|string|object)$", "severity": "warning",
+      "message": "{name} is deprecated: use uvm_config_db" },
+    { "id": "internal-imp", "match": "type", "name": "^uvm_.*_imp$",
+      "excludeFiles": ["env/**"], "severity": "info",
+      "message": "'{name}' is meant for env/ only" },
+    { "id": "begin-end", "match": "text", "severity": "warning",
+      "pattern": "\\b(?:(?:if|for|foreach|while|repeat)\\s*\\(|forever\\b|else\\b(?!\\s*(?:if\\b|\\$)))(?!.*(?:\\bbegin\\s*(?::\\s*\\w+\\s*)?|\\{)\\s*$)",
+      "message": "use begin ... end here" }
+  ],
+  "overrides": [
+    { "source": "reference", "files": ["legacy/**"], "severity": "info" },
+    { "source": "call", "message": "missing argument 'phase'", "severity": "off" }
+  ]
+}
+```
+
+Every rule has:
+- `id` (unique), `severity` (`error`, `warning`, `info` or `hint`;
+  default `warning`) and `message`.
+- `match`, what the rule looks at:
+  - `declaration`: each name the file declares. Filters: `kind`
+    (`Class`, `Port`, `Signal`, `Function`, ...; one or a list),
+    `name`, `type` (the declared type as written) and `scope` (where
+    it is, `pkg::cls`). All the given ones must match.
+  - `text`: a regex over each line. `in` is `code` (the default:
+    comments and strings are blanked first), `comments` or `any`.
+  - `call`: each function or task call. `name` is the callee;
+    `qualifier` the `C::` or `pkg::` before it.
+  - `type`: each use of a type name, as `name` and `qualifier`. Type
+    uses are recorded where svlsp checks declared types, so a file it
+    doesn't check that way has none.
+- `within` (optional): the kinds of the innermost enclosing scope where
+  the rule applies: Module, Interface, Program, Package, Class,
+  Function, Task, Sequence or Property.
+- `files` / `excludeFiles` (optional): globs relative to the config's
+  directory (`*`, `**`, `?`), or absolute. Without `files`, a rule
+  looks at the files under the config's directory. A UVM checkout
+  outside it is left alone unless a rule's `files` names it.
+- `enabled: false` turns a rule off.
+
+The message can use `{name}`, `{kind}`, `{type}`, `{scope}`, `{match}`
+(the matched text) and `{1}` ... `{9}` (the pattern's groups). Regexes
+are ECMAScript, so lookahead works and lookbehind doesn't. Text rules
+read one line at a time: the `begin-end` rule above wants `begin` on the
+`if`'s own line. A file's text rules stop after 50 ms, with a note on
+line 1 saying so; lines longer than 4 KB are skipped.
+
+A rule that doesn't load (a bad regex, a missing field, an unknown
+kind) is an error on the rules file, at the rule; the other rules still
+run.
+
+**Overrides** change the severity of any diagnostic, svlsp's own
+included, or turn it `off`. Each matches on any of `source` (`syntax`,
+`call`, `reference`, `import`, `library`, `lint`), `rule` (a lint rule
+id), `message` (a regex) and `files` / `excludeFiles` (here, without
+`files`, every file). When several match, the last one wins.
+
+**Comments** silence diagnostics where they are:
+
+```systemverilog
+x = y; // svlsp-disable-line
+// svlsp-disable-next-line begin-end, call
+if (a) x = 1;
+/* svlsp-disable reference -- generated code */
+...
+// svlsp-enable reference
+```
+
+Each takes rule ids or source names, separated by spaces or commas, and
+none means all. `svlsp-disable` lasts until a matching `svlsp-enable`,
+or to the end of the file. A `--` ends the list, so a reason can follow
+it.
+
+Overrides and comments apply when diagnostics are shown. The database
+keeps what the checks found (`v_diagnostics`, with the rule id in
+`rule`).
+
+**In CI: `svlsp --lint`.**
+
+```sh
+svlsp --lint .svlsp.json                    # exit 1 on any error
+svlsp --lint .svlsp.json --fail-on warning  # ... or warning
+svlsp --lint .svlsp.json --output proj.db   # keep (and reuse) the database
+```
+
+It loads the project as `--build-db` does, then prints each diagnostic
+of the project's files as the editor shows it, sorted, one per line:
+
+```
+/work/env/drv.sv:12:7: warning: class 'Driver' should be snake_case and end in _c [class-name]
+/work/env/drv.sv:40:5: warning: use begin ... end here [begin-end]
+```
+
+The bracket holds the rule id, or the source of a built-in check. The
+exit code is 1 when a diagnostic is at the `--fail-on` severity
+(`error`, `warning`, `info`, `hint` or `none`) or worse, 2 when the
+project can't be loaded, else 0. `--build-db` lints too, so a
+pre-built database has the findings.
+
 ## A project database built ahead: `database`
 
 A project's database is a file, so it lasts between sessions. By default

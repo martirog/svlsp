@@ -21,6 +21,8 @@
 #include <sstream>
 #include <streambuf>
 #include <unordered_set>
+#include <unistd.h>
+#include "lsp/lint_report.h"
 
 namespace {
 
@@ -187,6 +189,40 @@ int buildDb(const std::string& configPath, const std::string& outputPath, bool c
     return 0;
 }
 
+// svlsp --lint <config> [--output <db>] [--fail-on <severity>] (plan.md
+// §6.50 S5): loads the project as --build-db does (into <db>, else a
+// temporary one), then prints every diagnostic of its files as an editor
+// shows them, one "file:line:col: severity: message [id]" line each, to
+// stdout. Exits 1 when one is at <severity> (default error) or worse, 2
+// when the project can't be loaded, else 0.
+int lintProject(const std::string& configPath, const std::string& outputPath,
+                const std::string& failOn, bool collectDocs, int jobs)
+{
+    namespace fs = std::filesystem;
+    std::string db = outputPath;
+    const bool temporary = db.empty();
+    if (temporary)
+        db = (fs::temp_directory_path() / ("svlsp-lint-" + std::to_string(::getpid()) + ".db")).string();
+    const int built = buildDb(configPath, db, collectDocs, /*wait=*/true, jobs);
+    LintReport report;
+    if (built == 0) report = lintReport(configPath, db);
+    if (temporary)
+        for (const char* ext : {"", "-wal", "-shm", ".lock"}) {
+            std::error_code ec;
+            fs::remove(db + ext, ec);
+        }
+    if (built != 0) return 2;
+    if (!report.error.empty()) {
+        std::cerr << "svlsp: can't report on '" << configPath << "': " << report.error << '\n';
+        return 2;
+    }
+    for (const auto& line : report.lines) std::cout << line << '\n';
+    std::cout.flush();
+    std::cerr << "svlsp: " << report.counts[1] << " errors, " << report.counts[2] << " warnings, "
+              << report.counts[3] << " infos, " << report.counts[4] << " hints\n";
+    return lintFails(report, failOn) ? 1 : 0;
+}
+
 } // namespace
 
 // Entry point — reads LSP JSON-RPC from stdin, writes responses to stdout.
@@ -253,6 +289,8 @@ int main(int argc, char** argv)
     std::ostream* requestLog = nullptr;
     std::string buildDbConfigPath;
     std::string buildDbOutputPath;
+    std::string lintConfigPath;     // --lint (plan.md §6.50 S5)
+    std::string lintFailOn = "error";
     bool collectDocs = true;
     bool waitForLock = false;
     bool checkOnly = false;
@@ -321,6 +359,20 @@ int main(int argc, char** argv)
                 return 1;
             }
             buildDbConfigPath = argv[++i];
+        } else if (std::strcmp(argv[i], "--lint") == 0) {
+            if (nextIsMissingOrFlag) {
+                std::cerr << "svlsp: --lint requires a <config-path> argument immediately after it\n";
+                return 2;
+            }
+            lintConfigPath = argv[++i];
+        } else if (std::strcmp(argv[i], "--fail-on") == 0) {
+            const std::string v = nextIsMissingOrFlag ? "" : argv[i + 1];
+            if (v != "error" && v != "warning" && v != "info" && v != "hint" && v != "none") {
+                std::cerr << "svlsp: --fail-on requires error, warning, info, hint or none\n";
+                return 2;
+            }
+            lintFailOn = v;
+            ++i;
         } else if (std::strcmp(argv[i], "--output") == 0) {
             if (nextIsMissingOrFlag) {
                 std::cerr << "svlsp: --output requires a <db-path> argument "
@@ -405,6 +457,9 @@ int main(int argc, char** argv)
             ++i;
         }
     }
+
+    if (!lintConfigPath.empty())
+        return lintProject(lintConfigPath, buildDbOutputPath, lintFailOn, collectDocs, buildJobs);
 
     if (!buildDbConfigPath.empty()) {
         if (buildDbOutputPath.empty()) {

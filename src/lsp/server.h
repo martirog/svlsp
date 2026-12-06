@@ -26,6 +26,7 @@
 #include "db/compilation_controller.h"
 #include "db/project_refresher.h"
 #include "db/db_lock.h"
+#include "lint/lint_rules.h"
 #include <atomic>
 #include <condition_variable>
 #include <future>
@@ -259,6 +260,7 @@ private:
         std::optional<int> version;
         lsp::Array<lsp::Diagnostic> diags;
         std::vector<std::pair<lsp::DocumentUri, lsp::Array<lsp::Diagnostic>>> includedDiags;
+        bool committed{false}; // a real compile, not a cache hit
     };
 
     // Compiles `uri`'s current text: the open document's, else (unless
@@ -304,6 +306,31 @@ private:
     void refreshAll(bool rehash);
     void compileUnit(const CompileQueue::Job& job);
     void finishProject(const std::string& configPath);
+
+    // Lint rules (plan.md §6.50). Each project's rules, by config path,
+    // reloaded at each load's end (a changed rules file refreshes the
+    // project); none when it has no rules file. Under m_dataMutex.
+    std::map<std::string, std::shared_ptr<const LintRuleSet>> m_lintRules;
+    // The rules file whose problems were published, by config path (to
+    // clear them).
+    std::map<std::string, std::string> m_lintProblemsPublished;
+    // The rules unit or file `path` is linted with; null for none. Caller
+    // holds m_dataMutex.
+    std::shared_ptr<const LintRuleSet> lintRulesFor(const std::string& path,
+                                                   const std::string& project = "");
+    // Rereads `configPath`'s rules; queues a lint of each of its units.
+    // Returns the rules file's diagnostics to publish (its problems) and
+    // the files whose lint rows were dropped. Caller holds m_dataMutex.
+    void reloadLintRules(const std::string& configPath,
+                         std::vector<std::pair<lsp::DocumentUri, lsp::Array<lsp::Diagnostic>>>& rulesDiags,
+                         std::set<std::string>& cleared);
+    // The project's rules file, even one with only overrides (plan.md
+    // §6.50 S4); null for none. Caller holds m_dataMutex.
+    std::shared_ptr<const LintRuleSet> lintSetFor(const std::string& path,
+                                                 const std::string& project = "");
+    void queueLint(const std::string& unit, const std::string& project, bool force);
+    // The Lint job: reads, evaluates without the mutex, writes, republishes.
+    void lintUnit(const CompileQueue::Job& job);
 
     // Work-done progress for a load (plan.md §6.34 S4); no-ops when the
     // client doesn't support it.

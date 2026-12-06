@@ -9,11 +9,15 @@
 #include "compiler/file_utils.h"
 #include "compiler/path_names.h"
 #include "compiler/sv_preprocessor.h"
+#include "lint/lint_filter.h"
+#include "lint/lint_runner.h"
 #include <unordered_map>
 #include <algorithm>
 #include <filesystem>
 #include <future>
 #include <thread>
+#include <iomanip>
+#include <chrono>
 #include <iostream>
 #include <optional>
 #include <sstream>
@@ -118,13 +122,23 @@ lsp::Array<lsp::Diagnostic> LanguageServer::toDiagnostics(const std::vector<Pars
 lsp::Array<lsp::Diagnostic> LanguageServer::storedDiagnostics(const std::string& path,
                                                            bool holdBack)
 {
-    std::vector<ParseError> errs;
-    for (const auto& r : m_symbolDb.diagnosticsForFile(path)) {
+    std::vector<FilterRow> rows;
+    for (auto& r : m_symbolDb.diagnosticsForFile(path)) {
         if (holdBack && (r.source == "reference" || r.source == "call" || r.source == "import" ||
                          r.source == "library"))
             continue;
-        errs.push_back({r.line, r.col, r.message, {}, r.severity, r.endCol});
+        rows.push_back({{r.line, r.col, std::move(r.message), {}, r.severity, r.endCol},
+                        std::move(r.source), std::move(r.subject)});
     }
+    if (rows.empty()) return {};
+    // Overrides and suppression comments (plan.md §6.50 S4), at publish.
+    const auto set = lintSetFor(path);
+    const auto text = currentTextFor(path);
+    if (lintFilterApplies(set.get(), text ? &*text : nullptr))
+        return toDiagnostics(filterDiagnostics(set.get(), path, text ? &*text : nullptr,
+                                               std::move(rows)));
+    std::vector<ParseError> errs;
+    for (auto& r : rows) errs.push_back(std::move(r.diag));
     return toDiagnostics(errs);
 }
 
@@ -185,6 +199,7 @@ std::optional<LanguageServer::CompileOutcome> LanguageServer::compileCurrent(
                                                    &refreshedFiles,
                                                    /*deferRefresh=*/loadOf() != nullptr);
     if (!job->cached) ++m_commitGeneration;
+    out.committed = !job->cached;
     // The files after this one that read a macro whose meaning this commit
     // changed (plan.md §6.43): queued like a save's includers, but not
     // forced -- each recompiles only when what it read changed.
@@ -204,7 +219,15 @@ std::optional<LanguageServer::CompileOutcome> LanguageServer::compileCurrent(
     // While a project indexes, what depends on other units is held back
     // (plan.md §6.34 S4): it is published once the load ends.
     const bool holdBack = indexing();
-    out.diags = holdBack ? storedDiagnostics(path, true) : toDiagnostics(primary);
+    // From the stored rows when a rules file or a suppression comment may
+    // change them (plan.md §6.50 S4), and to keep the lint rows of the text
+    // before until this text's lint job replaces them: without them each
+    // edit would blink them off.
+    bool fromStored = holdBack || lintSetFor(path, project) != nullptr;
+    if (!fromStored && !primary.empty())
+        if (const auto text = currentTextFor(path))
+            fromStored = text->find("svlsp-") != std::string::npos;
+    out.diags = fromStored ? storedDiagnostics(path, holdBack) : toDiagnostics(primary);
     // Files whose declared-type warnings this compile cleared (plan.md
     // §6.21 step 3) are republished with the included ones.
     includedFiles.insert(includedFiles.end(), refreshedFiles.begin(), refreshedFiles.end());
@@ -467,6 +490,7 @@ void LanguageServer::runJob(const CompileQueue::Job& job)
     case CompileQueue::Job::Kind::LoadProject:   loadProject(job.key); break;
     case CompileQueue::Job::Kind::FinishProject: finishProject(job.key); break;
     case CompileQueue::Job::Kind::Refresh:       refreshProject(job.key, job.force); break;
+    case CompileQueue::Job::Kind::Lint:          lintUnit(job); break;
     }
 }
 
@@ -483,6 +507,14 @@ void LanguageServer::compileUnit(const CompileQueue::Job& job)
     }
     compiled(job.key);
     if (!out) return;
+    if (out->committed) {
+        std::lock_guard lock{m_dataMutex};
+        if (lintRulesFor(job.key, job.project)) {
+            const std::string project =
+                job.project.empty() ? m_projects.configPathFor(job.key) : job.project;
+            queueLint(job.key, project, /*force=*/true);
+        }
+    }
     if (!job.publishAll) {
         // A load's unit: only what is open or was published before.
         bool open = false;
@@ -736,6 +768,7 @@ void LanguageServer::finishProject(const std::string& configPath)
         toPublish;
     std::string token;
     size_t units = 0;
+    std::vector<std::pair<lsp::DocumentUri, lsp::Array<lsp::Diagnostic>>> rulesDiags;
     {
         std::lock_guard lock{m_dataMutex};
         const auto it = m_loads.find(configPath);
@@ -754,11 +787,16 @@ void LanguageServer::finishProject(const std::string& configPath)
         // What was held back, and what the refresh changed: every open
         // document, and the changed files published before.
         const bool holdBack = indexing();
-        std::set<std::string> paths;
+        std::set<std::string> paths, lintCleared;
+        // The rules may have changed with the config or on their own
+        // (plan.md §6.50): reread, and lint what they now say.
+        reloadLintRules(configPath, rulesDiags, lintCleared);
         for (const auto& uri : m_store.uris()) paths.insert(std::string{uri.path()});
         {
             std::lock_guard l{m_publishMutex};
             for (const auto& p : result.changedDiagnostics)
+                if (m_published.count(p)) paths.insert(p);
+            for (const auto& p : lintCleared)
                 if (m_published.count(p)) paths.insert(p);
         }
         for (const auto& p : paths) {
@@ -775,7 +813,152 @@ void LanguageServer::finishProject(const std::string& configPath)
         }
         m_diagnostics.publish(uri, version, std::move(diags));
     }
+    for (auto& [uri, diags] : rulesDiags) m_diagnostics.publish(uri, std::nullopt, std::move(diags));
     endProgress(token, std::to_string(units) + " units");
+}
+
+std::shared_ptr<const LintRuleSet> LanguageServer::lintSetFor(const std::string& path,
+                                                              const std::string& project)
+{
+    if (m_lintRules.empty()) return nullptr;
+    const std::string config = project.empty() ? m_projects.configPathFor(path) : project;
+    const auto it = m_lintRules.find(config);
+    return it == m_lintRules.end() ? nullptr : it->second;
+}
+
+std::shared_ptr<const LintRuleSet> LanguageServer::lintRulesFor(const std::string& path,
+                                                                const std::string& project)
+{
+    if (m_lintRules.empty()) return nullptr;
+    const std::string config = project.empty() ? m_projects.configPathFor(path) : project;
+    const auto it = m_lintRules.find(config);
+    if (it == m_lintRules.end() || !it->second || it->second->rules.empty()) return nullptr;
+    return it->second;
+}
+
+void LanguageServer::reloadLintRules(
+    const std::string& configPath,
+    std::vector<std::pair<lsp::DocumentUri, lsp::Array<lsp::Diagnostic>>>& rulesDiags,
+    std::set<std::string>& cleared)
+{
+    namespace fs = std::filesystem;
+    const ProjectConfig* c = m_projects.mutableConfig(configPath);
+    const std::string rulesPath = c ? lintRulesPathFor(configPath, c->lintRules) : "";
+    std::shared_ptr<const LintRuleSet> fresh;
+    if (!rulesPath.empty())
+        if (auto set = loadLintRules(rulesPath, fs::path(configPath).parent_path().string()))
+            fresh = std::make_shared<const LintRuleSet>(std::move(*set));
+    const bool had = lintRulesFor("", configPath) != nullptr;
+    const bool has = fresh && !fresh->rules.empty();
+    const auto before = lintSetFor("", configPath);
+    const bool changed = (before ? before->hash : 0) != (fresh ? fresh->hash : 0) ||
+                         (before == nullptr) != (fresh == nullptr);
+    if (fresh) m_lintRules[configPath] = fresh;
+    else m_lintRules.erase(configPath);
+
+    const std::string key = pathnames::canonical(configPath);
+    std::vector<std::string> units;
+    for (auto& [unit, origin] : m_symbolDb.projectUnits(key)) units.push_back(unit);
+    if (changed) {
+        // What is published may change (overrides): republish the files.
+        std::set<std::string> files(units.begin(), units.end());
+        for (const auto& u : units)
+            for (auto& f : m_symbolDb.includedFilesOf(u)) files.insert(std::move(f));
+        if (had && !has) {
+            // The rules went: so do their rows.
+            const std::vector<std::string> list(files.begin(), files.end());
+            m_symbolDb.clearDiagnostics("lint", list);
+            m_symbolDb.clearLintState();
+        }
+        cleared.insert(files.begin(), files.end());
+    }
+
+    // What of the rules file didn't load, on the rules file.
+    auto old = m_lintProblemsPublished.find(configPath);
+    if (old != m_lintProblemsPublished.end() && (!fresh || old->second != rulesPath ||
+                                                 fresh->problems.empty())) {
+        rulesDiags.emplace_back(pathToUri(old->second), lsp::Array<lsp::Diagnostic>{});
+        m_lintProblemsPublished.erase(old);
+    }
+    if (fresh && !fresh->problems.empty()) {
+        std::vector<ParseError> errs;
+        for (const auto& [line, msg] : fresh->problems) {
+            ParseError e{line, 0, "lint rules: " + msg};
+            e.severity = 1;
+            errs.push_back(std::move(e));
+        }
+        rulesDiags.emplace_back(pathToUri(rulesPath), toDiagnostics(errs));
+        m_lintProblemsPublished[configPath] = rulesPath;
+    }
+    if (has)
+        for (const auto& u : units) queueLint(u, configPath, /*force=*/false);
+}
+
+void LanguageServer::queueLint(const std::string& unit, const std::string& project, bool force)
+{
+    m_queue.push({.kind = CompileQueue::Job::Kind::Lint, .key = unit, .force = force,
+                  .project = project},
+                 CompileQueue::kLint);
+}
+
+void LanguageServer::lintUnit(const CompileQueue::Job& job)
+{
+    const auto start = std::chrono::steady_clock::now();
+    std::shared_ptr<const LintRuleSet> rules;
+    std::vector<LintWork> work;
+    std::map<std::string, int> versions; // of the open documents linted: what was read
+    {
+        std::lock_guard lock{m_dataMutex};
+        rules = lintRulesFor(job.key, job.project);
+        if (!rules) return;
+        const LintTextReader read = [this, &versions](const std::string& p) {
+            if (auto doc = m_store.find(pathToUri(p))) {
+                versions[p] = doc->version;
+                return std::optional<std::string>{std::move(doc->text)};
+            }
+            return readFile(p);
+        };
+        work = prepareLint(m_symbolDb, *rules, job.key, read, job.force);
+    }
+    if (work.empty()) return;
+    // Without the mutex: requests are answered meanwhile.
+    for (auto& w : work) evaluateLint(*rules, w);
+
+    std::vector<std::tuple<lsp::DocumentUri, std::optional<int>, lsp::Array<lsp::Diagnostic>>>
+        toPublish;
+    {
+        std::lock_guard lock{m_dataMutex};
+        // The rules changed meanwhile: their own lint jobs are queued.
+        if (lintRulesFor(job.key, job.project) != rules) return;
+        const bool holdBack = indexing();
+        for (const auto& w : work) {
+            storeLint(m_symbolDb, *rules, w);
+            const lsp::DocumentUri uri = pathToUri(w.path);
+            const auto read = versions.find(w.path);
+            bool published = m_store.contains(uri);
+            {
+                std::lock_guard l{m_publishMutex};
+                published = published || m_published.count(w.path) > 0;
+            }
+            if (!published) continue;
+            std::optional<int> version;
+            if (read != versions.end()) version = read->second;
+            toPublish.emplace_back(uri, version, storedDiagnostics(w.path, holdBack));
+        }
+    }
+    for (auto& [uri, version, diags] : toPublish) m_diagnostics.publish(uri, version, std::move(diags));
+    if (m_requestLog) {
+        // One line per job, as a compile's: what the lint itself took.
+        double textMs = 0;
+        for (const auto& w : work) textMs += w.stats.textMs;
+        std::ostringstream line;
+        line << std::fixed << std::setprecision(3) << "[request] lint " << job.key << " ("
+             << work.size() << " files, text rules " << textMs << " ms) wait 0.000 ms, run "
+             << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+                    .count()
+             << " ms\n";
+        logRequestLine(m_requestLog, line.str());
+    }
 }
 
 std::string LanguageServer::beginProgress(const std::string& title, const std::string& message)
@@ -892,7 +1075,7 @@ void LanguageServer::registerHandlers()
                 if (!m_state.watchedFilesSupported()) return;
                 lsp::DidChangeWatchedFilesRegistrationOptions watch;
                 for (const char* glob : {"**/*.{sv,svh,v,vh,svi,f}", "**/.svlsp.json",
-                                         "**/svlsp.json"})
+                                         "**/svlsp.json", "**/*lint*.json"})
                     watch.watchers.push_back(lsp::FileSystemWatcher{.globPattern = glob});
                 m_messageHandler.sendRequest<lsp::requests::Client_RegisterCapability>(
                     lsp::RegistrationParams{.registrations = {lsp::Registration{

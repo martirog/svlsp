@@ -50,6 +50,7 @@ struct DiagnosticRow {
     int         severity{1}; // as ParseError::severity
     std::string source{};    // diagnostics.source: 'compile', 'reference', 'call', ...
     int         endCol{0};   // as ParseError::endColumn
+    std::string subject{};   // diagnostics.subject: a lint row's rule id, ...
 };
 
 // A scope row of one file as scopeAtPosition sees it: its qualified name,
@@ -381,6 +382,9 @@ public:
     // sources' rows are left alone.
     void replaceDiagnostics(int64_t fileId, const std::vector<ParseError>& errors,
                             const std::string& source = "compile");
+    // The same, each row with its subject (`subjects[i]` for errors[i]).
+    void replaceDiagnostics(int64_t fileId, const std::vector<ParseError>& errors,
+                            const std::vector<std::string>& subjects, const std::string& source);
 
     // Delete all imports for `fileId` then insert `imports`.
     void replaceImports(int64_t fileId, const std::vector<ImportRecord>& imports);
@@ -533,6 +537,13 @@ public:
     bool unitCheckNamesComplete() const;
     // `fileId`'s stored `kind` data, "" if none.
     std::string unitChecks(int64_t fileId, const std::string& kind) const;
+
+    // What `fileId` was last linted with (plan.md §6.50 D6): (text hash,
+    // rules hash), nullopt when never.
+    std::optional<std::pair<std::string, std::string>> lintState(int64_t fileId) const;
+    void setLintState(int64_t fileId, const std::string& textHash, const std::string& rulesHash);
+    // Forgets every file's lint state (the rules changed or went).
+    void clearLintState();
 
     // One declaration of a unit, as a refresh compares them (plan.md §6.34
     // D3): its scope, name and kind, and a port's detail (which says

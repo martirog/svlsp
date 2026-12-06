@@ -17,13 +17,15 @@
 class CompileQueue {
 public:
     struct Job {
-        enum class Kind { Unit, LoadProject, FinishProject, Refresh };
+        enum class Kind { Unit, LoadProject, FinishProject, Refresh, Lint };
         Kind        kind{Kind::Unit};
         std::string key;            // the unit's path, or the project's config path
-        bool        force{false};   // Unit: bypass the cache; Refresh: rehash (merged: either)
+        bool        force{false};   // Unit: bypass the cache; Refresh: rehash; Lint: even if
+                                    // linted with this text and rules (merged: either)
         bool        openOnly{true}; // Unit: only an open document's text (merged: both)
         bool        publishAll{true}; // Unit: publish files never published (merged: either)
-        std::string project{};      // Unit: the config path it compiles under ("" = discover)
+        std::string project{};      // Unit: the config path it compiles under ("" = discover);
+                                    // Lint: the project whose rules it runs
     };
 
     // The ranks the server uses.
@@ -34,6 +36,7 @@ public:
     static constexpr int kRest           = 4; // the rest of a load, and save cascades
     static constexpr int kProjectFinish  = 5; // a load's or refresh's last step
     static constexpr int kAfterLoad      = 6; // a refresh asked for while one runs
+    static constexpr int kLint           = 7; // a unit's lint, after everything (plan.md §6.50)
 
     explicit CompileQueue(std::function<void(const Job&)> run);
     ~CompileQueue(); // drops what is still queued, waits for the running job

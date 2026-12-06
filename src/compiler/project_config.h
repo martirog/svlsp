@@ -41,6 +41,9 @@ struct ProjectConfig {
                                                     // headers read before every unit's
                                                     // own text, like gcc -include
                                                     // (plan.md §6.40 D8)
+    std::string lintRules;                         // "lintRules": the lint rules file
+                                                    // ("" = .svlsp-lint.json beside the
+                                                    // config; plan.md §6.50 D1)
 };
 
 // A pre-include as the config names it: the path beside the config when a

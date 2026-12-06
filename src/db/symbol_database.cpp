@@ -237,6 +237,9 @@ void SymbolDatabase::clearFileRows(int64_t fileId)
     auto del = m_db.prepare("DELETE FROM diagnostics WHERE file_id = ?");
     del.bind(1, fileId);
     del.step();
+    auto lint = m_db.prepare("DELETE FROM lint_files WHERE file_id = ?");
+    lint.bind(1, fileId);
+    lint.step();
 }
 
 void SymbolDatabase::setFileIdentity(int64_t fileId, const StoredFile& identity)
@@ -549,6 +552,33 @@ SymbolDatabase::TypeArgs SymbolDatabase::typeArgsOf(const SymbolRow& row) const
         if (stmt.step()) return {stmt.columnText(0), stmt.columnText(1)};
     }
     return {};
+}
+
+void SymbolDatabase::replaceDiagnostics(int64_t fileId, const std::vector<ParseError>& errors,
+                                        const std::vector<std::string>& subjects,
+                                        const std::string& source)
+{
+    m_db.execute("SAVEPOINT sdb");
+    auto del = m_db.prepare("DELETE FROM diagnostics WHERE file_id = ? AND source = ?");
+    del.bind(1, fileId).bind(2, source);
+    del.step();
+    auto ins = m_db.prepare(
+        "INSERT INTO diagnostics (file_id,line,col,message,source,subject,severity,end_col) "
+        "VALUES (?,?,?,?,?,?,?,?)");
+    for (size_t i = 0; i < errors.size(); ++i) {
+        const auto& e = errors[i];
+        ins.reset();
+        ins.bind(1, fileId)
+            .bind(2, e.line)
+            .bind(3, e.column)
+            .bind(4, e.message)
+            .bind(5, source)
+            .bind(6, i < subjects.size() ? subjects[i] : std::string{})
+            .bind(7, e.severity)
+            .bind(8, e.endColumn);
+        ins.step();
+    }
+    m_db.execute("RELEASE sdb");
 }
 
 void SymbolDatabase::replaceDiagnostics(int64_t fileId,
@@ -1187,8 +1217,8 @@ std::vector<DiagnosticRow> SymbolDatabase::diagnosticsForFile(
     if (fid < 0) return {};
 
     auto stmt = m_db.prepare(
-        "SELECT line,col,message,severity,source,end_col FROM diagnostics WHERE file_id = ? "
-        "ORDER BY line");
+        "SELECT line,col,message,severity,source,end_col,subject FROM diagnostics "
+        "WHERE file_id = ? ORDER BY line");
     stmt.bind(1, fid);
 
     std::vector<DiagnosticRow> rows;
@@ -1199,7 +1229,8 @@ std::vector<DiagnosticRow> SymbolDatabase::diagnosticsForFile(
                         path,
                         static_cast<int>(stmt.columnInt(3)),
                         stmt.columnText(4),
-                        static_cast<int>(stmt.columnInt(5))});
+                        static_cast<int>(stmt.columnInt(5)),
+                        stmt.columnText(6)});
     return rows;
 }
 
@@ -2023,6 +2054,28 @@ std::string SymbolDatabase::unitChecks(int64_t fileId, const std::string& kind) 
     auto stmt = m_db.prepare("SELECT data FROM unit_checks WHERE file_id = ? AND kind = ?");
     stmt.bind(1, fileId).bind(2, kind);
     return stmt.step() ? stmt.columnText(0) : std::string{};
+}
+
+std::optional<std::pair<std::string, std::string>> SymbolDatabase::lintState(int64_t fileId) const
+{
+    auto stmt = m_db.prepare("SELECT text_hash, rules_hash FROM lint_files WHERE file_id = ?");
+    stmt.bind(1, fileId);
+    if (!stmt.step()) return std::nullopt;
+    return std::pair{stmt.columnText(0), stmt.columnText(1)};
+}
+
+void SymbolDatabase::setLintState(int64_t fileId, const std::string& textHash,
+                                  const std::string& rulesHash)
+{
+    auto stmt = m_db.prepare(
+        "INSERT OR REPLACE INTO lint_files (file_id, text_hash, rules_hash) VALUES (?, ?, ?)");
+    stmt.bind(1, fileId).bind(2, textHash).bind(3, rulesHash);
+    stmt.step();
+}
+
+void SymbolDatabase::clearLintState()
+{
+    m_db.execute("DELETE FROM lint_files");
 }
 
 std::vector<SymbolDatabase::Declaration> SymbolDatabase::declarationsOfUnit(

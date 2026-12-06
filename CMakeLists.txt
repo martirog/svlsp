@@ -246,6 +246,16 @@ target_link_libraries(svlsp_db PUBLIC svlsp_sqlite3 svlsp_compiler svlsp_options
 # ---------------------------------------------------------------------------
 # Server library (business logic, shared by svlsp binary and unit_tests)
 # ---------------------------------------------------------------------------
+# Lint rules (plan.md §6.50)
+add_library(svlsp_lint STATIC
+    src/lint/lint_rules.cpp
+    src/lint/lint_engine.cpp
+    src/lint/lint_runner.cpp
+    src/lint/lint_filter.cpp
+)
+target_include_directories(svlsp_lint PUBLIC src)
+target_link_libraries(svlsp_lint PUBLIC lsp svlsp_compiler svlsp_db svlsp_options)
+
 add_library(svlsp_lib STATIC
     src/lsp/change_debouncer.cpp
     src/lsp/compile_queue.cpp
@@ -269,13 +279,14 @@ add_library(svlsp_lib STATIC
     src/lsp/project_manifest_parser.cpp
     src/lsp/project_registry.cpp
     src/lsp/library_db_builder.cpp
+    src/lsp/lint_report.cpp
     src/lsp/server.cpp
     src/lsp/socket_daemon.cpp
     src/lsp/socket_relay.cpp
     src/lsp/unix_socket.cpp
 )
 target_include_directories(svlsp_lib PUBLIC src)
-target_link_libraries(svlsp_lib PUBLIC lsp svlsp_compiler svlsp_db svlsp_options)
+target_link_libraries(svlsp_lib PUBLIC lsp svlsp_compiler svlsp_db svlsp_lint svlsp_options)
 
 # ---------------------------------------------------------------------------
 # Server binary
@@ -308,6 +319,7 @@ add_executable(unit_tests
     tests/unit/lsp/test_completion_visibility.cpp
     tests/unit/lsp/test_completion_scope.cpp
     tests/unit/lsp/test_completion_with.cpp
+    tests/unit/lint/test_lint_rules.cpp
     tests/unit/lsp/test_completion_specialization.cpp
     tests/unit/lsp/test_fuzzy_match.cpp
     tests/unit/lsp/test_completion.cpp

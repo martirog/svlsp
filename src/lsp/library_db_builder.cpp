@@ -1,4 +1,5 @@
 #include "lsp/library_db_builder.h"
+#include "lint/lint_runner.h"
 #include "compiler/path_names.h"
 #include "lsp/project_manifest_parser.h"
 #include "lsp/symbol_resolution.h"
@@ -109,6 +110,31 @@ LibraryDbBuilder::Result LibraryDbBuilder::build(
         sdb.setLibraryIncludeDirs(config.includeDirs);
         if (!buildVersion.empty())
             sdb.setBuiltByVersion(buildVersion);
+
+        // The project's lint rules (plan.md §6.50), inline: no editor to wait
+        // for. A file linted before with the same text and rules keeps its rows.
+        {
+            const std::string canon = pathnames::canonical(configPath);
+            const std::string rulesPath = lintRulesPathFor(canon, config.lintRules);
+            std::optional<LintRuleSet> rules;
+            if (!rulesPath.empty())
+                rules = loadLintRules(rulesPath, std::filesystem::path(canon).parent_path().string());
+            if (rules) {
+                for (const auto& [line, msg] : rules->problems)
+                    result.libraryWarnings.push_back("lint rules " + rulesPath + ":" +
+                                                     std::to_string(line) + ": " + msg);
+            }
+            if (rules && !rules->rules.empty()) {
+                std::vector<std::string> units;
+                for (auto& [unit, origin] : sdb.projectUnits(canon)) units.push_back(unit);
+                Database::Transaction txn(db, "lint");
+                lintUnits(sdb, *rules, units);
+                txn.commit();
+            } else {
+                sdb.clearDiagnostics("lint");
+                sdb.clearLintState();
+            }
+        }
 
         if (auto stmt = db.prepare("SELECT COUNT(*) FROM diagnostics"); stmt.step())
             result.diagnosticCount = stmt.columnInt(0);

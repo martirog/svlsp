@@ -223,6 +223,17 @@ class Client:
                 sys.exit(f"lsp_perf: no diagnostics for version {version} within {timeout} s")
             return found()
 
+    def wait_second_diagnostics(self, uri, version, since, timeout=10):
+        """Time of the second diagnostics for (uri, version) after `since`
+        (a lint job's publish, plan.md §6.50), or None."""
+        def found():
+            ts = [t for t, p in self.diagnostics
+                  if t >= since and p["uri"] == uri and p.get("version") == version]
+            return ts[1] if len(ts) > 1 else None
+        with self.cv:
+            self.cv.wait_for(lambda: found() is not None or self.eof, timeout)
+            return found()
+
     def wait_progress_done(self, since, timeout=None):
         """Time the last $/progress begun after `since` ended, or None if
         none began (a server that reports no progress)."""
@@ -472,6 +483,10 @@ def run(args):
     budgets = json.loads((ROOT / "tests/perf/budgets.json").read_text())
     work = Path(tempfile.mkdtemp(prefix=f"svlsp-perf-{scenario['name']}."))
     prepare_workspace(scenario, work)
+    if args.lint_rules:
+        # Beside the project config (plan.md §6.50): the shallowest one.
+        configs = sorted(work.rglob(".svlsp.json"), key=lambda p: len(p.parts))
+        shutil.copy(args.lint_rules, str((configs[0].parent if configs else work) / ".svlsp-lint.json"))
     reqlog_path = work / "requests.log"
     reqlog = RequestLog(reqlog_path)
 
@@ -582,7 +597,7 @@ def run(args):
     if "edit" in scenario and not args.only:
         at = offset_of(text, scenario["edit"]["at"])
         edited = text[:at] + scenario["edit"]["text"] + text[at:]
-        diag_ms = []
+        diag_ms, lint_ms = [], []
         for i in range(args.warmup + args.repeat):
             version += 1
             body = edited if i % 2 == 0 else text
@@ -593,6 +608,10 @@ def run(args):
             t = client.wait_diagnostics(uri, version, t0)
             if i >= args.warmup:
                 diag_ms.append((t - t0) * 1000)
+            if args.lint_rules:
+                t2 = client.wait_second_diagnostics(uri, version, t0)
+                if t2 is not None and i >= args.warmup:
+                    lint_ms.append((t2 - t0) * 1000)
         if (args.warmup + args.repeat) % 2:
             version += 1
             t0 = time.perf_counter()
@@ -605,6 +624,12 @@ def run(args):
                         diag_ms, [float(s) for s in srun], [], 1, 0)
         row["verdict"] = verdict(row, budgets)
         rows.append(row)
+        if args.lint_rules:
+            lrun = [run for what, _, run in reqlog.new_lines() if what == "lint"]
+            row = summarize("edit -> lint diagnostics (2nd publish)", "diagnostics",
+                            lint_ms, [float(s) for s in lrun], [], 1, 0)
+            row["verdict"] = verdict(row, budgets)
+            rows.append(row)
         memory.phase("edits (recompiles)")
 
     # Typing: one character every --type-interval ms, completion after
@@ -792,6 +817,9 @@ def main():
     ap.add_argument("--server-arg", action="append", default=[], metavar="ARG",
                     help="pass ARG to the server (repeatable), e.g. --in-process-parse")
     ap.add_argument("--json", help="also write the results here")
+    ap.add_argument("--lint-rules", metavar="FILE",
+                    help="a .svlsp-lint.json for the project (plan.md §6.50); adds the "
+                         "edit -> lint diagnostics row")
     ap.add_argument("--check", action="store_true", help="exit 1 if any p90 is over budget")
     ap.add_argument("--max-rss", type=float, metavar="MB",
                     help="exit 1 if the server's peak RSS goes over MB (a per-user limit)")

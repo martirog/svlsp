@@ -658,6 +658,17 @@ WalkResult CompilationController::walk(const std::string& source,
                     : SvTreeWalker::walk(source, sourceMap, collectDocs, initialScope);
 }
 
+std::vector<CallRecord> CompilationController::storedCalls(const std::string& data)
+{
+    std::vector<bool> resolved;
+    return parseCalls(data, resolved);
+}
+
+std::vector<TypeRefRecord> CompilationController::storedTypeRefs(const std::string& data)
+{
+    return parseTypeRefs(data);
+}
+
 std::string CompilationController::hashContent(const std::string& text)
 {
     return contentHash(text);

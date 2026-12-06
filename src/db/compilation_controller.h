@@ -30,6 +30,13 @@
 // against a file path instead of ":memory:".
 class CompilationController {
 public:
+    // For the lint pass (plan.md §6.50): a text's content hash as `files`
+    // stores it, and a unit's stored calls and type references
+    // (unit_checks 'calls' / 'types') read back.
+    static std::string textHash(const std::string& text) { return hashContent(text); }
+    static std::vector<CallRecord> storedCalls(const std::string& data);
+    static std::vector<TypeRefRecord> storedTypeRefs(const std::string& data);
+
     // `logStream`, when non-null, receives one line per file this controller
     // parses/persists (the primary file on every call, plus every `include`d
     // file discovered on a cache-miss pass) — lets a caller confirm a

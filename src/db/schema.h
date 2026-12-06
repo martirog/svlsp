@@ -4,7 +4,7 @@ namespace db {
 
 // Current schema version.  Increment and add a migration in Database::initSchema
 // whenever the schema changes.
-inline constexpr int SCHEMA_VERSION = 26;
+inline constexpr int SCHEMA_VERSION = 27;
 
 // DDL executed on a fresh (version-0) database — always reflects the latest schema.
 inline constexpr const char* SCHEMA_DDL = R"sql(
@@ -211,6 +211,15 @@ CREATE TABLE unit_check_names (
 );
 CREATE INDEX idx_unit_check_names_file ON unit_check_names(file_id);
 
+-- What each file was last linted with (plan.md §6.50 D6, schema v27): a
+-- hash of the text the lint read and of the rules file. A lint job whose
+-- pair is unchanged keeps the file's 'lint' diagnostics as they are.
+CREATE TABLE lint_files (
+    file_id    INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+    text_hash  TEXT NOT NULL,
+    rules_hash TEXT NOT NULL
+);
+
 -- What each unit read of the macros the files before it left (plan.md
 -- §6.43, schema v23): a name it looked up before defining or undefining
 -- it, and what it found -- a definition's fingerprint, '' for none, and
@@ -414,12 +423,25 @@ SELECT f.path AS file, i.scope AS scope, i.pkg_name AS package, i.item AS item,
        i.is_export AS is_export
 FROM imports i JOIN files f ON f.id = i.file_id;
 
--- Diagnostics. severity is LSP's: 1 error, 2 warning, 3 information.
--- col and end_col are 0-based, end_col exclusive (0: one character).
+-- Diagnostics. severity is LSP's: 1 error, 2 warning, 3 information, 4
+-- hint. col and end_col are 0-based, end_col exclusive (0: one character).
+-- rule is a lint row's rule id (source 'lint', schema v27), else ''.
 CREATE VIEW IF NOT EXISTS v_diagnostics AS
 SELECT f.path AS file, d.line AS line, d.col AS col, d.end_col AS end_col,
-       d.severity AS severity, d.message AS message, d.source AS source
+       d.severity AS severity, d.message AS message, d.source AS source,
+       CASE WHEN d.source = 'lint' THEN d.subject ELSE '' END AS rule
 FROM diagnostics d JOIN files f ON f.id = d.file_id;
+)sql";
+
+// SQL applied when migrating an existing v26 database to v27: what each
+// file was last linted with (plan.md §6.50 D6).
+inline constexpr const char* MIGRATION_V26_TO_V27 = R"sql(
+CREATE TABLE IF NOT EXISTS lint_files (
+    file_id    INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+    text_hash  TEXT NOT NULL,
+    rules_hash TEXT NOT NULL
+);
+UPDATE schema_version SET version = 27;
 )sql";
 
 // SQL applied when migrating an existing v25 database to v26: the names

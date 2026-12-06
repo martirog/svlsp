@@ -212,6 +212,7 @@ void Database::initSchema()
                            : db::MIGRATION_V24_TO_V25);
     }
     if (v < 26) execute(db::MIGRATION_V25_TO_V26);
+    if (v < 27) execute(db::MIGRATION_V26_TO_V27);
     // v22: the external read-only views (plan.md §6.20), re-created on
     // every migration.
     // (Also when the v16 repair set back a current database.)

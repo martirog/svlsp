@@ -107,6 +107,10 @@ ProjectConfig ProjectManifestParser::parse(const std::string& path) {
     config.libraryDbSources = readLibraryDbSources(obj, baseDir, path);
     for (const auto& raw : readStringArray(obj, "preincludes", path))
         config.preincludes.push_back(resolvePreinclude(baseDir, raw));
+    if (const lsp::json::Value* v = obj.find("lintRules")) {
+        if (!v->isString()) throw std::runtime_error(path + ": \"lintRules\" must be a string");
+        config.lintRules = v->string();
+    }
 
     if (const lsp::json::Value* v = obj.find("defines")) {
         if (!v->isObject()) {
