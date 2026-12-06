@@ -320,6 +320,26 @@ std::vector<IncludeSiteRow> SymbolDatabase::includeSitesOf(const std::string& pa
     return rows;
 }
 
+std::vector<std::pair<int, std::string>> SymbolDatabase::includesWrittenIn(
+    const std::string& includerPath) const
+{
+    const int64_t fid = fileIdFor(includerPath);
+    if (fid < 0) return {};
+    auto stmt = m_db.prepare(
+        "SELECT s.line, f.path FROM include_sites s "
+        "JOIN files f ON f.id = s.included_file_id "
+        "JOIN files p ON p.id = s.primary_file_id "
+        "WHERE s.includer_file_id = ? ORDER BY s.line, p.parsed_at DESC, p.id DESC");
+    stmt.bind(1, fid);
+    std::vector<std::pair<int, std::string>> out;
+    while (stmt.step()) {
+        const int line = static_cast<int>(stmt.columnInt(0));
+        if (!out.empty() && out.back().first == line) continue;
+        out.emplace_back(line, stmt.columnText(1));
+    }
+    return out;
+}
+
 std::vector<IncludeSiteRecord> SymbolDatabase::includeSitesOfUnit(const std::string& primaryPath) const
 {
     if (auto it = m_unitSitesCache.find(primaryPath); it != m_unitSitesCache.end())

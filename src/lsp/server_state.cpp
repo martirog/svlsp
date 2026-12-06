@@ -67,6 +67,7 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
             .referencesProvider      = lsp::OneOf<bool, lsp::ReferenceOptions>(true),
             .documentHighlightProvider = lsp::OneOf<bool, lsp::DocumentHighlightOptions>(true),
             .documentSymbolProvider  = lsp::OneOf<bool, lsp::DocumentSymbolOptions>(true),
+            .documentLinkProvider    = lsp::DocumentLinkOptions{.resolveProvider = false},
             .workspaceSymbolProvider = lsp::OneOf<bool, lsp::WorkspaceSymbolOptions>(true),
             .renameProvider          = lsp::OneOf<bool, lsp::RenameOptions>(true),
             // svlsp.refresh: bring the project DB up to date with the files

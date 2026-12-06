@@ -35,6 +35,7 @@
       "tier": "point", "at": { "find": "m_rh.set_name(get_full_name());", "sub": "get_full_name" } },
     { "name": "definition: own method", "method": "textDocument/definition",
       "tier": "point", "at": { "find": "m_rh.set_name(get_full_name());", "sub": "get_full_name" } },
+    { "name": "documentLink", "method": "textDocument/documentLink", "tier": "point" },
     { "name": "documentSymbol", "method": "textDocument/documentSymbol", "tier": "point" },
     { "name": "references: get_name (whole library)", "method": "textDocument/references",
       "tier": "navigation", "at": { "find": "m_children[child.get_name()] = child;", "sub": "get_name" },

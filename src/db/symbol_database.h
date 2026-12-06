@@ -269,6 +269,11 @@ public:
     // (primary path, includer path, line). {} for a file never included.
     std::vector<IncludeSiteRow> includeSitesOf(const std::string& path) const;
 
+    // The `include sites written in `includerPath` (this DB): {1-based line,
+    // the included file}, one per line, by line. Where units differ on a
+    // line's file, the one of the unit compiled last (plan.md §6.60 D1).
+    std::vector<std::pair<int, std::string>> includesWrittenIn(const std::string& includerPath) const;
+
     // Every file `primaryPath`'s compile included, each with its first
     // `include site (scope left ""), in the order the compile recorded them:
     // this DB's first, then each attached library DB's for files not seen
