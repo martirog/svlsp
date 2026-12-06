@@ -12393,7 +12393,16 @@ gets.
 
 ### 6.61 Prepare Rename: Rename Checks First
 
-**Status:** planned 2026-12-06, not started.
+**Status:** done 2026-12-07. S1 as planned (`RenameProvider::prepareRename`,
+`ReferencesProvider::libraryDeclarationAt`). Refused with a
+`RequestFailed` saying why: a keyword, a system task, `new`, a name with
+no known declaration (a built-in method, an undeclared name), a macro
+with no recorded `` `define `` (a command-line one), a symbol only a
+library declares. Off an identifier (or in a comment) it is null. Tests:
+3 unit cases (`test_prepare_rename.cpp`), `test_77_prepare_rename.sh`
+(2 Emacs cases; test_11 and test_50's renames still pass with lsp-mode
+asking first). lsp_perf, release, p90: small 0.4 ms, uvm 0.6 ms. The
+full Emacs suite: 409/409.
 
 **What a user gets.** `lsp-rename` prompts with the exact name. On
 something that can't be renamed (a keyword, a library symbol, a built-in,
