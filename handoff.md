@@ -1023,7 +1023,9 @@ What §6.29 changed that other work must know about:
 ## Other open work (priority roughly top-down)
 
 - **§6.51-§6.66** the LSP requests svlsp doesn't answer -- planned
-  2026-12-06, not started (plan.md "LSP Coverage Review", one section
+  2026-12-06, being done in the review's order (each section's
+  **Status:** says what is done; §6.51 highlight done 2026-12-06)
+  (plan.md "LSP Coverage Review", one section
   each): highlight, implementation, type and call hierarchy (lsp-treemacs
   sends the pre-3.17 `textDocument/typeHierarchy`: a generic handler),
   quick fixes, inlay hints, folding, selection, type definition, include

@@ -11902,8 +11902,12 @@ point 400 ms, navigation 1000 ms).
 
 ### 6.51 Document Highlight: Every Use of the Symbol in This File
 
-**Status:** planned 2026-12-06, not started (see the coverage review
-above).
+**Status:** done 2026-12-06. S1 and S2 as planned (`findOccurrences`
+gains `onlyCurrentFile`; `src/lsp/document_highlight.{h,cpp}`), D1 and D2
+as recommended. Tests: 6 unit cases (`test_document_highlight.cpp`),
+`test_71_document_highlight.sh` (3 Emacs cases). lsp_perf, release, p90:
+small 0.9 ms, uvm 1.9 ms (local member) / 10.0 ms (a library method,
+whose references take ~300 ms), gen 0.6 ms (references there: 31 ms).
 
 **What a user gets.** With the cursor on a name, its uses in the file are
 highlighted, and its declaration differently. lsp-mode asks for this
