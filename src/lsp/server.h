@@ -20,6 +20,7 @@
 #include "rename.h"
 #include "server_state.h"
 #include "signature_help.h"
+#include "type_hierarchy.h"
 #include "workspace_symbols.h"
 #include "project_registry.h"
 #include "request_log.h"

@@ -277,6 +277,7 @@ add_library(svlsp_lib STATIC
     src/lsp/server_state.cpp
     src/lsp/symbol_utils.cpp
     src/lsp/symbol_resolution.cpp
+    src/lsp/type_hierarchy.cpp
     src/lsp/workspace_symbols.cpp
     src/lsp/project_manifest_parser.cpp
     src/lsp/project_registry.cpp
@@ -337,6 +338,7 @@ add_executable(unit_tests
     tests/unit/lsp/test_document_symbols.cpp
     tests/unit/lsp/test_hover.cpp
     tests/unit/lsp/test_implementation.cpp
+    tests/unit/lsp/test_type_hierarchy.cpp
     tests/unit/lsp/test_document_highlight.cpp
     tests/unit/lsp/test_references.cpp
     tests/unit/lsp/test_references_scoped.cpp

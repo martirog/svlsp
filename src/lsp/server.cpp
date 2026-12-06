@@ -1246,6 +1246,51 @@ void LanguageServer::registerHandlers()
                     return ImplementationProvider::getImplementation(params, req.db(), doc->text);
                 });
             })
+        .add<lsp::requests::TextDocument_PrepareTypeHierarchy>(
+            [this](lsp::TypeHierarchyPrepareParams&& params) {
+                toInternal(params.textDocument.uri);
+                const auto uri = params.textDocument.uri;
+                return answer<lsp::requests::TextDocument_PrepareTypeHierarchy>(uri, [this, params]() {
+                    Request req{*this, "textDocument/prepareTypeHierarchy",
+                                requestWhere(params.textDocument.uri, params.position)};
+                    const auto doc = m_store.find(params.textDocument.uri);
+                    if (!doc) return lsp::TextDocument_PrepareTypeHierarchyResult{nullptr};
+                    return TypeHierarchyProvider::prepare(params, req.db(), doc->text);
+                });
+            })
+        .add<lsp::requests::TypeHierarchy_Supertypes>(
+            [this](lsp::TypeHierarchySupertypesParams&& params) {
+                Request req{*this, "typeHierarchy/supertypes"};
+                return TypeHierarchyProvider::supertypes(params, req.db());
+            })
+        .add<lsp::requests::TypeHierarchy_Subtypes>(
+            [this](lsp::TypeHierarchySubtypesParams&& params) {
+                Request req{*this, "typeHierarchy/subtypes"};
+                return TypeHierarchyProvider::subtypes(params, req.db());
+            })
+        // lsp-treemacs's pre-3.17 request (plan.md §6.53 S2): no generated
+        // type, so a generic handler.
+        .add("textDocument/typeHierarchy",
+             lsp::MessageHandler::GenericAsyncMessageCallback(
+                 [this](lsp::json::Value&& params)
+                     -> lsp::AsyncRequestResult<lsp::MessageHandler::GenericMessage> {
+                     lsp::DocumentUri uri;
+                     if (params.isObject())
+                         if (const auto* td = params.object().find("textDocument");
+                             td && td->isObject())
+                             if (const auto* u = td->object().find("uri"); u && u->isString())
+                                 uri = lsp::DocumentUri{lsp::Uri::parse(u->string())};
+                     toInternal(uri);
+                     return answer<lsp::MessageHandler::GenericMessage>(
+                         uri, [this, uri, params = std::move(params)]() {
+                             Request req{*this, "textDocument/typeHierarchy"};
+                             const std::string path{uri.path()};
+                             if (path.empty()) return lsp::json::Value{nullptr};
+                             const auto text = currentTextFor(path);
+                             if (!text) return lsp::json::Value{nullptr};
+                             return TypeHierarchyProvider::legacy(params, path, *text, req.db());
+                         });
+                 }))
         .add<lsp::requests::TextDocument_DocumentHighlight>(
             [this](lsp::DocumentHighlightParams&& params) {
                 toInternal(params.textDocument.uri);
