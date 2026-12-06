@@ -12079,7 +12079,23 @@ buffer.
 
 ### 6.54 Call Hierarchy: Who Calls This, and What It Calls
 
-**Status:** planned 2026-12-06, not started.
+**Status:** done 2026-12-06. S1-S3 as planned, D1-D3 as recommended
+(`src/lsp/call_hierarchy.{h,cpp}`; `SymbolDatabase::scopeRowsOfFile`
+gives a file's scope rows in an attached library DB too, so a library
+caller is grouped). A whole-statement call is `;` next, and before the
+name (past a receiver chain) `;`, `)` or a statement keyword (`begin`,
+`else`, `fork`, `initial`, ...). Not done: D2's "initial" / "always"
+detail -- a caller outside a subroutine is the module (or class,
+package) itself. Tests: 4 unit cases (`test_call_hierarchy.cpp`),
+`test_74_call_hierarchy.sh` (3 Emacs cases; lsp-treemacs as test_73).
+lsp_perf gains `itemFrom` (a request on the item a prepare request
+returns). Release p90: uvm incoming `get_full_name` 326 ms (270 calls),
+outgoing `build_phase` 7.2 ms; gen outgoing 30 ms, incoming of an env's
+`build_phase` ~1 s (141 callers) -- over the navigation budget, as is
+references on that name (1.0 s): the search is the cost (measured: the
+grouping adds ~10 ms). The full Emacs suite on this commit: 403/404,
+test_37's included-file diagnostics case failing once and passing on its
+own twice (a timing flake, watched).
 
 **What a user gets.** `lsp-treemacs-call-hierarchy` shows the functions
 and tasks that call the one at point (incoming), or with a prefix the
