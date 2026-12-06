@@ -4,7 +4,7 @@ namespace db {
 
 // Current schema version.  Increment and add a migration in Database::initSchema
 // whenever the schema changes.
-inline constexpr int SCHEMA_VERSION = 27;
+inline constexpr int SCHEMA_VERSION = 28;
 
 // DDL executed on a fresh (version-0) database — always reflects the latest schema.
 inline constexpr const char* SCHEMA_DDL = R"sql(
@@ -39,7 +39,10 @@ CREATE TABLE files (
 -- prototype does). `type_params` / `type_args` (schema v25, plan.md §6.44
 -- S6), '\x1F'-joined: a Class row's parameter port names in order; the
 -- `#(...)` actuals of the class type a Signal / Typedef is declared with, or
--- of a Class's `extends` (a named one written `.N(text)`).
+-- of a Class's `extends` (a named one written `.N(text)`). `implements`
+-- (schema v28, plan.md §6.52 S3), '\x1F'-joined: a Class row's `implements`
+-- interface classes, or an interface class's `extends` after the first
+-- (the first is its detail), each as written without `#(...)`.
 CREATE TABLE symbols (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
     file_id  INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
@@ -55,7 +58,8 @@ CREATE TABLE symbols (
     end_col  INTEGER NOT NULL DEFAULT 0,
     is_static INTEGER NOT NULL DEFAULT 0,
     type_params TEXT NOT NULL DEFAULT '',
-    type_args   TEXT NOT NULL DEFAULT ''
+    type_args   TEXT NOT NULL DEFAULT '',
+    implements  TEXT NOT NULL DEFAULT ''
 );
 
 -- Exact-name lookup (workspace/definition queries).
@@ -394,7 +398,8 @@ CREATE VIEW IF NOT EXISTS v_classes AS
 SELECT s.name AS name, s.scope AS scope,
        CASE WHEN s.scope = '' THEN s.name ELSE s.scope || '::' || s.name END
            AS qualified_name,
-       s.detail AS base, f.path AS file, s.line AS line, s.end_line AS end_line
+       s.detail AS base, f.path AS file, s.line AS line, s.end_line AS end_line,
+       replace(s.implements, char(31), ', ') AS implements
 FROM symbols s JOIN files f ON f.id = s.file_id
 WHERE s.kind = 'Class';
 
@@ -442,6 +447,14 @@ CREATE TABLE IF NOT EXISTS lint_files (
     rules_hash TEXT NOT NULL
 );
 UPDATE schema_version SET version = 27;
+)sql";
+
+// SQL applied when migrating an existing v27 database to v28: a class's
+// `implements` list (plan.md §6.52 S3). Existing rows read '' until their
+// file is recompiled (a new svlsp build resets every file anyway).
+inline constexpr const char* MIGRATION_V27_TO_V28 = R"sql(
+ALTER TABLE symbols ADD COLUMN implements TEXT NOT NULL DEFAULT '';
+UPDATE schema_version SET version = 28;
 )sql";
 
 // SQL applied when migrating an existing v25 database to v26: the names

@@ -633,6 +633,7 @@ public:
         if (m_records.size() > before) {
             m_records[before].typeParams = formalParameterNames(ctx->parameter_port_list());
             m_records[before].typeArgs   = classTypeArgs(ctx->class_type());
+            m_records[before].implements = interfaceClassNames(ctx->interface_class_type(), 0);
         }
     }
 
@@ -677,14 +678,40 @@ public:
         auto* id = ctx->class_identifier(0)->IDENTIFIER();
         std::string parentClass;
         if (!ctx->interface_class_type().empty())
-            if (auto* pci = ctx->interface_class_type(0)->ps_class_identifier())
-                if (auto* ci = pci->class_identifier())
-                    if (auto* pid = ci->IDENTIFIER()) {
-                        const auto pkg = packageScopeName(pci->package_scope());
-                        parentClass = pkg.empty() ? pid->getText() : pkg + "::" + pid->getText();
-                    }
+            parentClass = interfaceClassName(ctx->interface_class_type(0));
         for (auto* ict : ctx->interface_class_type()) recordTypeRef(ict->ps_class_identifier());
+        const size_t before = m_records.size();
         pushId(ParseRecordKind::Class, id, ctx, currentScope(), parentClass);
+        // plan.md §6.52 S3: the interface classes it extends after the first.
+        if (m_records.size() > before)
+            m_records[before].implements = interfaceClassNames(ctx->interface_class_type(), 1);
+    }
+
+    // `pkg::name` or `name` of an interface_class_type, without `#(...)`;
+    // "" when it has no identifier.
+    std::string interfaceClassName(SvParser::Interface_class_typeContext* ict) {
+        if (!ict) return {};
+        if (auto* pci = ict->ps_class_identifier())
+            if (auto* ci = pci->class_identifier())
+                if (auto* pid = ci->IDENTIFIER()) {
+                    const auto pkg = packageScopeName(pci->package_scope());
+                    return pkg.empty() ? pid->getText() : pkg + "::" + pid->getText();
+                }
+        return {};
+    }
+
+    // interfaceClassName of each of `types` from index `from` on,
+    // '\x1F'-joined (plan.md §6.52 S3).
+    std::string interfaceClassNames(const std::vector<SvParser::Interface_class_typeContext*>& types,
+                                    size_t from) {
+        std::string out;
+        for (size_t i = from; i < types.size(); ++i) {
+            const auto name = interfaceClassName(types[i]);
+            if (name.empty()) continue;
+            if (!out.empty()) out += '\x1F';
+            out += name;
+        }
+        return out;
     }
 
     void exitInterface_class_declaration(

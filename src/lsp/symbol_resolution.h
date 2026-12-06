@@ -186,3 +186,14 @@ std::vector<SymbolRow> viewMembers(SymbolDatabase& db, const SymbolRow& view);
 // rename -- a virtual method, its overrides and calls dispatched to either
 // must be renamed together.
 SymbolRow overrideFamilyRoot(SymbolDatabase& db, const SymbolRow& row);
+
+// plan.md §6.52/§6.53. A Class row's direct supertypes: its base, then each
+// `implements` interface class (an interface class: each one it extends),
+// resolved where the class is declared; an unresolvable one is left out.
+std::vector<SymbolRow> classSupertypes(SymbolDatabase& db, const SymbolRow& cls);
+// The classes that name `cls` as a direct supertype (`extends` or
+// `implements`) and resolve that name to `cls` itself -- not to a
+// same-named class in another package. Attached library DBs included.
+std::vector<SymbolRow> directSubclasses(SymbolDatabase& db, const SymbolRow& cls);
+// directSubclasses, transitively, each class once (cycle-guarded).
+std::vector<SymbolRow> allSubclasses(SymbolDatabase& db, const SymbolRow& cls);

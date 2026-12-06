@@ -70,7 +70,7 @@ SELECT name, base FROM uvm.v_classes WHERE name LIKE 'uvm_%';
 These views are the stable interface. A later schema may add views, or
 columns at the end of a view. It won't rename or remove any. Use them
 rather than the raw tables. The tables change shape whenever svlsp needs
-them to (27 schema versions so far).
+them to (28 schema versions so far).
 
 General rules:
 - Lines are 1-based. Columns are 0-based.
@@ -121,6 +121,7 @@ Function and task arguments are not included.
 | `qualified_name` | `scope::name` (`name` when `scope` is `''`); unique |
 | `base` | the class it extends, as written without parameters (`uvm_driver`, not `uvm_driver #(item)`); `''` for none |
 | `file`, `line`, `end_line` | |
+| `implements` | the interface classes it implements, comma-separated, as written without parameters; for an interface class, the ones it extends after the first (the first is `base`); `''` for none (schema v28) |
 
 A `base` is a name, not a reference. Find the base class by name, in
 the class's own package first. It may be in a library DB, or be a type

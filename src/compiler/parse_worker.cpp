@@ -121,6 +121,7 @@ void put(Writer& w, const ParseRecord& p)
     w.u8(p.isStatic ? 1 : 0);
     w.str(p.typeParams);
     w.str(p.typeArgs);
+    w.str(p.implements);
 }
 
 void get(Reader& r, ParseRecord& p)
@@ -140,6 +141,7 @@ void get(Reader& r, ParseRecord& p)
     p.isStatic = r.u8() != 0;
     p.typeParams = r.str();
     p.typeArgs   = r.str();
+    p.implements = r.str();
 }
 
 void put(Writer& w, const ParseError& e)

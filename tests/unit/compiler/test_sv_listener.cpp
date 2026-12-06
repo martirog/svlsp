@@ -2456,6 +2456,31 @@ TEST_CASE("class formals and #(...) actuals are recorded (plan.md §6.44 S6)",
     CHECK(rec(ParseRecordKind::Signal, "p").typeArgs.empty());
 }
 
+TEST_CASE("implements lists are recorded (plan.md §6.52 S3)",
+          "[compiler][listener][implementation]") {
+    auto [recs, errs, imps, insts, calls, incScopes, typeRefs] = walkSource(
+        "package im_p; interface class im_ic3; endclass endpackage\n"
+        "interface class im_ic1; endclass\n"
+        "interface class im_ic2 #(type T = int); endclass\n"
+        "interface class im_ic4 extends im_ic1, im_ic2 #(int), im_p::im_ic3; endclass\n"
+        "class im_base; endclass\n"
+        "class im_c extends im_base implements im_ic1, im_ic2 #(byte), im_p::im_ic3;\n"
+        "endclass\n"
+        "class im_plain; endclass\n");
+    REQUIRE(errs.empty());
+    auto rec = [&](const char* name) {
+        auto* r = findRecord(recs, ParseRecordKind::Class, name);
+        REQUIRE(r != nullptr);
+        return *r;
+    };
+    CHECK(rec("im_c").detail == "im_base");
+    CHECK(rec("im_c").implements == "im_ic1\x1Fim_ic2\x1Fim_p::im_ic3");
+    CHECK(rec("im_ic4").detail == "im_ic1");
+    CHECK(rec("im_ic4").implements == "im_ic2\x1Fim_p::im_ic3");
+    CHECK(rec("im_plain").implements.empty());
+    CHECK(rec("im_ic1").implements.empty());
+}
+
 TEST_CASE("a type parameter default's and a module variable's #(...) actuals are recorded "
           "(plan.md §6.45 S1)",
           "[compiler][listener][specialization]") {

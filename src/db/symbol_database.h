@@ -377,6 +377,23 @@ public:
     };
     TypeArgs typeArgsOf(const SymbolRow& row) const;
 
+    // A Class row that may name `name` as a supertype (plan.md §6.52): its
+    // base (`detail`) or one of its `implements` (schema v28) is `name` or
+    // ends in `::name`. A superset (the caller resolves each written name);
+    // from this DB and every attached one. `supertypes` is the row's
+    // written supertype names: its base first (if any), then each
+    // `implements` entry.
+    struct ClassCandidate {
+        SymbolRow                row;
+        std::vector<std::string> supertypes;
+    };
+    std::vector<ClassCandidate> classesNamingSupertype(const std::string& name) const;
+    // Every Class row with a supertype, as ClassCandidate (one scan per DB;
+    // a walk down a whole hierarchy).
+    std::vector<ClassCandidate> classesWithSupertypes() const;
+    // A Class row's written supertype names, as ClassCandidate::supertypes.
+    std::vector<std::string> supertypeNamesOf(const SymbolRow& row) const;
+
     // Delete `fileId`'s diagnostics from `source` (schema.h's
     // diagnostics.source) then insert `errors` as that source's. Other
     // sources' rows are left alone.

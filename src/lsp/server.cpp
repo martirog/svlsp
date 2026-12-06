@@ -1234,6 +1234,18 @@ void LanguageServer::registerHandlers()
                         [this](const std::string& path) { return currentTextFor(path); });
                 });
             })
+        .add<lsp::requests::TextDocument_Implementation>(
+            [this](lsp::ImplementationParams&& params) {
+                toInternal(params.textDocument.uri);
+                const auto uri = params.textDocument.uri;
+                return answer<lsp::requests::TextDocument_Implementation>(uri, [this, params]() {
+                    Request req{*this, "textDocument/implementation",
+                                requestWhere(params.textDocument.uri, params.position)};
+                    const auto doc = m_store.find(params.textDocument.uri);
+                    if (!doc) return lsp::TextDocument_ImplementationResult{nullptr};
+                    return ImplementationProvider::getImplementation(params, req.db(), doc->text);
+                });
+            })
         .add<lsp::requests::TextDocument_DocumentHighlight>(
             [this](lsp::DocumentHighlightParams&& params) {
                 toInternal(params.textDocument.uri);

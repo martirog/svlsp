@@ -130,6 +130,10 @@ struct ParseRecord {
     // -- each one's text, a named one as `.N(text)`.
     std::string     typeParams{};
     std::string     typeArgs{};
+    // plan.md §6.52 S3, '\x1F'-joined: a Class's `implements` interface
+    // classes, or an interface class's `extends` after the first (the
+    // first is its detail), each as written without `#(...)`.
+    std::string     implements{};
 };
 
 struct ParseError {

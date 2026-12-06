@@ -233,6 +233,13 @@ public:
     std::optional<ResolvedSymbol> resolveAt(size_t offset, int depth);
     SymbolRow overrideFamilyRoot(const SymbolRow& row) const;
 
+    // plan.md §6.52: a class's written supertype `name`, resolved where
+    // the class is declared.
+    std::optional<SymbolRow> supertypeOf(const SymbolRow& cls, const std::string& name) const
+    {
+        return resolveTypeName(name, cls.filePath, posOf(cls));
+    }
+
 private:
     SymbolDatabase&    m_db;
     const std::string& m_path;
@@ -1551,6 +1558,104 @@ std::vector<SymbolRow> viewMembers(SymbolDatabase& db, const SymbolRow& view)
     for (const auto& name : viewMemberNames(view.detail))
         if (auto m = resolver.memberOf(view, name, KindFilter::Value)) rows.push_back(*m);
     return rows;
+}
+
+namespace {
+bool sameDeclaration(const SymbolRow& a, const SymbolRow& b)
+{
+    return a.filePath == b.filePath && a.line == b.line && a.col == b.col && a.name == b.name &&
+           a.kind == b.kind;
+}
+} // namespace
+
+std::vector<SymbolRow> classSupertypes(SymbolDatabase& db, const SymbolRow& cls)
+{
+    const std::string noText;
+    Resolver resolver(db, cls.filePath, noText);
+    std::vector<SymbolRow> out;
+    for (const auto& name : db.supertypeNamesOf(cls))
+        if (auto r = resolver.supertypeOf(cls, name))
+            if (!sameDeclaration(*r, cls)) out.push_back(*r);
+    return out;
+}
+
+namespace {
+std::string lastSegmentOf(const std::string& t)
+{
+    const auto sep = t.rfind("::");
+    return sep == std::string::npos ? t : t.substr(sep + 2);
+}
+
+// The candidates (classes naming cls.name as a supertype) that mean `cls`.
+std::vector<SymbolRow> subclassesAmong(SymbolDatabase& db, const SymbolRow& cls,
+                                       const std::vector<const SymbolDatabase::ClassCandidate*>& cands)
+{
+    std::vector<SymbolRow> out;
+    if (cls.kind != "Class" || cands.empty()) return out;
+    // The written name needs no resolution when nothing else could be
+    // meant by it: one class of that name, and no typedef or type
+    // parameter that might alias another.
+    bool unique = true;
+    int classes = 0;
+    for (const auto& r : db.findSymbolsByName(cls.name)) {
+        if (r.kind == "Class") ++classes;
+        if ((r.kind == "Typedef" && !isForwardTypedef(r)) || r.kind == "TypeParameter")
+            unique = false;
+    }
+    unique = unique && classes == 1;
+    const std::string noText;
+    for (const auto* cand : cands) {
+        if (sameDeclaration(cand->row, cls)) continue;
+        Resolver resolver(db, cand->row.filePath, noText);
+        for (const auto& name : cand->supertypes) {
+            if (lastSegmentOf(name) != cls.name) continue;
+            bool match = unique;
+            if (!match)
+                if (auto r = resolver.supertypeOf(cand->row, name)) match = sameDeclaration(*r, cls);
+            if (match) {
+                out.push_back(cand->row);
+                break;
+            }
+        }
+    }
+    return out;
+}
+} // namespace
+
+std::vector<SymbolRow> directSubclasses(SymbolDatabase& db, const SymbolRow& cls)
+{
+    const auto cands = db.classesNamingSupertype(cls.name);
+    std::vector<const SymbolDatabase::ClassCandidate*> ptrs;
+    for (const auto& c : cands) ptrs.push_back(&c);
+    return subclassesAmong(db, cls, ptrs);
+}
+
+std::vector<SymbolRow> allSubclasses(SymbolDatabase& db, const SymbolRow& cls)
+{
+    // Every class with a supertype once, indexed by each supertype's last
+    // name segment.
+    const auto all = db.classesWithSupertypes();
+    std::unordered_map<std::string, std::vector<const SymbolDatabase::ClassCandidate*>> byName;
+    for (const auto& c : all) {
+        std::set<std::string> names;
+        for (const auto& t : c.supertypes) names.insert(lastSegmentOf(t));
+        for (const auto& n : names) byName[n].push_back(&c);
+    }
+    std::vector<SymbolRow> out;
+    std::set<std::tuple<std::string, int, int>> seen{{cls.filePath, cls.line, cls.col}};
+    std::vector<SymbolRow> work{cls};
+    while (!work.empty()) {
+        const SymbolRow cur = work.back();
+        work.pop_back();
+        auto it = byName.find(cur.name);
+        if (it == byName.end()) continue;
+        for (auto& sub : subclassesAmong(db, cur, it->second))
+            if (seen.insert({sub.filePath, sub.line, sub.col}).second) {
+                out.push_back(sub);
+                work.push_back(sub);
+            }
+    }
+    return out;
 }
 
 SymbolRow overrideFamilyRoot(SymbolDatabase& db, const SymbolRow& row)

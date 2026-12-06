@@ -443,8 +443,8 @@ void SymbolDatabase::replaceSymbols(int64_t fileId,
     auto ins = m_db.prepare(
         "INSERT INTO symbols "
         "(file_id,kind,name,line,col,parent,detail,end_line,scope,access,end_col,is_static,"
-        "type_params,type_args) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+        "type_params,type_args,implements) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
     for (const auto& r : records) {
         ins.reset();
         ins.bind(1, fileId)
@@ -460,7 +460,8 @@ void SymbolDatabase::replaceSymbols(int64_t fileId,
            .bind(11, r.endCol)
            .bind(12, r.isStatic ? 1 : 0)
            .bind(13, r.typeParams)
-           .bind(14, r.typeArgs);
+           .bind(14, r.typeArgs)
+           .bind(15, r.implements);
         ins.step();
     }
 
@@ -552,6 +553,106 @@ SymbolDatabase::TypeArgs SymbolDatabase::typeArgsOf(const SymbolRow& row) const
         if (stmt.step()) return {stmt.columnText(0), stmt.columnText(1)};
     }
     return {};
+}
+
+namespace {
+// A Class row's base (detail) then its '\x1F'-joined implements entries.
+std::vector<std::string> splitSupertypes(const std::string& base, const std::string& implements)
+{
+    std::vector<std::string> out;
+    if (!base.empty()) out.push_back(base);
+    for (size_t start = 0; start < implements.size();) {
+        size_t sep = implements.find('\x1F', start);
+        if (sep == std::string::npos) sep = implements.size();
+        if (sep > start) out.push_back(implements.substr(start, sep - start));
+        start = sep + 1;
+    }
+    return out;
+}
+} // namespace
+
+namespace {
+std::string lastSegment(const std::string& t)
+{
+    const auto sep = t.rfind("::");
+    return sep == std::string::npos ? t : t.substr(sep + 2);
+}
+} // namespace
+
+// `name` empty: every Class row with a supertype.
+static std::vector<SymbolDatabase::ClassCandidate> classCandidates(
+    Database& db, size_t attached, const std::string& name)
+{
+    std::vector<SymbolDatabase::ClassCandidate> out;
+    for (size_t i = 0; i <= attached; ++i) {
+        const std::string schema = i == 0 ? "main" : "lib" + std::to_string(i - 1);
+        bool hasImplements = true;
+        if (i > 0) {
+            auto chk = db.prepare("SELECT 1 FROM pragma_table_info('symbols', '" + schema +
+                                  "') WHERE name = 'implements'");
+            hasImplements = chk.step(); // built before schema v28
+        }
+        // instr() rather than LIKE: `_` is a LIKE wildcard, and names have it.
+        const std::string cond =
+            name.empty() ? std::string("(s.detail <> ''") + (hasImplements ? " OR s.implements <> ''" : "") + ")"
+                         : std::string("(instr(s.detail, ?1) > 0") +
+                               (hasImplements ? " OR instr(s.implements, ?1) > 0" : "") + ")";
+        auto stmt = db.prepare(
+            "SELECT s.id,s.kind,s.name,s.line,s.col,s.parent,s.detail,s.end_line,s.scope,f.path," +
+            std::string(hasImplements ? "s.implements" : "''") + " FROM " + schema +
+            ".symbols s JOIN " + schema + ".files f ON f.id = s.file_id "
+            "WHERE s.kind = 'Class' AND " + cond);
+        if (!name.empty()) stmt.bind(1, name);
+        while (stmt.step()) {
+            SymbolDatabase::ClassCandidate c{rowFromStmt(stmt),
+                                             splitSupertypes(stmt.columnText(6), stmt.columnText(10))};
+            if (!name.empty() &&
+                std::none_of(c.supertypes.begin(), c.supertypes.end(),
+                             [&](const std::string& t) { return lastSegment(t) == name; }))
+                continue;
+            out.push_back(std::move(c));
+        }
+    }
+    return out;
+}
+
+std::vector<SymbolDatabase::ClassCandidate> SymbolDatabase::classesNamingSupertype(
+    const std::string& name) const
+{
+    if (name.empty()) return {};
+    return classCandidates(m_db, m_attachedLibraryPaths.size(), name);
+}
+
+std::vector<SymbolDatabase::ClassCandidate> SymbolDatabase::classesWithSupertypes() const
+{
+    return classCandidates(m_db, m_attachedLibraryPaths.size(), {});
+}
+
+std::vector<std::string> SymbolDatabase::supertypeNamesOf(const SymbolRow& row) const
+{
+    for (size_t i = 0; i <= m_attachedLibraryPaths.size(); ++i) {
+        const std::string schema = i == 0 ? "main" : "lib" + std::to_string(i - 1);
+        if (i > 0) {
+            auto chk = m_db.prepare("SELECT 1 FROM pragma_table_info('symbols', '" + schema +
+                                    "') WHERE name = 'implements'");
+            if (!chk.step()) {
+                // Built before schema v28: only the base is known.
+                auto stmt = m_db.prepare("SELECT 1 FROM " + schema + ".symbols s JOIN " + schema +
+                                         ".files f ON f.id = s.file_id WHERE f.path = ? AND "
+                                         "s.line = ? AND s.col = ? AND s.name = ? AND s.kind = 'Class'");
+                stmt.bind(1, row.filePath).bind(2, row.line).bind(3, row.col).bind(4, row.name);
+                if (stmt.step()) return splitSupertypes(row.detail, "");
+                continue;
+            }
+        }
+        auto stmt = m_db.prepare("SELECT s.implements FROM " + schema + ".symbols s JOIN " +
+                                 schema + ".files f ON f.id = s.file_id "
+                                 "WHERE f.path = ? AND s.line = ? AND s.col = ? AND s.name = ? "
+                                 "AND s.kind = 'Class' LIMIT 1");
+        stmt.bind(1, row.filePath).bind(2, row.line).bind(3, row.col).bind(4, row.name);
+        if (stmt.step()) return splitSupertypes(row.detail, stmt.columnText(0));
+    }
+    return splitSupertypes(row.detail, "");
 }
 
 void SymbolDatabase::replaceDiagnostics(int64_t fileId, const std::vector<ParseError>& errors,

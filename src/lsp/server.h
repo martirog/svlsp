@@ -15,6 +15,7 @@
 #include "document_symbols.h"
 #include "document_store.h"
 #include "hover.h"
+#include "implementation.h"
 #include "references.h"
 #include "rename.h"
 #include "server_state.h"
