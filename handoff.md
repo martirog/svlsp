@@ -1070,18 +1070,16 @@ What §6.29 changed that other work must know about:
   D1-D6 open: walker stays in svlsp, name, history, timing (after
   §6.45 S4), license, one antlr/Catch2 version.
 
-- **§6.50** lint rules (replaces §6.7's outline) -- planned 2026-12-05,
-  decisions D1-D6 taken; lint runs as a lowest-rank `Lint` queue job after
-  the commit, not inside it. A `.svlsp-lint.json` beside the project config,
-  with four kinds of rule:
-  - `declaration` (symbol rows);
-  - `text` (regex per line, comments/strings blanked);
-  - `call` and `type` (stored records).
-
-  It also covers overrides of built-in checks' severity, suppression
-  comments, and `svlsp --lint` for CI. The lint pass reads only stored
-  rows plus text, so a rules edit re-lints without a recompile. Steps
-  S1-S6.
+- **§6.50** lint rules (replaces §6.7's outline) -- **done 2026-12-06**. `.svlsp-lint.json` (or `"lintRules"`) with
+  `declaration`, `text`, `call` and `type` rules, overrides, suppression
+  comments, and `svlsp --lint` for CI. Lint runs as a lowest-rank `Lint`
+  queue job after the commit, from stored rows plus text. Schema v27
+  (`lint_files`, `v_diagnostics.rule`). No-rules cost within noise. The
+  begin/end stress rule over all UVM: +≈0.2 s `--build-db`, and ~0.3 ms
+  lint jobs on gen. Rules that need the parse tree (begin on the next
+  line, "only in constraints", functions outside a class without
+  `automatic`/`static`) are left to a separate whole-tree linter after
+  §6.47, not added to the walker: see §6.50 "Later".
 - **§6.49** completion inside `with` blocks, constraint blocks and
   assertions -- **done 2026-12-05**:
   - inline constraints (object members first, `this.`, `local::`);

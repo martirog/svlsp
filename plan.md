@@ -11413,7 +11413,8 @@ also made gen's edit and UVM's `--build-db` faster, as above.
 
 ### 6.50 Lint Rules: Project-Defined Warnings, Severity Overrides and Suppression
 
-**Status:** planned 2026-12-05; decisions D1-D6 taken the same day (the
+**Status:** **done 2026-12-06**, S1-S6 (see "Done" at the end of this
+section). Planned 2026-12-05; decisions D1-D6 taken the same day (the
 user took the recommendations, with: "all the linting does not need to be
 checked while parsing as it is a diagnostic and not something that needs
 to be in the DB for any of the other LSP functions. This can be done async
@@ -11697,6 +11698,149 @@ rules. `docs/db-schema.md`: source 'lint' and `subject` = the rule id.
 - `make perf-check` (small, uvm, `uvm_src`, gen) against the commit
   before, after S1, S2 and S4, with no rules (the noise rule). gen and
   `uvm_src` are also run with the sample rules file (the step budgets).
+
+#### Done (2026-12-06)
+
+All six steps shipped together, measured as one change.
+
+**What was built.**
+- `src/lint/`, a new library `svlsp_lint`:
+  - `lint_rules`: the loader, validation, globs and `requiredLiteral`
+    (the S2 prefilter);
+  - `lint_engine`: `lintFile`, a pure function over rows, refs and text;
+  - `lint_runner`: prepare, evaluate and store, plus `lintUnits` for
+    `--build-db`;
+  - `lint_filter`: overrides and suppression comments.
+- `src/lsp/lint_report` and `svlsp --lint <config> [--output db]
+  [--fail-on error|warning|info|hint|none]`, which exits 0, 1 or 2.
+- Server:
+  - a `Lint` job kind at rank `kLint = 7`, queued per unit after each
+    real commit (forced) and for every project unit at each load's end
+    (skipped when (text hash, rules hash) is unchanged);
+  - the rules are reread in `finishProject`, so a rules-file change goes
+    through the existing refresh, and `**/*lint*.json` is watched;
+  - rule problems are published on the rules file;
+  - the job publishes with the document version it read;
+  - a commit's own publish comes from the stored rows when a rules file
+    or an `svlsp-` comment is involved, so the previous lint rows stay
+    shown until the new ones replace them (no blinking).
+- Schema v27: `lint_files`. `v_diagnostics` gains `rule`, the lint rule
+  id, and severity 4 (hint) is documented. `DiagnosticRow` carries
+  `subject`.
+- Config: `"lintRules"` in `.svlsp.json`.
+- `--build-db` lints inline. Rule problems are printed as warnings, and
+  no rules clears the lint rows.
+- `tools/lsp_perf.py --lint-rules FILE` adds an "edit -> lint
+  diagnostics (2nd publish)" row, and lint jobs log a `[request] lint`
+  line with their files and text-rule time.
+
+**As planned, with these details.**
+- `within` uses each scope row's line span. A declaration's `within` is
+  the kind of its own `scope`.
+- `type` rules see type references only where the declared-type check
+  runs (documented).
+- A file whose text differs from what was committed (an edit not yet
+  compiled) is skipped by the lint job: its compile lints it again.
+- An overrides-only rules file runs no lint jobs but still filters.
+- A rules change republishes the project's published files.
+- In suppression comments, `--` ends the id list, so a reason can follow.
+
+**The begin/end stress rule (asked for by the user: "add a testcase for
+linting all if and loops use begin end").** A `text` rule that flags any
+`if (`, `for`/`foreach`/`while`/`repeat (`, `forever` and `else` whose
+line does not end in `begin` (optionally `: label`) or a constraint's
+`{`. An `else if` belongs to its `if`, and an assertion's `else $error`
+is left alone. Its alternation defeats the literal prefilter, so every
+line goes through `std::regex`: the worst realistic case.
+- Unit test `[begin-end]`: it flags exactly lines 7, 9, 10, 16 and 24 of
+  its fixture.
+- Emacs: S1/S2 adds it live.
+- Measured below over all 166 UVM files.
+
+**Tests.**
+- Unit: 12 cases in `tests/unit/lint/test_lint_rules.cpp`, plus the v27
+  migration. 1415/1415 in all.
+- Emacs: `test_70_lint_rules.sh`, 8 cases: declaration, a live rules
+  edit with begin/end, a bad rule on the rules file, a call rule, a typed
+  edit, `svlsp-disable-next-line`, a live override, and `--lint`'s output
+  and exit code. 390/390 in all.
+- UVM corpus 38/38, `make test-integration-uvm` 15/15.
+
+**Performance (release, against a release build of 3536c16, same day).**
+- No rules, `lsp_perf` small, uvm, `uvm_src`, gen, two alternating
+  rounds: requests, typing and edit -> diagnostics are within noise.
+  - gen's during-load rows read +21 ms in both rounds, so open -> first
+    diagnostics was resampled: 6 alternating rounds give medians of
+    345.6 ms (base) and 348.7 ms (new). That is noise.
+  - `uvm_src` during-load rows were 80-110 ms faster.
+- UVM `--build-db`, 3 rounds (18736 symbols in every build):
+
+  | | round 1 | round 2 | round 3 |
+  |---|---|---|---|
+  | base, no rules | 4.32 s | 4.80 s | 4.90 s |
+  | new, no rules | 4.27 s | 4.93 s | 4.88 s |
+  | new, the 5 sample rules over UVM (387 findings) | 4.38 s | 5.00 s | 4.99 s |
+  | new, begin/end over UVM (1156 findings) | 4.47 s | 5.09 s | 5.10 s |
+
+  The sample rules cost +1.5-2.6 % and begin/end +3.2-4.4 % (≈0.2 s
+  for 166 files). Both are within the +5 % text budget.
+- gen with the rules, 10 edits:
+  - edit -> diagnostics: 399.0 ms with the sample rules, 404.1 ms with
+    begin/end;
+  - edit -> lint diagnostics: 399.7 and 404.7 ms, so the lint publish
+    follows 0.6 ms later;
+  - lint jobs (134 per run): median 0.23 ms with the sample rules and
+    0.26 ms with begin/end. The edited file's job takes 0.65-2.0 ms,
+    and text rules ≤0.5 ms per unit.
+  - One job took 18 ms, of which 0.46 ms was rule evaluation: the rest
+    is waiting for the data mutex behind a request, not lint work.
+
+#### Later: a separate whole-tree linter (decided 2026-12-06, not planned)
+
+Lint that depends on the code's structure is left to a separate linter
+that sees the whole parse tree, not added to svlsp's walker.
+
+**The question.** The parser knows where every `if`, `else` and loop
+body starts. Could svlsp use that for rules the text rule can't
+express, such as `begin` on the next line, or conditions that span
+several lines?
+
+**Measured 2026-12-06** on the preprocessed UVM
+(`build/grammar_profile/uvm.pp.sv`, 86k lines, a scratch harness on
+`libsv_parser.a`, release, warm):
+- lex 230 ms, parse 235 ms (1.7 s cold);
+- a walk with no hooks takes 76-86 ms. Hooks that record every `if`,
+  `else` and loop body add 6-9 ms: 5118 statements, ~80 KB.
+- The tree finds 200 bodies without `begin`, on 87 lines. The begin/end
+  text rule hits 1451 lines, which include all 87. The other 1364 are
+  mostly UVM's style of `begin` on the next line, which the text rule
+  can't see.
+- 72 of the 87 lines are macro expansions. A tree rule must skip them,
+  or report once at the macro's use.
+
+**Why not in svlsp.** A fixed rule would be cheap (~200 lines, ~1 % of
+the walk). But the rules people want depend on context:
+- begin/end only in constraints;
+- a rule that applies only in a class;
+- every function outside a class must say `automatic` or `static`. The
+  walker doesn't record a method's lifetime today.
+
+Each such rule would need a new hook in the walker, sent back from the
+parse worker and stored. The tree never reaches the server: the parse
+runs in the worker process (§6.33 C1). That grows with every rule, so
+rules that need the tree belong in a linter that can query it directly.
+
+**Shape, when it is planned** (after §6.47's parser split):
+- a separate tool on `svfront`. It parses on its own: ~470 ms per run
+  on UVM warm, 2 s cold.
+- It reads the same `.svlsp-lint.json`, honours the same overrides and
+  suppression comments, and prints the same
+  `file:line:col: severity: message [rule-id]` output.
+- It is mainly for CI. Its findings may later be shown in the editor as
+  their own diagnostic source.
+- Running it in the parse worker was considered and rejected. Rules
+  sent with every parse would put lint back on the compile path, and a
+  rules change would mean a re-parse.
 
 ---
 
