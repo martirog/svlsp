@@ -12358,7 +12358,15 @@ interface, an enum typedef, a bound type parameter, a built-in type
 
 ### 6.60 Document Links: `` `include `` File Names Open Their File
 
-**Status:** planned 2026-12-06, not started.
+**Status:** done 2026-12-07. S1 as planned, D1 as recommended
+(`src/lsp/document_links.{h,cpp}`; `SymbolDatabase::includesWrittenIn`:
+the include sites a file writes, one per line, the unit compiled last
+winning). The directive is found in the comment-blanked text (an
+`` `include `` in a comment has no link), the name in the live text.
+No index on `include_sites.includer_file_id`: the table has a row per
+include (UVM: ~170). Tests: 1 unit case (`test_document_links.cpp`),
+`test_76_document_links.sh` (1 Emacs case). lsp_perf, release, small
+p90 0.2 ms; a `documentLink` row on uvm_src.
 
 **What a user gets.** The file name in `` `include "file.svh" `` is a
 link to the file that include resolved to. lsp-mode makes links

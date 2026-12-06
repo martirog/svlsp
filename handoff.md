@@ -1027,7 +1027,7 @@ What §6.29 changed that other work must know about:
   **Status:** says what is done; §6.51 highlight, §6.52 implementation
   (schema **v28** `symbols.implements`) , §6.53 type hierarchy and §6.54 call
   hierarchy done 2026-12-06; §6.59 type definition / declaration
-  2026-12-07)
+  and §6.60 document links 2026-12-07)
   (plan.md "LSP Coverage Review", one section
   each): highlight, implementation, type and call hierarchy (lsp-treemacs
   sends the pre-3.17 `textDocument/typeHierarchy`: a generic handler),
