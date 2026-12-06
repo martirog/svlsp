@@ -58,7 +58,8 @@ size_t offsetOfOccurrence(const std::string& text, const TextOccurrence& occ)
 std::optional<std::vector<ReferencesProvider::Occurrence>> findMacroOccurrences(
     SymbolDatabase& db, const std::string& name,
     const std::function<std::optional<std::string>(const std::string&)>& textForPath,
-    std::string* nameOut, bool includeLibraries, std::string* libraryDeclPath)
+    std::string* nameOut, bool includeLibraries, std::string* libraryDeclPath,
+    const std::string* onlyPath)
 {
     const auto defs = db.findMacros(name);
     if (defs.empty()) return std::nullopt;
@@ -66,13 +67,16 @@ std::optional<std::vector<ReferencesProvider::Occurrence>> findMacroOccurrences(
 
     std::vector<std::string> defPaths;
     for (const auto& d : defs) defPaths.push_back(d.filePath);
-    auto libPaths = db.libraryFilePaths();
+    auto libPaths = onlyPath && !libraryDeclPath ? std::vector<std::string>{}
+                                                 : db.libraryFilePaths();
     const auto inLibrary = libraryDeclaration(db, libPaths, defPaths);
     if (libraryDeclPath) *libraryDeclPath = inLibrary.value_or("");
     if (!includeLibraries || !inLibrary) libPaths.clear();
 
     std::vector<ReferencesProvider::Occurrence> result;
-    for (const auto& path : searchedPaths(db, libPaths.empty() ? nullptr : &libPaths)) {
+    const auto paths = onlyPath ? std::vector<std::string>{*onlyPath}
+                                : searchedPaths(db, libPaths.empty() ? nullptr : &libPaths);
+    for (const auto& path : paths) {
         auto text = textForPath(path);
         if (!text) continue;
         const auto hits = findIdentifierOccurrences(*text, name);
@@ -96,11 +100,13 @@ std::optional<std::vector<ReferencesProvider::Occurrence>> ReferencesProvider::f
     SymbolDatabase& db, const std::string& curPath, unsigned line, unsigned character,
     const std::string& docText,
     const std::function<std::optional<std::string>(const std::string&)>& textForPath,
-    std::string* name, bool includeLibraries, std::string* libraryDeclPath)
+    std::string* name, bool includeLibraries, std::string* libraryDeclPath,
+    bool onlyCurrentFile)
 {
+    const std::string* onlyPath = onlyCurrentFile ? &curPath : nullptr;
     if (auto macro = macroNameAt(docText, line, character))
         return findMacroOccurrences(db, macro->name, textForPath, name, includeLibraries,
-                                    libraryDeclPath);
+                                    libraryDeclPath, onlyPath);
 
     const auto target = resolveSymbolAt(db, curPath, docText, line, character);
     if (!target) return std::nullopt; // not a known symbol -- fail closed
@@ -126,13 +132,17 @@ std::optional<std::vector<ReferencesProvider::Occurrence>> ReferencesProvider::f
     const SymbolRow targetRoot = familyOf(target->row);
     const DeclKey targetFamily = keyOf(targetRoot);
 
-    auto libPaths = db.libraryFilePaths();
+    // One file's search needs no library paths, unless asked whose they are.
+    auto libPaths = onlyPath && !libraryDeclPath ? std::vector<std::string>{}
+                                                 : db.libraryFilePaths();
     const auto inLibrary = libraryDeclaration(db, libPaths, {targetRoot.filePath});
     if (libraryDeclPath) *libraryDeclPath = inLibrary.value_or("");
     if (!includeLibraries || !inLibrary) libPaths.clear();
 
     std::vector<Occurrence> result;
-    for (const auto& path : searchedPaths(db, libPaths.empty() ? nullptr : &libPaths)) {
+    const auto paths = onlyPath ? std::vector<std::string>{*onlyPath}
+                                : searchedPaths(db, libPaths.empty() ? nullptr : &libPaths);
+    for (const auto& path : paths) {
         auto text = textForPath(path);
         if (!text) continue;
 

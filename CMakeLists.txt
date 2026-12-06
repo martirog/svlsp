@@ -263,6 +263,7 @@ add_library(svlsp_lib STATIC
     src/lsp/block_context.cpp
     src/lsp/completion.cpp
     src/lsp/definition.cpp
+    src/lsp/document_highlight.cpp
     src/lsp/document_symbols.cpp
     src/lsp/diagnostics.cpp
     src/lsp/document_store.cpp
@@ -334,6 +335,7 @@ add_executable(unit_tests
     tests/unit/lsp/test_diagnostics.cpp
     tests/unit/lsp/test_document_symbols.cpp
     tests/unit/lsp/test_hover.cpp
+    tests/unit/lsp/test_document_highlight.cpp
     tests/unit/lsp/test_references.cpp
     tests/unit/lsp/test_references_scoped.cpp
     tests/unit/lsp/test_references_library.cpp

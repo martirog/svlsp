@@ -11,6 +11,7 @@
 #include "completion.h"
 #include "definition.h"
 #include "diagnostics.h"
+#include "document_highlight.h"
 #include "document_symbols.h"
 #include "document_store.h"
 #include "hover.h"

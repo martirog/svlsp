@@ -59,6 +59,7 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
             },
             .definitionProvider       = lsp::OneOf<bool, lsp::DefinitionOptions>(true),
             .referencesProvider      = lsp::OneOf<bool, lsp::ReferenceOptions>(true),
+            .documentHighlightProvider = lsp::OneOf<bool, lsp::DocumentHighlightOptions>(true),
             .documentSymbolProvider  = lsp::OneOf<bool, lsp::DocumentSymbolOptions>(true),
             .workspaceSymbolProvider = lsp::OneOf<bool, lsp::WorkspaceSymbolOptions>(true),
             .renameProvider          = lsp::OneOf<bool, lsp::RenameOptions>(true),
