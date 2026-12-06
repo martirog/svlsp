@@ -12148,8 +12148,21 @@ expected ≤10 ms. Rows on uvm and gen.
 
 ### 6.55 Code Actions: Quick Fixes
 
-**Status:** planned 2026-12-06, not started. S0's hint severity was
-fixed on its own the same day.
+**Status:** done 2026-12-07, D1-D3 as recommended. S0: `ParseError.code`
+set where diagnostics are published (the controller's return per check,
+its cache-hit path, `storedDiagnostics`, `filterDiagnostics`);
+`buildDiagnostic` adds `source` "svlsp". S1-S3 in
+`src/lsp/code_actions.{h,cpp}` (`CodeActionsProvider`), offered only for
+diagnostics with source "svlsp". S2 keys off the 'reference' check's
+messages (the first quoted name); the import goes after the enclosing
+module / interface / program / package's leading imports, else after its
+header. S3 is one action per call, for every missing argument the context
+holds. Tests: 7 unit cases (`test_code_actions.cpp`, 5; one each in
+`test_diagnostics.cpp`, `test_lint_rules.cpp`, plus the controller's
+code), `test_78_code_actions.sh` (4 Emacs cases, in
+`fixtures/code_actions_proj`: the type check runs only in a project).
+lsp_perf, release, p90: small (silence) 0.2 ms, uvm (missing import)
+0.5 ms. The full Emacs suite: 413/413.
 
 **What a user gets.** `lsp-execute-code-action` (lsp-modeline shows how
 many there are) offers fixes for the diagnostic at point:
