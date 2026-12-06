@@ -72,6 +72,8 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
             // document has been compiled (scripts, tests).
             .executeCommandProvider  = lsp::ExecuteCommandOptions{
                 .commands = lsp::Array<lsp::String>{"svlsp.refresh", "svlsp.waitForIndexing"}},
+            .callHierarchyProvider   = lsp::OneOf<bool, lsp::CallHierarchyOptions,
+                                                  lsp::CallHierarchyRegistrationOptions>(true),
             // The standard requests, and lsp-treemacs's pre-3.17
             // textDocument/typeHierarchy (plan.md §6.53).
             .typeHierarchyProvider   = lsp::OneOf<bool, lsp::TypeHierarchyOptions,

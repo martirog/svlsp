@@ -1405,6 +1405,26 @@ std::string SymbolDatabase::scopeOutside(const std::string& path) const
     return site ? site->scope : std::string{};
 }
 
+std::vector<SymbolRow> SymbolDatabase::scopeRowsOfFile(const std::string& path) const
+{
+    // The file's id first, so the symbols are read by idx_symbols_file_id.
+    std::vector<SymbolRow> rows;
+    for (size_t i = 0; i <= m_attachedLibraryPaths.size(); ++i) {
+        const std::string schema = i == 0 ? "main" : "lib" + std::to_string(i - 1);
+        auto id = m_db.prepare("SELECT id FROM " + schema + ".files WHERE path = ?");
+        id.bind(1, path);
+        if (!id.step()) continue;
+        auto stmt = m_db.prepare(
+            "SELECT s.id,s.kind,s.name,s.line,s.col,s.parent,s.detail,s.end_line,s.scope,? FROM " +
+            schema + ".symbols s WHERE s.file_id = ? AND s.end_line > 0 AND s.kind IN "
+            "('Module','Interface','Program','Package','Class','Function','Task','Sequence',"
+            "'Property','Let','Block','Checker')");
+        stmt.bind(1, path).bind(2, id.columnInt(0));
+        while (stmt.step()) rows.push_back(rowFromStmt(stmt));
+    }
+    return rows;
+}
+
 std::vector<ScopeSpan> SymbolDatabase::scopeSpansOf(const std::string& path) const
 {
     auto stmt = m_db.prepare(

@@ -1246,6 +1246,30 @@ void LanguageServer::registerHandlers()
                     return ImplementationProvider::getImplementation(params, req.db(), doc->text);
                 });
             })
+        .add<lsp::requests::TextDocument_PrepareCallHierarchy>(
+            [this](lsp::CallHierarchyPrepareParams&& params) {
+                toInternal(params.textDocument.uri);
+                const auto uri = params.textDocument.uri;
+                return answer<lsp::requests::TextDocument_PrepareCallHierarchy>(uri, [this, params]() {
+                    Request req{*this, "textDocument/prepareCallHierarchy",
+                                requestWhere(params.textDocument.uri, params.position)};
+                    const auto doc = m_store.find(params.textDocument.uri);
+                    if (!doc) return lsp::TextDocument_PrepareCallHierarchyResult{nullptr};
+                    return CallHierarchyProvider::prepare(params, req.db(), doc->text);
+                });
+            })
+        .add<lsp::requests::CallHierarchy_IncomingCalls>(
+            [this](lsp::CallHierarchyIncomingCallsParams&& params) {
+                Request req{*this, "callHierarchy/incomingCalls"};
+                return CallHierarchyProvider::incoming(
+                    params, req.db(), [this](const std::string& path) { return currentTextFor(path); });
+            })
+        .add<lsp::requests::CallHierarchy_OutgoingCalls>(
+            [this](lsp::CallHierarchyOutgoingCallsParams&& params) {
+                Request req{*this, "callHierarchy/outgoingCalls"};
+                return CallHierarchyProvider::outgoing(
+                    params, req.db(), [this](const std::string& path) { return currentTextFor(path); });
+            })
         .add<lsp::requests::TextDocument_PrepareTypeHierarchy>(
             [this](lsp::TypeHierarchyPrepareParams&& params) {
                 toInternal(params.textDocument.uri);

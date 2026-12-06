@@ -650,6 +650,10 @@ public:
     // position, with `outside` the scope beyond them all (the include
     // context's, scopeOutside).
     std::vector<ScopeSpan> scopeSpansOf(const std::string& path) const;
+    // The scope rows (design units, packages, classes, subroutines, named
+    // and unnamed blocks, ...) declared in `path`, in this DB or an attached
+    // one (plan.md §6.54: the caller a call sits in, in a library file too).
+    std::vector<SymbolRow> scopeRowsOfFile(const std::string& path) const;
     std::string scopeOutside(const std::string& path) const;
     static std::string scopeAt(const std::vector<ScopeSpan>& spans, SrcPos pos,
                                const std::string& outside);

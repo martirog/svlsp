@@ -6,6 +6,7 @@
 #include <lsp/connection.h>
 #include <lsp/messagehandler.h>
 #include <lsp/io/standardio.h>
+#include "call_hierarchy.h"
 #include "change_debouncer.h"
 #include "compile_queue.h"
 #include "completion.h"

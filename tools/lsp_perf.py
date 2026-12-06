@@ -575,6 +575,15 @@ def run(args):
             params = next((i for i in items if i["label"] == src["label"]), None)
             if params is None:
                 sys.exit(f"lsp_perf: {src['label']} not offered for {req['name']}")
+        if "itemFrom" in req:
+            # A hierarchy request on the item a prepare request returns.
+            src = req["itemFrom"]
+            _, msg, _ = client.request(src["method"], {
+                "textDocument": {"uri": uri}, "position": position_of(text, src["at"])})
+            items = msg.get("result") or []
+            if not items:
+                sys.exit(f"lsp_perf: {src['method']} gave no item for {req['name']}")
+            params = {"item": items[0]}
         client_ms, srun, swait = [], [], []
         for i in range(args.warmup + args.repeat):
             reqlog.new_lines()
