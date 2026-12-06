@@ -145,6 +145,11 @@ struct ParseError {
     // 0-based, end-exclusive end column on `line`; 0 = one character
     // (plan.md §6.35: an `include error covers its directive).
     int         endColumn{0};
+    // The id it is published and suppressed by (plan.md §6.55 S0): a lint
+    // rule's id, else its check's public name (`syntax`, `call`, ...).
+    // Set where diagnostics are published; never stored or sent by the
+    // parse worker.
+    std::string code{};
 };
 
 // One package import/export statement: `import pkgName::item`, `import pkgName::*`,

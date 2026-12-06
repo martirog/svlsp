@@ -41,6 +41,10 @@ lsp::Diagnostic DiagnosticsPublisher::buildDiagnostic(const ParseError& err)
                                    : lspCol + 1},
     };
     diag.message  = err.message;
+    // Which check made it (plan.md §6.55 S0, D1): code actions key off it,
+    // lsp-mode shows it beside the message.
+    diag.source = "svlsp";
+    if (!err.code.empty()) diag.code = lsp::OneOf<int, lsp::String>{err.code};
     // 4 (hint) is a lint rule's or an override's (plan.md §6.50).
     diag.severity = lsp::DiagnosticSeverityEnum{
         err.severity == 4   ? lsp::DiagnosticSeverity::Hint

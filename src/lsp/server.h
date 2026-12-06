@@ -8,6 +8,7 @@
 #include <lsp/io/standardio.h>
 #include "call_hierarchy.h"
 #include "change_debouncer.h"
+#include "code_actions.h"
 #include "compile_queue.h"
 #include "completion.h"
 #include "definition.h"

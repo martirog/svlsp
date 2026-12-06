@@ -81,6 +81,7 @@
     { "name": "rename: local member", "method": "textDocument/rename",
       "tier": "navigation", "at": { "find": "perf_count = ", "sub": "perf_count" },
       "params": { "newName": "perf_total" } },
+    {"name": "codeAction: missing import", "method": "textDocument/codeAction", "tier": "keystroke", "params": {"range": {"start": {"line": 12, "character": 4}, "end": {"line": 12, "character": 17}}, "context": {"diagnostics": [{"range": {"start": {"line": 12, "character": 4}, "end": {"line": 12, "character": 17}}, "message": "type 'uvm_component' is not visible here (declared in uvm_pkg; missing import?)", "severity": 2, "source": "svlsp", "code": "reference"}]}}},
     { "name": "workspace/symbol: uvm_comp", "method": "workspace/symbol",
       "tier": "navigation", "params": { "query": "uvm_comp" } },
     { "name": "workspace/symbol: get_name", "method": "workspace/symbol",

@@ -153,6 +153,7 @@ std::vector<ParseError> filterDiagnostics(const LintRuleSet* rules, const std::s
             }
         if (severity == 0) continue;
         r.diag.severity = severity;
+        r.diag.code = id;
         out.push_back(std::move(r.diag));
     }
     return out;

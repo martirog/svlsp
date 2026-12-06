@@ -263,6 +263,7 @@ add_library(svlsp_lib STATIC
     src/lsp/block_context.cpp
     src/lsp/completion.cpp
     src/lsp/call_hierarchy.cpp
+    src/lsp/code_actions.cpp
     src/lsp/definition.cpp
     src/lsp/document_highlight.cpp
     src/lsp/document_links.cpp
@@ -341,6 +342,7 @@ add_executable(unit_tests
     tests/unit/lsp/test_document_symbols.cpp
     tests/unit/lsp/test_hover.cpp
     tests/unit/lsp/test_call_hierarchy.cpp
+    tests/unit/lsp/test_code_actions.cpp
     tests/unit/lsp/test_implementation.cpp
     tests/unit/lsp/test_type_hierarchy.cpp
     tests/unit/lsp/test_document_highlight.cpp

@@ -340,6 +340,10 @@ TEST_CASE("lint filter: overrides change or drop any source's diagnostics, the l
           std::vector<std::pair<int, int>>{{1, 3}, {3, 2}, {4, 1}, {5, 2}});
     CHECK(sev(filterDiagnostics(&set, "/p/keep/a.sv", nullptr, rows)) ==
           std::vector<std::pair<int, int>>{{1, 2}, {3, 2}, {4, 4}, {5, 2}});
+    // Each kept row's code is its id (plan.md §6.55 S0).
+    std::vector<std::string> codes;
+    for (const auto& e : filterDiagnostics(&set, "/p/keep/a.sv", nullptr, rows)) codes.push_back(e.code);
+    CHECK(codes == std::vector<std::string>{"reference", "call", "class-name", "syntax"});
     CHECK(lintFilterApplies(&set, nullptr));
     CHECK_FALSE(lintFilterApplies(nullptr, nullptr));
 }

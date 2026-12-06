@@ -829,8 +829,14 @@ CompilationController::Prepared CompilationController::prepare(const std::string
         auto rows = m_sdb.diagnosticsForFile(path);
         std::vector<ParseError> errs;
         errs.reserve(rows.size());
-        for (const auto& r : rows)
+        for (const auto& r : rows) {
             errs.push_back({r.line, r.col, r.message, {}, r.severity, r.endCol});
+            // Its code, as lint's diagnosticId gives it (plan.md §6.55 S0;
+            // svlsp_lint links this library, not the other way round).
+            errs.back().code = r.source == "lint" && !r.subject.empty() ? r.subject
+                               : r.source == "compile"                  ? "syntax"
+                                                                        : r.source;
+        }
         job.cached = std::move(errs);
         return job;
     }
@@ -1309,14 +1315,23 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
     txn.commit();
     if (includedFiles) *includedFiles = std::move(allIncluded);
 
-    auto result = errsByFile[""];
-    result.insert(result.end(), includeErrsByFile[""].begin(), includeErrsByFile[""].end());
-    result.insert(result.end(), ppErrsByFile[""].begin(), ppErrsByFile[""].end());
-    result.insert(result.end(), primaryContextDiags.begin(), primaryContextDiags.end());
-    result.insert(result.end(), primaryCallDiags.begin(), primaryCallDiags.end());
-    result.insert(result.end(), primaryTypeDiags.begin(), primaryTypeDiags.end());
-    result.insert(result.end(), primaryImportDiags.begin(), primaryImportDiags.end());
-    result.insert(result.end(), primaryUnresolvedDiags.begin(), primaryUnresolvedDiags.end());
+    // Each with its check's public name as its code (plan.md §6.55 S0;
+    // lint's publicSourceName: 'compile' is "syntax").
+    std::vector<ParseError> result;
+    auto add = [&](const std::vector<ParseError>& diags, const char* code) {
+        for (auto e : diags) {
+            e.code = code;
+            result.push_back(std::move(e));
+        }
+    };
+    add(errsByFile[""], "syntax");
+    add(includeErrsByFile[""], "include");
+    add(ppErrsByFile[""], "preprocess");
+    add(primaryContextDiags, "context");
+    add(primaryCallDiags, "call");
+    add(primaryTypeDiags, "reference");
+    add(primaryImportDiags, "import");
+    add(primaryUnresolvedDiags, "library");
     return result;
 }
 

@@ -67,6 +67,9 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
             .referencesProvider      = lsp::OneOf<bool, lsp::ReferenceOptions>(true),
             .documentHighlightProvider = lsp::OneOf<bool, lsp::DocumentHighlightOptions>(true),
             .documentSymbolProvider  = lsp::OneOf<bool, lsp::DocumentSymbolOptions>(true),
+            // Quick fixes for svlsp's own diagnostics (plan.md §6.55).
+            .codeActionProvider      = lsp::OneOf<bool, lsp::CodeActionOptions>(lsp::CodeActionOptions{
+                .codeActionKinds = lsp::Array<lsp::CodeActionKindEnum>{lsp::CodeActionKind::QuickFix}}),
             .documentLinkProvider    = lsp::DocumentLinkOptions{.resolveProvider = false},
             .workspaceSymbolProvider = lsp::OneOf<bool, lsp::WorkspaceSymbolOptions>(true),
             // Checked first by prepareRename (plan.md §6.61).

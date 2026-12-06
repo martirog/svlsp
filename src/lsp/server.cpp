@@ -138,7 +138,10 @@ lsp::Array<lsp::Diagnostic> LanguageServer::storedDiagnostics(const std::string&
         return toDiagnostics(filterDiagnostics(set.get(), path, text ? &*text : nullptr,
                                                std::move(rows)));
     std::vector<ParseError> errs;
-    for (auto& r : rows) errs.push_back(std::move(r.diag));
+    for (auto& r : rows) {
+        r.diag.code = diagnosticId(r.source, r.subject);
+        errs.push_back(std::move(r.diag));
+    }
     return toDiagnostics(errs);
 }
 
@@ -1232,6 +1235,17 @@ void LanguageServer::registerHandlers()
                     return ReferencesProvider::getReferences(
                         params, req.db(), doc->text,
                         [this](const std::string& path) { return currentTextFor(path); });
+                });
+            })
+        .add<lsp::requests::TextDocument_CodeAction>(
+            [this](lsp::CodeActionParams&& params) {
+                toInternal(params.textDocument.uri);
+                const auto uri = params.textDocument.uri;
+                return answer<lsp::requests::TextDocument_CodeAction>(uri, [this, params]() {
+                    Request req{*this, "textDocument/codeAction"};
+                    const auto doc = m_store.find(params.textDocument.uri);
+                    if (!doc) return lsp::TextDocument_CodeActionResult{nullptr};
+                    return CodeActionsProvider::getCodeActions(params, req.db(), doc->text);
                 });
             })
         .add<lsp::requests::TextDocument_DocumentLink>(

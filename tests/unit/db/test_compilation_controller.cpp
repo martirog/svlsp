@@ -413,6 +413,8 @@ TEST_CASE("compile flags a bare call missing a required trailing argument",
     CHECK(errs[0].message.find("'b'") != std::string::npos);
     CHECK(errs[0].message.find("'my_func'") != std::string::npos);
     CHECK(errs[0].line == 5);
+    // Its check's name as its code (plan.md §6.55 S0).
+    CHECK(errs[0].code == "call");
 }
 
 TEST_CASE("compile does not flag a call supplying every required argument",

@@ -125,3 +125,16 @@ TEST_CASE("DiagnosticsPublisher: buildDiagnostic spans to endColumn when it has 
     CHECK(d.range.end.line == 2);
     CHECK(d.range.end.character == 20);
 }
+
+TEST_CASE("DiagnosticsPublisher: a diagnostic says which check made it (plan.md §6.55 S0)",
+          "[diagnostics][code_actions]")
+{
+    ParseError e{3, 4, "m"};
+    auto d = DiagnosticsPublisher::buildDiagnostic(e);
+    CHECK(d.source == std::optional<std::string>{"svlsp"});
+    CHECK_FALSE(d.code);
+    e.code = "no-magic";
+    d = DiagnosticsPublisher::buildDiagnostic(e);
+    REQUIRE(d.code);
+    CHECK(std::get<lsp::String>(*d.code) == "no-magic");
+}
