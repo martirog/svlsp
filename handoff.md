@@ -1022,6 +1022,15 @@ What §6.29 changed that other work must know about:
 
 ## Other open work (priority roughly top-down)
 
+- **§6.51-§6.66** the LSP requests svlsp doesn't answer -- planned
+  2026-12-06, not started (plan.md "LSP Coverage Review", one section
+  each): highlight, implementation, type and call hierarchy (lsp-treemacs
+  sends the pre-3.17 `textDocument/typeHierarchy`: a generic handler),
+  quick fixes, inlay hints, folding, selection, type definition, include
+  links, prepareRename, linked editing, semantic tokens, code lens,
+  external formatter, include paths on file rename. Order in the review.
+  Found by it and fixed 2026-12-06: a lint rule or override with
+  severity "hint" was published as an error (`buildDiagnostic`).
 - **§6.44** completion after `::` (`pkg::`, `C::`, `uvm_factory::get().`)
   -- S1 done 2026-11-30 (`pkg::`/`C::`/`$unit::`/`std::` completion,
   access applied); S2 done 2026-11-30 (schema **v24** `symbols.is_static`,

@@ -11842,6 +11842,670 @@ rules that need the tree belong in a linter that can query it directly.
   sent with every parse would put lint back on the compile path, and a
   rules change would mean a re-parse.
 
+### LSP Coverage Review (2026-12-06): the Requests svlsp Doesn't Answer
+
+Asked for by the user: "plan each of the missing lsp features", after a
+review of what svlsp answers, what the LSP library generates, and what the
+user's lsp-mode (2026-05-12) and lsp-treemacs (2026-11-10) use.
+
+**What exists.** svlsp answers 8 requests (completion with resolve,
+hover, definition, references, rename, signature help, document and
+workspace symbols), plus `executeCommand` (`server.cpp:1042-1310`,
+capabilities in `server_state.cpp:48-70`). `third_party/lsp-framework`
+generates every LSP 3.17 request (`build/*/third_party/lsp-framework/
+generated/lsp/messages.h`), and takes a hand-written handler for any other
+method name (`MessageHandler::add(method, GenericMessageCallback)`,
+`lsp/messagehandler.h:60`).
+
+**Times today** (lsp_perf, release, 2026-12-06): a reference search takes
+0.8 ms (small), 1.9 ms (uvm, a local member), 31 ms (gen, a class used
+across units) and 246-310 ms (a UVM library method, the whole library
+read). Hover and definition take 0.4-4.7 ms.
+
+| § | Feature (LSP request) | Emacs | Data it needs | Size |
+|---|---|---|---|---|
+| 6.51 | Highlight uses in the file (`documentHighlight`) | built in, on by default | the references search, one file | small |
+| 6.52 | Go to implementation (`implementation`) | `lsp-find-implementation` | `extends`, prototypes, overrides | medium |
+| 6.53 | Class hierarchy (`prepareTypeHierarchy` + supertypes/subtypes; lsp-treemacs's older `textDocument/typeHierarchy`) | `lsp-treemacs-type-hierarchy` | as §6.52 | medium |
+| 6.54 | Call hierarchy (`prepareCallHierarchy`, incoming/outgoing calls) | `lsp-treemacs-call-hierarchy` | the references search; scope spans | medium |
+| 6.55 | Quick fixes (`codeAction`) | `lsp-execute-code-action` | diagnostics with source and code | medium |
+| 6.56 | Argument names inline (`inlayHint`) | `lsp-inlay-hints-mode` (off by default) | signature help's call parsing | medium |
+| 6.57 | Folding (`foldingRange`) | needs lsp-origami | a block scanner over the text | small-medium |
+| 6.58 | Expand selection (`selectionRange`) | `lsp-extend-selection` | §6.57's scanner | small |
+| 6.59 | Go to type (`typeDefinition`), declaration (`declaration`) | `lsp-find-type-definition`, `lsp-find-declaration` | declared types | small |
+| 6.60 | `` `include `` file names clickable (`documentLink`) | built in (`lsp-enable-links`) | `include_sites` | small |
+| 6.61 | Rename checks first (`prepareRename`) | built in | resolution only | small |
+| 6.62 | End labels edited with their names (`linkedEditingRange`) | `lsp-iedit-linked-ranges`, needs iedit | §6.57's scanner | small |
+| 6.63 | Meaning-based highlighting (`semanticTokens`) | `lsp-semantic-tokens-enable` (off by default) | a resolution of every identifier | large |
+| 6.64 | Counts above declarations (`codeLens`) | `lsp-lens-mode`, **on by default** | §6.52 | small-medium |
+| 6.65 | Formatting through an external formatter (`formatting`, `rangeFormatting`) | `lsp-format-buffer`, `lsp-format-region` | a configured command | small-medium |
+| 6.66 | `` `include `` paths follow a renamed file (`workspace/willRenameFiles`) | built in (advises `rename-file`) | `include_sites` | small |
+
+**Not planned:** pull diagnostics (`textDocument/diagnostic`; pushed
+diagnostics already work), `onTypeFormatting` (lsp-mode would call it
+on every typed character), document colors, inline values (a debugger's),
+monikers, notebooks, `workspaceSymbol/resolve` (symbols already carry
+their locations), and `willCreateFiles`/`willDeleteFiles`.
+
+**Recommended order:** 6.51, 6.52,
+6.53, 6.54, 6.59, 6.61, 6.60, 6.55, 6.56, 6.57, 6.58, 6.66, 6.65,
+6.64, 6.63, 6.62.
+
+**For every section:** each step has a unit test and an Emacs test
+(`tests/integration/test_7x_*.sh`). The same performance rule as §6.48:
+measured against a release build of the commit before it, the same day.
+A step costing more than noise (~1 ms or ~3 %) on an existing request,
+on edit -> diagnostics or on UVM `--build-db` is reworked. Each new
+request gets `lsp_perf` rows on small, uvm and gen, judged on the tier
+named in its section (`tests/perf/budgets.json`: keystroke 200 ms,
+point 400 ms, navigation 1000 ms).
+
+### 6.51 Document Highlight: Every Use of the Symbol in This File
+
+**Status:** planned 2026-12-06, not started (see the coverage review
+above).
+
+**What a user gets.** With the cursor on a name, its uses in the file are
+highlighted, and its declaration differently. lsp-mode asks for this
+after every cursor stop (`lsp-enable-symbol-highlighting`, on by
+default, after `lsp-idle-delay`, 0.5 s), so it must be cheap.
+
+**What exists.**
+- `ReferencesProvider::findOccurrences` (`references.cpp:95`) does a
+  whole-word search over every searched file, resolves each hit
+  (`resolveSymbolsAt`), and keeps the hits in the cursor's override
+  family. Macros go through `findMacroOccurrences`. An unresolved cursor
+  returns nullopt (fail closed).
+- Every occurrence already knows whether it is a declaration.
+
+**Steps.**
+- **S1: one file.** `findOccurrences` gains a path filter (only the
+  requesting file), so it reads one text and resolves only its hits.
+  `DocumentHighlightProvider` turns occurrences into highlights: `Write`
+  for a declaration, `Text` for the rest.
+- **S2: the request.** `documentHighlightProvider`, and a handler shaped
+  like references' (`answer<>`, the open document's text).
+
+**Decisions.**
+- **D1: kinds.** Declarations `Write`, everything else `Text`
+  (recommended). Telling assignments (`Write`) from reads (`Read`) needs
+  statement knowledge the DB doesn't have (§6.50 "Later").
+- **D2: an unresolved name** (a keyword, a number, an unknown name)
+  gets no highlights (recommended, as references), not a lexical guess.
+
+**Tests.** Unit: two functions with a same-named local (only one is
+highlighted); a class member used bare and through `this.`; a method and
+its override in the same file; a macro; a keyword (null). Emacs: the
+highlights lsp-mode gets for a local and a member.
+
+**Performance.** Tier point (it runs on every cursor stop). The search is
+one file: expected ≤5 ms on gen for a class used across units (references
+there: 31 ms). Rows: small, uvm, gen.
+
+### 6.52 Go to Implementation: Method Bodies and Subclasses
+
+**Status:** planned 2026-12-06, not started.
+
+**What a user gets.** `lsp-find-implementation`:
+- on a method (its name, its prototype, or a call): the bodies that can
+  run, namely the out-of-class body of an `extern` prototype and every
+  override in a subclass, transitively. A `pure virtual` method has only
+  the overrides.
+- on a class: every class that extends it, transitively.
+- on an interface class or its methods (S3): the classes that implement
+  it and their bodies.
+
+**What exists.**
+- A Class row's `detail` is its base class as written, without
+  parameters (`v_classes.base`). `Resolver::baseClassChain`
+  (`symbol_resolution.cpp:706`) walks up; nothing walks down.
+- `overrideFamilyRoot` (`symbol_resolution.h:188`) finds a method's
+  topmost declaration.
+- A Function/Task row with `end_line` 0 is a prototype (extern, pure
+  virtual, interface class); one with a span is a body. Resolution picks
+  the prototype for an extern method (`symbol_resolution.cpp:406`), so
+  definition goes to it today.
+- `implements` isn't recorded (the walker has no rule for it).
+- There is no index on `symbols.detail`.
+
+**Steps.**
+- **S1: subclasses.** `subclassesOf(classRow)`: Class rows whose base
+  (`detail`, its last `::` segment) is the class's name, kept only when
+  their base resolves to that same row (two same-named classes in two
+  packages), then repeated down with a visited set. Attached library DBs
+  are included. A project class extending `uvm_component` is found from
+  the library's class.
+- **S2: the request.** `implementationProvider`. A method goes to its
+  family's class, then that class and its subclasses' same-named Function
+  or Task bodies (rows with a span), plus the extern body. A class goes
+  to `subclassesOf`.
+- **S3: interface classes.** The walker records `implements`
+  (`class_declaration`'s interface class types) in a new
+  `symbols.implements` column, '\x1F'-joined (schema v28). Implementation
+  on an interface class, or on its pure virtual methods, includes the
+  implementing classes.
+
+**Decisions.**
+- **D1: S3 now or later.** Now (recommended): UVM uses few interface
+  classes, but user code does, and §6.53 wants them as supertypes.
+- **D2: an index on `(kind, detail)`** only if S1 measures over 1 ms on
+  UVM. Its ~1300 classes are expected to scan in well under that.
+
+**Tests.** Unit: an extern body; overrides two levels down; pure
+virtual; two same-named classes in two packages; a library class with
+project subclasses; an interface class (S3). Emacs: implementations of a
+virtual method.
+
+**Performance.** Tier navigation. Rows: "implementation: uvm_object
+(all subclasses)" on uvm, and a gen agent's base method. Expected below
+references for the same name.
+
+### 6.53 Type Hierarchy: Base Classes and Subclasses (Standard and lsp-treemacs)
+
+**Status:** planned 2026-12-06, not started. Needs §6.52 S1.
+
+**What a user gets.** `lsp-treemacs-type-hierarchy` shows a class's
+subclasses (prefix 0), base classes (1) or both (2) as a tree that
+expands on demand. Other editors (VS Code, Neovim) get the standard
+version.
+
+**What exists.**
+- lsp-treemacs (`lsp-treemacs.el:935`) sends the pre-3.17
+  `textDocument/typeHierarchy` with `{textDocument, position, direction,
+  resolve}`. It expects one `TypeHierarchyItem` (`name kind uri range
+  selectionRange`, optional `detail`, and nested `children` and
+  `parents`; `lsp-protocol.el:728`), and asks again at a child's range
+  start when it is expanded.
+- The library generates the standard requests
+  (`TextDocument_PrepareTypeHierarchy`, `TypeHierarchy_Supertypes`,
+  `TypeHierarchy_Subtypes`). The old one needs a generic handler.
+- Both use the one capability, `typeHierarchyProvider`.
+- §6.52 S1 gives subclasses, `baseClassChain` gives bases, and the
+  `extends` actuals are in `type_args` (§6.44 S6).
+
+**Steps.**
+- **S1: standard.** prepare gives the item for the class at the position:
+  its name, or any name that resolves to a Class row. `data` holds the
+  row's (path, line, column). supertypes gives the base, with
+  `C #(my_item)` in `detail` from `type_args`; subtypes gives
+  `subclassesOf`.
+- **S2: lsp-treemacs's request.** A generic handler for
+  `textDocument/typeHierarchy` on the same core: the class at the
+  position, with `children` and/or `parents` filled `resolve` levels
+  deep.
+- **S3: interfaces.** §6.52 S3's `implements` adds supertypes.
+
+**Decisions.**
+- **D1: `resolve` depth.** Honoured, at most 5 (lsp-treemacs sends 1).
+- **D2: a variable of a class type** gets no hierarchy (that is go to
+  type, §6.59) (recommended).
+
+**Tests.** Unit: both protocols, base and subclasses, two levels, a
+parameterized base. Emacs: the old request through `lsp-request` (names
+of children and parents), and `lsp-treemacs-type-hierarchy` opening its
+buffer.
+
+**Performance.** Tier point. Subtypes of `uvm_object` (hundreds) on uvm.
+
+### 6.54 Call Hierarchy: Who Calls This, and What It Calls
+
+**Status:** planned 2026-12-06, not started.
+
+**What a user gets.** `lsp-treemacs-call-hierarchy` shows the functions
+and tasks that call the one at point (incoming), or with a prefix the
+ones it calls (outgoing), expanding level by level.
+
+**What exists.**
+- The stored calls (`unit_checks` 'calls') are bare calls only: `f(`,
+  `pkg::f(`, `C::f(` (`sv_tree_walker.cpp:1446`). `obj.m(` isn't
+  recorded, and most UVM calls are dotted, so the stored calls can't be
+  the source.
+- `findOccurrences` resolves every written use, dotted ones included
+  (`resolveSymbolsAt` handles receivers), with override families.
+- Scope rows' spans give the enclosing Function/Task of a line.
+- The keyword table (`sv_keywords.h`) and macro detection
+  (`macro_resolution.h`) exist.
+
+**Steps.**
+- **S1: prepare.** The item for a Function/Task at the position: its
+  declaration, prototype, body or a call. `data` holds the
+  override-family root.
+- **S2: incoming.** `findOccurrences(root)` without declarations. It
+  keeps hits that are calls (the next non-blank character is `(`, or the
+  name is a whole statement: a task called without parentheses) and
+  groups them by the innermost Function/Task whose span holds them.
+  `fromRanges` are the names.
+- **S3: outgoing.** In the item's body span: identifiers followed by `(`
+  (or a bare statement), minus keywords, `$` tasks and macros, resolved
+  in one `resolveSymbolsAt` batch. It keeps Function/Task rows, grouped
+  by callee.
+
+**Decisions.**
+- **D1: virtual calls.** Incoming of an override includes calls through
+  its base, as references does (recommended), since such a call can run
+  it. Exact-only would miss most UVM callers.
+- **D2: callers outside functions** (`initial`, `always`, a module-level
+  continuous assignment): grouped under the enclosing module, program,
+  interface or block, with the detail "initial" or "always"
+  (recommended), not dropped.
+- **D3: constructors.** `new(` calls resolve to the class's `new`.
+  Factory calls (`type_id::create`) are not followed.
+
+**Tests.** Unit: a bare call, a dotted call, a call through a base
+handle, a task without parentheses, a caller in `initial`, outgoing of a
+function calling three others. Emacs: the standard requests through
+`lsp-request`, and `lsp-treemacs-call-hierarchy` opening its buffer.
+
+**Performance.** Tier navigation. Incoming costs a reference search
+(uvm `get_full_name`: ~250 ms). Outgoing costs one file's resolution:
+expected ≤10 ms. Rows on uvm and gen.
+
+### 6.55 Code Actions: Quick Fixes
+
+**Status:** planned 2026-12-06, not started. S0's hint severity was
+fixed on its own the same day.
+
+**What a user gets.** `lsp-execute-code-action` (lsp-modeline shows how
+many there are) offers fixes for the diagnostic at point:
+- silence a lint rule (or any check) on this line;
+- add a missing `import`;
+- qualify a name with its package;
+- add missing arguments.
+
+**What exists.**
+- **Bug, found in this review and fixed 2026-12-06:**
+  `DiagnosticsPublisher::buildDiagnostic` (`diagnostics.cpp:29`) mapped
+  only severities 2 and 3, and everything else to Error. So a §6.50 rule
+  with `"severity": "hint"` (4) was shown as an **error**. It is now
+  Hint (unit `[diagnostics]`; Emacs test_70 "an override to hint
+  publishes a hint").
+- Published diagnostics carry neither `source` nor `code`, so a code
+  action can't tell which check made one.
+- The messages are fixed text: "missing required argument 'a' in call to
+  'f'" (`compilation_controller.cpp:116`), "'x' is not declared in package
+  'p'" (`:377`), and the declared-type check's "unknown type".
+- Packages declaring a name: `findSymbolsByName` plus the scope rows.
+
+**Steps.**
+- **S0: diagnostics say where they come from.** `source` is "svlsp",
+  `code` is the diagnostic's id (`diagnosticId`: a lint rule id, else the
+  source's public name). lsp-mode shows the code next to the message.
+  (Severity 4 as Hint is already done.)
+- **S1: silence.** "Silence `<id>` on this line" inserts
+  `// svlsp-disable-next-line <id>` above it, with the line's indentation.
+  "Silence `<id>` in this file" inserts `// svlsp-disable <id>` on the first
+  line.
+- **S2: imports.** For an unknown type or name declared in packages P...:
+  for each, "Import `P::name`", which inserts `import P::name;` after the
+  scope's last import or at the start of the scope's body, and "Write
+  `P::name`".
+- **S3: missing arguments.** "Add the missing arguments" appends
+  `.a(), .b()` when the call already binds by name or has no arguments.
+  For a positional call, D3.
+
+**Decisions.**
+- **D1: `source` value.** "svlsp" with the check in `code` (recommended),
+  or the check as `source`. Either works for the actions.
+- **D2: `import P::name` or `import P::*`.** The single name
+  (recommended); `*` as a second action.
+- **D3: positional calls.** No action (recommended). Placeholders would
+  compile into wrong calls.
+
+**Tests.** Unit: S0's severities, source and code; each action's edit text
+and position. Emacs: a hint rule shows as a hint; applying "silence"
+removes the diagnostic; applying an import removes "unknown type".
+
+**Performance.** Tier keystroke: lsp-mode asks on every cursor stop. Only
+the diagnostics in the request's context are looked at; the package
+lookup is one indexed query.
+
+### 6.56 Inlay Hints: Argument Names in Calls
+
+**Status:** planned 2026-12-06, not started.
+
+**What a user gets.** Positional arguments are labelled with their
+formals: `f(a: 1, b: x)`, `` `uvm_info(ID: "drv", MSG: s, VERBOSITY:
+UVM_LOW) ``, and an instance's positional ports and parameters. Turned on
+with `(setq lsp-inlay-hint-enable t)` and `lsp-inlay-hints-mode`.
+
+**What exists.**
+- Signature help already parses a call at its `(` (`parseCallHeader`,
+  `dottedCallName`, `resolveCallName`; `signature_help.cpp:83-159`) and
+  an instantiation (`parseInstantiationHeader`).
+- It counts top-level commas (`computeActiveParam`) and builds formals
+  (`callableSignature`, `symbol_utils.h:207`).
+- The `macros` table has each macro's parameters.
+
+**Steps.**
+- **S1: function and task calls.** In the requested range of the blanked
+  text: every `name(` that isn't a keyword, resolved in one batch. Each
+  positional argument gets `formal:` at its start. Named arguments
+  (`.a(`) get none.
+- **S2: macros.** `` `name( `` with the macro's parameters.
+- **S3: instances.** Positional ports and `#(...)` parameters.
+
+**Decisions.**
+- **D1: an argument that is the formal's own name** (`f(a)` for formal
+  `a`) gets no hint (recommended).
+- **D2: empty slots** (`f(, x)`, a default used) get none.
+
+**Tests.** Unit: each kind, named versus positional, nested calls, a
+dotted method call. Emacs: the hints in a small buffer.
+
+**Performance.** Tier keystroke: lsp-mode asks for the visible range
+after each change. Expected ≤10 ms per screen on gen; the batch
+resolution is the cost. Rows: uvm, gen (a screen of a driver).
+
+### 6.57 Folding Ranges
+
+**Status:** planned 2026-12-06, not started.
+
+**What a user gets.** Modules, classes, functions, `begin`/`end` blocks,
+`case`, `fork`/`join`, `` `ifdef `` regions, comment blocks and runs of
+imports or includes can be folded. lsp-mode fetches the ranges, but the
+folding commands come from lsp-origami (`lsp-origami-mode`), which isn't
+installed here.
+
+**What exists.** Scope rows have spans, but only for design units,
+classes, functions and blocks that declare something or have a label
+(`parse_record.h:36`). Unnamed blocks, `case`, `` `ifdef `` and comments
+aren't in the DB.
+
+**Steps.**
+- **S1: a block scanner.** `src/lsp/block_scanner.{h,cpp}` makes one
+  pass over the blanked live text and pairs openers with closers:
+  - `begin`/`end`, `fork`/`join*`, `case*`/`endcase`, the design units,
+    `class`, `function`, `task`, `package`, `covergroup`, `property`,
+    `sequence`, `clocking`, `generate`, `specify`;
+  - `` `ifdef ``/`` `elsif ``/`` `else ``/`` `endif ``.
+
+  The things with no closer are skipped: `extern` and `pure virtual`
+  methods, `import "DPI-C"`, prototypes in an interface class,
+  `typedef class`, `disable fork` and `wait fork`. Because it reads only
+  the text, it works while the file has syntax errors and needs no DB.
+- **S2: comments and runs.** Block comments, runs of two or more line
+  comments, and runs of imports or `` `include `` lines.
+- **S3: the request.** `foldingRangeProvider`, honouring the client's
+  `lineFoldingOnly`.
+
+**Decisions.**
+- **D1: the scanner, or the scope rows.** The scanner (recommended): the
+  DB lacks most blocks, and lags behind typing.
+
+**Tests.** Unit: each opener, nesting, the no-closer cases, an
+unbalanced file (no crash, partial ranges). Emacs: the ranges for a small
+file.
+
+**Performance.** One pass over the text: the 4000-class file (§6.40 D7)
+in ≤10 ms. Tier point.
+
+### 6.58 Selection Ranges: Expand Selection
+
+**Status:** planned 2026-12-06, not started. Needs §6.57 S1.
+
+**What a user gets.** Each `lsp-extend-selection` grows the selection:
+- the word (with `a.b.c` and `pkg::x` as one name, D1);
+- the contents of the enclosing brackets, then the brackets as well;
+- the statement;
+- the block's body, then the block;
+- the enclosing function, class or module;
+- the file.
+
+**What exists.** `findEnclosingParen` (`symbol_utils.h:277`), and
+§6.57's scanner.
+
+**Steps.**
+- **S1: the chain.** Built per position from bracket pairs, statement
+  bounds (the previous `;`, `begin` or `end` to the next `;`) and the
+  scanner's blocks.
+
+**Decisions.**
+- **D1: a dotted name** is one step after the word (recommended).
+
+**Tests.** Unit: the chain inside a call inside an `if` inside a
+function. Emacs: three `lsp-extend-selection` steps.
+
+**Performance.** Trivial. Tier point.
+
+### 6.59 Go to Type Definition, and Go to Declaration
+
+**Status:** planned 2026-12-06, not started.
+
+**What a user gets.**
+- `lsp-find-type-definition` on a variable, port, member or argument
+  goes to its type: a class, typedef, enum, struct, or the interface of a
+  virtual interface. A queue or array of `my_item` goes to `my_item`. On
+  a function it goes to the return type.
+- `lsp-find-declaration` on an out-of-class body goes to its prototype.
+
+**What exists.**
+- `firstTypeLayer` and `peelDimensionLayers` (`symbol_utils.h:169,245`)
+  get a declared type from `detail`.
+- `resolveReceiverType` (`symbol_resolution.h:138`) resolves a type name
+  in scope, through typedefs and bound type parameters
+  (`classMemberBindings`).
+
+**Steps.**
+- **S1: type definition.** Resolve the symbol at the position, take its
+  element type, and resolve that from the declaration's scope. A bound
+  type parameter (`req` in a driver of `my_item`) goes to the bound
+  actual. Built-in types have no result.
+- **S2: declaration.** A body goes to its prototype. Everything else is
+  the same as definition.
+
+**Decisions.**
+- **D1: a typedef of a class** goes to the typedef (recommended): it is
+  what was written, and definition on the typedef goes on to the class.
+
+**Tests.** Unit: a class variable, a queue of a class, a virtual
+interface, an enum typedef, a bound type parameter, a built-in type
+(null). Emacs: `lsp-find-type-definition` from a variable.
+
+**Performance.** Tier point, as definition (≤5 ms).
+
+### 6.60 Document Links: `` `include `` File Names Open Their File
+
+**Status:** planned 2026-12-06, not started.
+
+**What a user gets.** The file name in `` `include "file.svh" `` is a
+link to the file that include resolved to. lsp-mode makes links
+clickable by default (`lsp-enable-links`).
+
+**What exists.** `include_sites` (the included file, the including
+file, the line) and `include_directives` (the name as written, and what
+it resolved to, per unit).
+
+**Steps.**
+- **S1: the links.** For the file's `include_sites`: the quoted (or `<>`)
+  span on that line of the live text goes to the included file. An
+  include that didn't resolve has no link (§6.35 already reports it).
+
+**Decisions.**
+- **D1: a file included by two units** whose include dirs resolve the
+  name differently gets the resolution of the unit it was last compiled
+  in (recommended).
+
+**Tests.** Unit: two includes, one unresolved. Emacs: the links lsp-mode
+gets.
+
+**Performance.** One indexed query. Tier point.
+
+### 6.61 Prepare Rename: Rename Checks First
+
+**Status:** planned 2026-12-06, not started.
+
+**What a user gets.** `lsp-rename` prompts with the exact name. On
+something that can't be renamed (a keyword, a library symbol, a built-in,
+a command-line macro) it says why at once, rather than after a search
+that finds nothing to edit.
+
+**What exists.** `RenameProvider` searches with `includeLibraries`
+off, and `libraryDeclPath` tells it the name is a library's.
+
+**Steps.**
+- **S1: the check.** `RenameOptions{prepareProvider = true}`.
+  `prepareRename` resolves at the position, without searching for
+  occurrences. It returns the name's range and placeholder, or a
+  `RequestError` naming the reason ("declared in the library
+  .../uvm_object.svh").
+
+**Tests.** Unit: each refusal and a renamable local. Emacs: the
+`prepareRename` reply through `lsp-request`.
+
+**Performance.** One resolution. Tier point.
+
+### 6.62 Linked Editing: End Labels Follow Their Names
+
+**Status:** planned 2026-12-06, not started. Lowest priority.
+
+**What a user gets.** Editing the name in `class foo` also edits
+`endclass : foo`; the same goes for `begin : blk` with `end : blk`, and
+for modules, functions, tasks and fork labels. In Emacs this is
+`lsp-iedit-linked-ranges`, which needs the iedit package (not installed
+here). lsp-mode has no live linked editing; VS Code does.
+
+**Steps.**
+- **S1: the ranges.** At a name or an end label: §6.57's scanner gives
+  the opener's name and the closer's label, if it has one.
+
+**Decisions.**
+- **D1: plan it at all.** Only if VS Code users matter (recommended:
+  last).
+
+**Tests.** Unit: each pair, and a closer without a label (one range).
+
+### 6.63 Semantic Tokens: Highlighting by Meaning
+
+**Status:** planned 2026-12-06, not started. S0 decides whether to do
+the rest.
+
+**What a user gets.** Names are coloured by what they are: classes and
+typedefs, parameters as distinct from signals, ports, macros, enum
+values, functions, packages, and static or local members. verilog-mode's
+font-lock colours keywords already; what this adds is user types,
+parameters and macros. lsp-mode has it off by default
+(`lsp-semantic-tokens-enable`).
+
+**What exists.** `resolveSymbolsAt` resolves a batch of positions. A
+whole-file resolution of every identifier has never been measured.
+
+**Steps.**
+- **S0: measure.** In a scratch harness, resolve every identifier of
+  the largest UVM file and of a gen driver. If a screen (~60 lines)
+  takes over 50 ms, only S1 is done.
+- **S1: declarations and macros.** From the file's rows (exact positions)
+  and macro uses (text), with no resolution.
+- **S2: uses.** `semanticTokens/range` for the visible range, by
+  resolution. Token types: class, type, enum, enumMember, parameter,
+  variable, property, method or function, macro, namespace (package),
+  plus a custom `module` type.
+- **S3: whole file and deltas.** `semanticTokens/full` and `full/delta`,
+  but only if S0 shows the whole file fits the point tier.
+
+**Decisions.**
+- **D1: after S0**, whether S2 is worth its cost.
+
+**Tests.** Unit: the token types of a small file, and the delta
+encoding. Emacs: the faces lsp-mode puts on three names.
+
+**Performance.** S2's range request ≤50 ms on gen, measured per screen.
+
+### 6.64 Code Lens: Counts Above Declarations
+
+**Status:** planned 2026-12-06, not started.
+
+**What a user gets.** Above a class, "3 subclasses"; above a virtual
+method, "overridden in 5". Clicking shows them. **lsp-mode shows lenses
+by default** (`lsp-lens-enable`) for any server that offers them, and
+they push lines down, so this must be opt-in.
+
+**What exists.** §6.52's `subclassesOf` and overrides (cheap). Reference
+counts cost a reference search each (31-300 ms).
+
+**Steps.**
+- **S1: the counts.** A `codeLens` config key in `.svlsp.json` (off by
+  default). Subclass and override counts for the file's classes and
+  virtual methods. A click runs §6.52's implementation command.
+- **S2 (optional): reference counts** through `codeLens/resolve`, one per
+  lens shown. Only if measured within the point tier on gen.
+
+**Decisions.**
+- **D1: opt-in** (recommended), not on by default.
+- **D2: reference counts**: left out (recommended), unless S2 measures
+  cheap.
+
+**Tests.** Unit: the counts. Emacs: the lenses appear only with the
+config key set.
+
+**Performance.** S1 is one query per class. Tier point.
+
+### 6.65 Formatting Through an External Formatter
+
+**Status:** planned 2026-12-06, not started.
+
+**What a user gets.** `lsp-format-buffer` and `lsp-format-region` run
+the project's formatter, for example `verible-verilog-format`, configured
+in `.svlsp.json`:
+```json
+"formatter": { "command": ["verible-verilog-format", "-"],
+               "rangeArgs": ["--lines", "{startLine}-{endLine}"] }
+```
+svlsp has no formatter of its own; writing one is a project in itself
+(D1).
+
+**What exists.** The config parser (`project_manifest_parser.cpp`).
+svlsp already runs child processes (the parse worker).
+
+**Steps.**
+- **S1: whole document.** The command runs with the document's text on
+  stdin and a 5 s timeout. Its output becomes the edits: a line diff, so
+  the cursor and the user's markers stay put (D2). A failure is shown
+  with `window/showMessage`, plus the command's stderr.
+- **S2: range.** `rangeArgs` with the 1-based lines. Without them, no
+  range formatting is offered.
+
+**Decisions.**
+- **D1: external only** (recommended).
+- **D2: a line diff** (recommended), rather than one edit replacing the
+  whole document.
+- **D3: trust.** The command comes from the project's config. It runs
+  only when the user formats, and the docs say so.
+
+**Tests.** Unit: with a fake formatter script (upper-casing, failing, too
+slow). Emacs: `lsp-format-buffer` with the fake formatter.
+
+**Performance.** The formatter's own time. svlsp adds the diff (≤5 ms on
+the largest file).
+
+### 6.66 `` `include `` Paths Follow a Renamed File
+
+**Status:** planned 2026-12-06, not started.
+
+**What a user gets.** Renaming or moving `foo.svh` in Emacs (lsp-mode
+advises `rename-file`, so dired too; `lsp-mode.el:6880`) also updates
+every `` `include "foo.svh" `` that resolved to it.
+
+**What exists.** `include_sites` (who includes a file, on which line),
+`include_directives` (the name as written), and the units' include dirs.
+
+**Steps.**
+- **S1: the edits.** The capability
+  `workspace.fileOperations.willRename`, for `**/*.{sv,svh,v,vh,svi}`
+  and folders. For each including site, the new name is written
+  relative to the include dir it resolved through, in the same style.
+  When no include dir reaches the new place, that site is left alone and
+  a warning names it.
+
+**Decisions.**
+- **D1: filelists and `.svlsp.json` `files`** aren't edited (recommended;
+  they are the user's build inputs), only warned about.
+
+**Tests.** Unit: a rename within one include dir, and a move to one no
+include dir reaches. Emacs: `rename-file` of an included file updates
+its includer's buffer.
+
+**Performance.** One indexed query per renamed file.
+
 ---
 
 ## Appendix A — Technology Stack Summary
