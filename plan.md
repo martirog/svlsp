@@ -11948,7 +11948,25 @@ there: 31 ms). Rows: small, uvm, gen.
 
 ### 6.52 Go to Implementation: Method Bodies and Subclasses
 
-**Status:** planned 2026-12-06, not started.
+**Status:** done 2026-12-06. S1-S3 with D1 (S3 now): schema **v28**
+`symbols.implements` (and `v_classes.implements`), recorded for a class's
+`implements` and an interface class's `extends` after the first.
+`classSupertypes`, `directSubclasses`, `allSubclasses`
+(`symbol_resolution.h`); `SymbolDatabase::classesNamingSupertype` /
+`classesWithSupertypes` / `supertypeNamesOf`; `src/lsp/implementation.{h,cpp}`.
+Changed from the plan: a method goes from *its own* class down (the
+resolved row's class), not from its family root's class -- on an
+override that is the override and what overrides it; a call through a
+base handle resolves to the base method and gets every body. A written
+supertype name is resolved only when the name is ambiguous (more than one
+Class of it, or a typedef / type parameter of it). D2: no index;
+`allSubclasses` reads the Class rows with a supertype once per request
+(a first version scanned once per class visited: gen `super.build_phase`
+331 ms). Tests: 9 unit cases (`test_implementation.cpp`, the listener
+and the parse worker round trip, the v28 migration),
+`test_72_implementation.sh` (3 Emacs cases). lsp_perf, release, p90: uvm
+`uvm_component` (28 subclasses) 5.6 ms, `super.build_phase` 7.6 ms; gen
+`uvm_env` 7.3 ms, `super.build_phase` (141 bodies) 15.2 ms.
 
 **What a user gets.** `lsp-find-implementation`:
 - on a method (its name, its prototype, or a call): the bodies that can
