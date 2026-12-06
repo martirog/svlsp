@@ -183,6 +183,25 @@ std::optional<std::vector<ReferencesProvider::Occurrence>> ReferencesProvider::f
     return result;
 }
 
+std::optional<std::string> ReferencesProvider::libraryDeclarationAt(
+    SymbolDatabase& db, const std::string& curPath, unsigned line, unsigned character,
+    const std::string& docText, std::string* name)
+{
+    if (auto macro = macroNameAt(docText, line, character)) {
+        const auto defs = db.findMacros(macro->name);
+        if (defs.empty()) return std::nullopt;
+        if (name) *name = macro->name;
+        std::vector<std::string> defPaths;
+        for (const auto& d : defs) defPaths.push_back(d.filePath);
+        return libraryDeclaration(db, db.libraryFilePaths(), defPaths).value_or("");
+    }
+    const auto target = resolveSymbolAt(db, curPath, docText, line, character);
+    if (!target) return std::nullopt;
+    if (name) *name = target->row.name;
+    const SymbolRow root = overrideFamilyRoot(db, target->row);
+    return libraryDeclaration(db, db.libraryFilePaths(), {root.filePath}).value_or("");
+}
+
 lsp::TextDocument_ReferencesResult ReferencesProvider::getReferences(
     const lsp::ReferenceParams& params, SymbolDatabase& db,
     const std::string& docText,

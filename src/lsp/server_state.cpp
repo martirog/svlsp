@@ -69,7 +69,9 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
             .documentSymbolProvider  = lsp::OneOf<bool, lsp::DocumentSymbolOptions>(true),
             .documentLinkProvider    = lsp::DocumentLinkOptions{.resolveProvider = false},
             .workspaceSymbolProvider = lsp::OneOf<bool, lsp::WorkspaceSymbolOptions>(true),
-            .renameProvider          = lsp::OneOf<bool, lsp::RenameOptions>(true),
+            // Checked first by prepareRename (plan.md §6.61).
+            .renameProvider          = lsp::OneOf<bool, lsp::RenameOptions>(
+                lsp::RenameOptions{.prepareProvider = true}),
             // svlsp.refresh: bring the project DB up to date with the files
             // on disk (plan.md §6.34 S6); ["--rehash"] ignores stat data.
             // svlsp.waitForIndexing: answers once no project load or

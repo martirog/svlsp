@@ -48,6 +48,8 @@
       "tier": "point", "at": { "find": "build_phase(uvm_phase", "sub": "uvm_phase" } },
     { "name": "typeDefinition: library class handle", "method": "textDocument/typeDefinition",
       "tier": "point", "at": { "find": "perf_peer.get_full_name", "sub": "perf_peer" } },
+    { "name": "prepareRename: local member", "method": "textDocument/prepareRename",
+      "tier": "point", "at": { "find": "perf_count = ", "sub": "perf_count" } },
     { "name": "documentSymbol", "method": "textDocument/documentSymbol", "tier": "point" },
     { "name": "documentHighlight: local member", "method": "textDocument/documentHighlight",
       "tier": "point", "at": { "find": "perf_count = ", "sub": "perf_count" } },

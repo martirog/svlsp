@@ -28,4 +28,13 @@ public:
         const lsp::RenameParams& params, SymbolDatabase& db,
         const std::string& docText,
         const std::function<std::optional<std::string>(const std::string&)>& textForPath);
+
+    // textDocument/prepareRename (plan.md §6.61): the name's range and
+    // text when it can be renamed, checked without searching for its uses.
+    // Null off an identifier. Throws lsp::RequestError (RequestFailed)
+    // saying why for a keyword, a name svlsp knows no declaration of (a
+    // built-in method, a system task, a command-line macro), a constructor,
+    // or a symbol only a library declares.
+    static lsp::TextDocument_PrepareRenameResult prepareRename(
+        const lsp::PrepareRenameParams& params, SymbolDatabase& db, const std::string& docText);
 };

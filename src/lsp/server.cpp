@@ -1422,6 +1422,18 @@ void LanguageServer::registerHandlers()
                         [this](const std::string& path) { return currentTextFor(path); });
                 });
             })
+        .add<lsp::requests::TextDocument_PrepareRename>(
+            [this](lsp::PrepareRenameParams&& params) {
+                toInternal(params.textDocument.uri);
+                const auto uri = params.textDocument.uri;
+                return answer<lsp::requests::TextDocument_PrepareRename>(uri, [this, params]() {
+                    Request req{*this, "textDocument/prepareRename",
+                                requestWhere(params.textDocument.uri, params.position)};
+                    const auto doc = m_store.find(params.textDocument.uri);
+                    if (!doc) return lsp::TextDocument_PrepareRenameResult{nullptr};
+                    return RenameProvider::prepareRename(params, req.db(), doc->text);
+                });
+            })
         .add<lsp::requests::TextDocument_SignatureHelp>(
             [this](lsp::SignatureHelpParams&& params) {
                 toInternal(params.textDocument.uri);

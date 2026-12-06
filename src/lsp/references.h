@@ -60,6 +60,15 @@ public:
     // attached library DB has that file, else "". `onlyCurrentFile` reads
     // and resolves only `curPath` (document highlight). std::nullopt if the
     // cursor isn't on a symbol that resolves to anything.
+    // The library file that alone declares the symbol at the position
+    // (findOccurrences' `libraryDeclPath`, without searching for
+    // occurrences): a method's override family root, or a macro's `define,
+    // in a file only an attached library DB has. "" when the project has
+    // the declaration; nullopt when the position doesn't resolve.
+    static std::optional<std::string> libraryDeclarationAt(
+        SymbolDatabase& db, const std::string& curPath, unsigned line, unsigned character,
+        const std::string& docText, std::string* name);
+
     static std::optional<std::vector<Occurrence>> findOccurrences(
         SymbolDatabase& db, const std::string& curPath, unsigned line, unsigned character,
         const std::string& docText,

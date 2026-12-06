@@ -15,6 +15,8 @@
     { "name": "typeDefinition: class variable", "method": "textDocument/typeDefinition",
       "tier": "point", "at": { "find": "FpWidget fp_w", "sub": "fp_w" } },
     { "name": "documentLink", "method": "textDocument/documentLink", "tier": "point" },
+    { "name": "prepareRename: local wire", "method": "textDocument/prepareRename",
+      "tier": "point", "at": { "find": "fp_top_bus;", "sub": "fp_top_bus" } },
     { "name": "documentSymbol", "method": "textDocument/documentSymbol", "tier": "point" },
     { "name": "documentHighlight: local wire", "method": "textDocument/documentHighlight",
       "tier": "point", "at": { "find": "fp_top_bus;", "sub": "fp_top_bus" } },

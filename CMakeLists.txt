@@ -353,6 +353,7 @@ add_executable(unit_tests
     tests/unit/lsp/test_import_check.cpp
     tests/unit/lsp/test_unix_socket.cpp
     tests/unit/lsp/test_rename.cpp
+    tests/unit/lsp/test_prepare_rename.cpp
     tests/unit/lsp/test_signature_help.cpp
     tests/unit/lsp/test_macro_resolution.cpp
     tests/unit/lsp/test_workspace_symbols.cpp
