@@ -28,6 +28,8 @@
       "tier": "point", "at": { "find": "  agent_15_agent ag_15;", "sub": "agent_15_agent" } },
     { "name": "definition: agent class from another unit", "method": "textDocument/definition",
       "tier": "point", "at": { "find": "  agent_15_agent ag_15;", "sub": "agent_15_agent" } },
+    { "name": "typeDefinition: agent handle", "method": "textDocument/typeDefinition",
+      "tier": "point", "at": { "find": "  agent_15_agent ag_15;", "sub": "ag_15" } },
     { "name": "documentSymbol", "method": "textDocument/documentSymbol", "tier": "point" },
     { "name": "documentHighlight: an item class (across units)", "method": "textDocument/documentHighlight",
       "tier": "point",

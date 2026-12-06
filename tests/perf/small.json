@@ -12,6 +12,8 @@
       "tier": "point", "at": { "find": "FpWidget fp_w", "sub": "FpWidget" } },
     { "name": "definition: -y library module", "method": "textDocument/definition",
       "tier": "point", "at": { "find": "fp_leaf_mod u_leaf", "sub": "fp_leaf_mod" } },
+    { "name": "typeDefinition: class variable", "method": "textDocument/typeDefinition",
+      "tier": "point", "at": { "find": "FpWidget fp_w", "sub": "fp_w" } },
     { "name": "documentSymbol", "method": "textDocument/documentSymbol", "tier": "point" },
     { "name": "documentHighlight: local wire", "method": "textDocument/documentHighlight",
       "tier": "point", "at": { "find": "fp_top_bus;", "sub": "fp_top_bus" } },

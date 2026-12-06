@@ -233,6 +233,48 @@ public:
     std::optional<ResolvedSymbol> resolveAt(size_t offset, int depth);
     SymbolRow overrideFamilyRoot(const SymbolRow& row) const;
 
+    // plan.md §6.59: the declaration of `row`'s type (its element type,
+    // past any container layers): a class, a typedef (D1: the typedef, not
+    // what it aliases), an interface for a virtual interface, a module for
+    // an instance. A type parameter `ownerBindings` binds is its actual.
+    std::optional<SymbolRow> typeDefinitionOf(const SymbolRow& row,
+                                              const TypeBindings& ownerBindings) const
+    {
+        std::string detail;
+        if (row.kind == "Signal" || row.kind == "Parameter" || row.kind == "Member" ||
+            row.kind == "Instance" || isCallable(row))
+            detail = row.detail;
+        else if (row.kind == "Port")
+            detail = portValueType(row.detail);
+        else
+            return std::nullopt;
+        const auto layers = splitLayers(detail);
+        std::string type;
+        for (const auto& l : layers)
+            if (!isContainerDimensionTag(l)) type = l;
+        if (type.empty() || (type[0] == '$' && type.rfind("$unit::", 0) != 0)) return std::nullopt;
+        if (const auto hash = type.find('#'); hash != std::string::npos) {
+            type = type.substr(0, hash);
+            while (!type.empty() && std::isspace(static_cast<unsigned char>(type.back())))
+                type.pop_back();
+        }
+        if (type.empty()) return std::nullopt;
+        if (auto it = ownerBindings.find(type); it != ownerBindings.end()) {
+            const TypeBinding b = it->second;
+            TypeBindings ignored;
+            return resolveSpecialized(b.text, b.ctxPath, b.ctxAt,
+                                      b.outer ? *b.outer : TypeBindings{}, &ignored);
+        }
+        // A virtual interface's `intf.mp`: the interface.
+        if (const auto dot = type.find('.'); dot != std::string::npos) type = type.substr(0, dot);
+        if (type.find("::") == std::string::npos)
+            if (auto td = lookupBare(row.filePath, posOf(row), type, KindFilter::Typedef,
+                                     /*withInherited=*/false);
+                td && !isForwardTypedef(*td))
+                return td;
+        return resolveTypeName(type, row.filePath, posOf(row), /*valueType=*/true);
+    }
+
     // plan.md §6.52: a class's written supertype `name`, resolved where
     // the class is declared.
     std::optional<SymbolRow> supertypeOf(const SymbolRow& cls, const std::string& name) const
@@ -1656,6 +1698,12 @@ std::vector<SymbolRow> allSubclasses(SymbolDatabase& db, const SymbolRow& cls)
             }
     }
     return out;
+}
+
+std::optional<SymbolRow> typeDefinitionOf(SymbolDatabase& db, const ResolvedSymbol& sym)
+{
+    const std::string noText;
+    return Resolver(db, sym.row.filePath, noText).typeDefinitionOf(sym.row, sym.bindings);
 }
 
 SymbolRow overrideFamilyRoot(SymbolDatabase& db, const SymbolRow& row)

@@ -28,3 +28,47 @@ lsp::TextDocument_DefinitionResult DefinitionProvider::getDefinition(
     loc.range = makeRange(best.line, best.col, static_cast<int>(best.name.size()));
     return lsp::Definition{loc};
 }
+
+namespace {
+lsp::Location locationOf(const SymbolRow& r)
+{
+    lsp::Location loc;
+    loc.uri   = clientUri(r.filePath);
+    loc.range = makeRange(r.line, r.col, static_cast<int>(r.name.size()));
+    return loc;
+}
+} // namespace
+
+lsp::TextDocument_TypeDefinitionResult DefinitionProvider::getTypeDefinition(
+    const lsp::TypeDefinitionParams& params, SymbolDatabase& db, const std::string& docText)
+{
+    const std::string curPath{params.textDocument.uri.path()};
+    if (macroNameAt(docText, params.position.line, params.position.character)) return nullptr;
+    const auto resolved = resolveSymbolAt(db, curPath, docText, params.position.line,
+                                          params.position.character);
+    if (!resolved) return nullptr;
+    const auto type = typeDefinitionOf(db, *resolved);
+    if (!type) return nullptr;
+    return lsp::Definition{locationOf(*type)};
+}
+
+lsp::TextDocument_DeclarationResult DefinitionProvider::getDeclaration(
+    const lsp::DeclarationParams& params, SymbolDatabase& db, const std::string& docText)
+{
+    lsp::DefinitionParams dp;
+    dp.textDocument = params.textDocument;
+    dp.position     = params.position;
+    const std::string curPath{params.textDocument.uri.path()};
+    if (!macroNameAt(docText, params.position.line, params.position.character)) {
+        const auto resolved = resolveSymbolAt(db, curPath, docText, params.position.line,
+                                              params.position.character);
+        if (resolved && (resolved->row.kind == "Function" || resolved->row.kind == "Task") &&
+            resolved->row.endLine > 0)
+            for (const auto& r : db.findSymbolsInScope(resolved->row.scope, resolved->row.name))
+                if (r.kind == resolved->row.kind && r.endLine == 0)
+                    return lsp::Declaration{locationOf(r)};
+    }
+    auto def = getDefinition(dp, db, docText);
+    if (def.isNull()) return nullptr;
+    return lsp::Declaration{std::get<lsp::Location>(def.get<lsp::Definition>())};
+}

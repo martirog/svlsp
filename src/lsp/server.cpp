@@ -1234,6 +1234,30 @@ void LanguageServer::registerHandlers()
                         [this](const std::string& path) { return currentTextFor(path); });
                 });
             })
+        .add<lsp::requests::TextDocument_TypeDefinition>(
+            [this](lsp::TypeDefinitionParams&& params) {
+                toInternal(params.textDocument.uri);
+                const auto uri = params.textDocument.uri;
+                return answer<lsp::requests::TextDocument_TypeDefinition>(uri, [this, params]() {
+                    Request req{*this, "textDocument/typeDefinition",
+                                requestWhere(params.textDocument.uri, params.position)};
+                    const auto doc = m_store.find(params.textDocument.uri);
+                    if (!doc) return lsp::TextDocument_TypeDefinitionResult{nullptr};
+                    return DefinitionProvider::getTypeDefinition(params, req.db(), doc->text);
+                });
+            })
+        .add<lsp::requests::TextDocument_Declaration>(
+            [this](lsp::DeclarationParams&& params) {
+                toInternal(params.textDocument.uri);
+                const auto uri = params.textDocument.uri;
+                return answer<lsp::requests::TextDocument_Declaration>(uri, [this, params]() {
+                    Request req{*this, "textDocument/declaration",
+                                requestWhere(params.textDocument.uri, params.position)};
+                    const auto doc = m_store.find(params.textDocument.uri);
+                    if (!doc) return lsp::TextDocument_DeclarationResult{nullptr};
+                    return DefinitionProvider::getDeclaration(params, req.db(), doc->text);
+                });
+            })
         .add<lsp::requests::TextDocument_Implementation>(
             [this](lsp::ImplementationParams&& params) {
                 toInternal(params.textDocument.uri);

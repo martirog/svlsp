@@ -187,6 +187,13 @@ std::vector<SymbolRow> viewMembers(SymbolDatabase& db, const SymbolRow& view);
 // must be renamed together.
 SymbolRow overrideFamilyRoot(SymbolDatabase& db, const SymbolRow& row);
 
+// plan.md §6.59: the declaration of `sym`'s type -- its element type past
+// any queue / array layers: a class, a typedef (not what it aliases), an
+// interface (a virtual interface's), a module (an instance's), or a
+// function's return type. A type parameter bound where `sym` was reached
+// is its actual. nullopt for a built-in type or a row without a type.
+std::optional<SymbolRow> typeDefinitionOf(SymbolDatabase& db, const ResolvedSymbol& sym);
+
 // plan.md §6.52/§6.53. A Class row's direct supertypes: its base, then each
 // `implements` interface class (an interface class: each one it extends),
 // resolved where the class is declared; an unresolvable one is left out.

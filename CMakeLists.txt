@@ -335,6 +335,7 @@ add_executable(unit_tests
     tests/unit/lsp/test_sv_builtin_methods.cpp
     tests/unit/lsp/test_definition.cpp
     tests/unit/lsp/test_definition_scoped.cpp
+    tests/unit/lsp/test_type_definition.cpp
     tests/unit/lsp/test_diagnostics.cpp
     tests/unit/lsp/test_document_symbols.cpp
     tests/unit/lsp/test_hover.cpp
