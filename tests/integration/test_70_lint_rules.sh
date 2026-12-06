@@ -6,7 +6,7 @@
 # doesn't load is an error on the rules file; a call rule (S3); and lint
 # follows a typed edit (its second publish). A suppression comment and an
 # override silence warnings (S4), and `svlsp --lint` prints the findings
-# with an exit code for CI (S5).
+# with an exit code for CI (S5). A hint is published as a hint.
 #
 # Own workspace in a temp directory, as test_55_watched_files.sh.
 
@@ -19,7 +19,8 @@ if [ ! -x "${SVLSP_BIN}" ]; then
         "lint follows a typed edit" \
         "S4: svlsp-disable-next-line silences the rule on the next line" \
         "S4: an override turns a warning off, live" \
-        "S5: svlsp --lint prints the project's findings and fails on an error"
+        "S5: svlsp --lint prints the project's findings and fails on an error" \
+        "an override to hint publishes a hint, not an error"
     do
         skip_test "$name" "svlsp binary not found at ${SVLSP_BIN}"
     done
@@ -170,6 +171,20 @@ run_test "S5: svlsp --lint prints the project's findings and fails on an error" 
            (format \"%d|%s\" rc (string-trim (buffer-string)))))
      (error (format \"elisp-error: %s\" (error-message-string err))))" \
     "\"1|${LR_USE}:4:5: error: set_config_int is deprecated [no-set-config]\""
+
+printf '{ "rules": [ %s ],\n  "overrides": [ { "rule": "class-name", "severity": "hint" } ] }\n' \
+    "${LR_RULE_CLASS}" > "${LR_WORK}/.svlsp-lint.json"
+run_test "an override to hint publishes a hint, not an error" \
+    "(condition-case err
+       (progn ${LR_NOTIFY}
+         (let ((r $(lr_wait "${LR_USE}" "'(\"^15:class Loud\")")))
+           (if (not (eq r t)) r
+             (let ((d (seq-find (lambda (d) (string-match-p \"Loud\" (lsp:diagnostic-message d)))
+                                (with-current-buffer (get-file-buffer \"${LR_USE}\")
+                                  (gethash (lsp--fix-path-casing \"${LR_USE}\") (lsp-diagnostics t))))))
+               (lsp:diagnostic-severity? d)))))
+     (error (format \"elisp-error: %s\" (error-message-string err))))" \
+    "4"
 
 _emacs_eval "(progn
   (let ((buf (get-file-buffer \"${LR_USE}\")))

@@ -41,8 +41,10 @@ lsp::Diagnostic DiagnosticsPublisher::buildDiagnostic(const ParseError& err)
                                    : lspCol + 1},
     };
     diag.message  = err.message;
+    // 4 (hint) is a lint rule's or an override's (plan.md §6.50).
     diag.severity = lsp::DiagnosticSeverityEnum{
-        err.severity == 3   ? lsp::DiagnosticSeverity::Information
+        err.severity == 4   ? lsp::DiagnosticSeverity::Hint
+        : err.severity == 3 ? lsp::DiagnosticSeverity::Information
         : err.severity == 2 ? lsp::DiagnosticSeverity::Warning
                             : lsp::DiagnosticSeverity::Error};
     return diag;

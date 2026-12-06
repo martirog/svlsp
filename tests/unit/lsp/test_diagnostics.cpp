@@ -108,6 +108,8 @@ TEST_CASE("DiagnosticsPublisher: buildDiagnostic maps each ParseError severity",
     CHECK(severityOf(1) == lsp::DiagnosticSeverity::Error);
     CHECK(severityOf(2) == lsp::DiagnosticSeverity::Warning);
     CHECK(severityOf(3) == lsp::DiagnosticSeverity::Information);
+    // A lint rule's "hint" (plan.md §6.50) was published as an error.
+    CHECK(severityOf(4) == lsp::DiagnosticSeverity::Hint);
 }
 
 TEST_CASE("DiagnosticsPublisher: buildDiagnostic spans to endColumn when it has one",
