@@ -12024,7 +12024,15 @@ references for the same name.
 
 ### 6.53 Type Hierarchy: Base Classes and Subclasses (Standard and lsp-treemacs)
 
-**Status:** planned 2026-12-06, not started. Needs §6.52 S1.
+**Status:** done 2026-12-06. S1-S3 as planned, D1 and D2 as recommended
+(`src/lsp/type_hierarchy.{h,cpp}`, on §6.52's `classSupertypes` and
+`directSubclasses`). An item's range is its name (lsp-treemacs asks again
+at a child's range start). The old request is a generic handler; a
+re-request for a file that isn't open reads it from disk. Tests: 3 unit
+cases (`test_type_hierarchy.cpp`), `test_73_type_hierarchy.sh` (4 Emacs
+cases; the lsp-treemacs one loads it from `~/.emacs.d/elpa` and is skipped
+without it). lsp_perf, release, uvm p90: `uvm_component` subtypes (the old
+request) 5.0 ms, prepare 3.1 ms.
 
 **What a user gets.** `lsp-treemacs-type-hierarchy` shows a class's
 subclasses (prefix 0), base classes (1) or both (2) as a tree that
