@@ -12560,7 +12560,26 @@ config key set.
 
 ### 6.65 Formatting Through an External Formatter
 
-**Status:** planned 2026-12-06, not started.
+**Status:** done 2026-12-07, D1-D3 as recommended. `"formatter":
+{"command", "rangeArgs"}` in `.svlsp.json` (`ProjectConfig.formatCommand`,
+`formatRangeArgs`; not part of a compile's key). `src/lsp/formatter.{h,cpp}`:
+`runProcess` (fork, chdir to the config's directory, exec; stdin, stdout
+and stderr through pipes polled together; killed at 5 s; SIGPIPE blocked
+in the calling thread), `lineDiffEdits` (common prefix and suffix, then
+Myers' diff on line hashes; past 1000 differences one replacement), and
+`FormattingProvider::format`. `textDocument/formatting` and
+`rangeFormatting` read the command under the lock and run it on a thread
+of their own; a failure is an Error `showMessage` with the formatter's
+stderr. A region ending at a line's start doesn't take that line.
+`docs/usage.md` "Formatting: `formatter`" says the command runs only when
+the user formats (D3). Tests: 5 unit cases (`test_formatter.cpp`: the
+diff; upper-casing, failing, too slow, exiting unread, missing and
+unconfigured formatters; range arguments and the directory; a large
+file's scattered changes) and one in `test_project_manifest_parser.cpp`;
+`test_83_formatting.sh` (`lsp-format-region`, then `lsp-format-buffer`,
+with a fake formatter). Perf: `lineDiffEdits` on uvm_component.svh
+(3780 lines, every 10th re-indented, a line added every 97: 420 edits),
+-O2: 3.2 ms; unchanged 0.5 ms. The full Emacs suite: 418/418.
 
 **What a user gets.** `lsp-format-buffer` and `lsp-format-region` run
 the project's formatter, for example `verible-verilog-format`, configured
