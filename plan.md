@@ -12326,7 +12326,17 @@ in ≤10 ms. Tier point.
 
 ### 6.58 Selection Ranges: Expand Selection
 
-**Status:** planned 2026-12-06, not started. Needs §6.57 S1.
+**Status:** done 2026-12-07, D1 as recommended.
+`src/lsp/selection_ranges.{h,cpp}` (`SelectionRangesProvider`), from the
+live text alone (no compile awaited, no DB lock): the word, the dotted or
+`::` name, each enclosing bracket pair's contents then the pair, the
+statement (back to a `;` or a block word, on to the next `;`, stepping
+out of enclosing brackets; none when a block word comes first, as in
+`if (ok) begin`), each `scanBlocks` block's body then the block, the
+file. Tests: 2 unit cases (`test_selection_ranges.cpp`),
+`test_81_selection_range.sh` (four `lsp-extend-selection` steps).
+lsp_perf, release, p90: small 0.2 ms, uvm 0.2 ms. The full Emacs suite:
+416/416.
 
 **What a user gets.** Each `lsp-extend-selection` grows the selection:
 - the word (with `a.b.c` and `pkg::x` as one name, D1);
