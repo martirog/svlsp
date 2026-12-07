@@ -12220,7 +12220,19 @@ lookup is one indexed query.
 
 ### 6.56 Inlay Hints: Argument Names in Calls
 
-**Status:** planned 2026-12-06, not started.
+**Status:** done 2026-12-07, D1 and D2 as recommended. S1-S3 in
+`src/lsp/inlay_hints.{h,cpp}` (`InlayHintsProvider`), on
+`SignatureHelpProvider::formalsAtParen` (a macro's parameters, an
+instance's ports, a `Type #(` override's header parameters, a call's
+formals) and `formalsOfCallee`: every `(` in the range (from the
+outermost call still open at its start) first, the calls' names resolved
+in one `resolveSymbolsAt` batch. Exact resolution only, no name-only
+fallback; a keyword header, a system task and a function or task's own
+header get none. Tests: 4 unit cases (`test_inlay_hints.cpp`),
+`test_79_inlay_hints.sh` (1 Emacs case). lsp_perf, release, p90, 60
+lines: uvm 8.3 ms (30 ms before the batch), gen 37.7 ms (34 hints; 68 ms
+before): above the ≤10 ms estimated, inside the keystroke budget. The
+full Emacs suite: 414/414.
 
 **What a user gets.** Positional arguments are labelled with their
 formals: `f(a: 1, b: x)`, `` `uvm_info(ID: "drv", MSG: s, VERBOSITY:
