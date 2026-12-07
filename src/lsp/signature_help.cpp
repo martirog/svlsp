@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cctype>
 #include <optional>
+#include <regex>
+#include <tuple>
 
 namespace {
 
@@ -513,4 +515,135 @@ lsp::TextDocument_SignatureHelpResult SignatureHelpProvider::getSignatureHelp(
     help.signatures.push_back(std::move(sig));
     help.activeSignature = 0u;
     return help;
+}
+
+std::optional<SignatureHelpProvider::Formals> SignatureHelpProvider::formalsAtParen(
+    SymbolDatabase& db, const std::string& path, const std::string& text, size_t parenOffset,
+    bool resolveCalls)
+{
+    auto skipWsBack = [&](size_t& i) {
+        while (i > 0 && std::isspace(static_cast<unsigned char>(text[i - 1]))) --i;
+    };
+    auto readIdentBack = [&](size_t& i) {
+        size_t end = i;
+        while (i > 0 && isIdentChar(static_cast<unsigned char>(text[i - 1]))) --i;
+        return text.substr(i, end - i);
+    };
+    auto designUnit = [&](const std::string& name) -> std::optional<SymbolRow> {
+        std::vector<SymbolRow> rows;
+        for (auto& r : db.findSymbolsByName(name))
+            if (r.scope.empty() &&
+                (r.kind == "Module" || r.kind == "Interface" || r.kind == "Program"))
+                rows.push_back(r);
+        if (rows.empty()) return std::nullopt;
+        return *pickBestSymbol(rows, path);
+    };
+    auto names = [](const std::vector<SymbolRow>& rows) {
+        std::vector<std::string> out;
+        for (const auto& r : rows) out.push_back(r.name);
+        return out;
+    };
+
+    const std::string macroName = macroCallName(text, parenOffset);
+    if (!macroName.empty()) {
+        const int line1 = static_cast<int>(std::count(text.begin(), text.begin() + parenOffset, '\n')) + 1;
+        auto macro = pickMacro(db, macroName, path, line1);
+        if (!macro || !macro->isFunctionLike) return std::nullopt;
+        return Formals{macro->params, true};
+    }
+    if (findKeywordHeader(text, parenOffset)) return std::nullopt;
+
+    size_t i = parenOffset;
+    skipWsBack(i);
+    // `Type #(`: the type's parameters, those of its header -- declared
+    // before its first port.
+    if (i > 0 && text[i - 1] == '#') {
+        --i;
+        skipWsBack(i);
+        const std::string type = readIdentBack(i);
+        skipWsBack(i);
+        size_t kw = i;
+        const std::string before = readIdentBack(kw);
+        if (before == "module" || before == "interface" || before == "program" ||
+            before == "macromodule")
+            return std::nullopt; // its own header
+        const auto unit = designUnit(type);
+        if (!unit) return std::nullopt;
+        const std::string scope = unit->name;
+        const auto ports = db.portsOf(scope);
+        std::vector<SymbolRow> params;
+        for (auto& r : db.findSymbolsInScope(scope))
+            if (r.kind == "Parameter" && r.filePath == unit->filePath &&
+                (ports.empty() || r.line < ports.front().line ||
+                 (r.line == ports.front().line && r.col < ports.front().col)))
+                params.push_back(r);
+        std::sort(params.begin(), params.end(), [](const SymbolRow& a, const SymbolRow& b) {
+            return std::tie(a.line, a.col) < std::tie(b.line, b.col);
+        });
+        return Formals{names(params), false};
+    }
+
+    const size_t nameEnd = i;
+    const std::string last = readIdentBack(i);
+    if (last.empty()) return std::nullopt;
+    // `Type inst (` or `Type #(...) inst (`.
+    {
+        size_t k = i;
+        skipWsBack(k);
+        if (k > 0 && text[k - 1] == ')') {
+            int depth = 0;
+            size_t m = k;
+            while (m > 0) {
+                const char c = text[--m];
+                if (c == ')') ++depth;
+                else if (c == '(' && --depth == 0) break;
+            }
+            k = m;
+            skipWsBack(k);
+            if (k > 0 && text[k - 1] == '#') {
+                --k;
+                skipWsBack(k);
+            } else {
+                k = 0; // a call's argument list, not a parameter override
+            }
+        }
+        if (k > 0) {
+            const std::string type = readIdentBack(k);
+            if (!type.empty())
+                if (auto unit = designUnit(type)) return Formals{names(db.portsOf(unit->name)), false};
+        }
+    }
+    if (last[0] == '$') return std::nullopt;
+    // A function or task header (`function int C::f(`): its own formals.
+    // Back to the statement's start, nothing but `function`/`task` words,
+    // a type and `::` (a call has `=`, `(` or a statement keyword).
+    {
+        size_t k = i;
+        while (k > 0) {
+            const char c = text[k - 1];
+            if (std::isspace(static_cast<unsigned char>(c)) || isIdentChar(static_cast<unsigned char>(c)) ||
+                c == ':' || c == '[' || c == ']')
+                --k;
+            else
+                break;
+        }
+        const std::string head = text.substr(k, i - k);
+        static const std::regex kHeader{"(^|[^A-Za-z0-9_$])(function|task)\\s"};
+        if (std::regex_search(head, kHeader)) return std::nullopt;
+    }
+    const lsp::Position pos = positionForOffset(text, nameEnd - last.size());
+    if (!resolveCalls) return Formals{{}, false, pos};
+    auto names_ = formalsOfCallee(db, resolveSymbolAt(db, path, text, pos.line, pos.character));
+    if (!names_) return std::nullopt;
+    return Formals{std::move(*names_), false};
+}
+
+std::optional<std::vector<std::string>> SignatureHelpProvider::formalsOfCallee(
+    SymbolDatabase& db, const std::optional<ResolvedSymbol>& r)
+{
+    if (!r || !r->exact || !hasSignature(r->row)) return std::nullopt;
+    const std::string scope = r->row.scope.empty() ? r->row.name : r->row.scope + "::" + r->row.name;
+    std::vector<std::string> out;
+    for (const auto& port : db.portsOf(scope)) out.push_back(port.name);
+    return out;
 }

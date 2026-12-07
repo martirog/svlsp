@@ -88,6 +88,9 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
             // textDocument/typeHierarchy (plan.md §6.53).
             .typeHierarchyProvider   = lsp::OneOf<bool, lsp::TypeHierarchyOptions,
                                                   lsp::TypeHierarchyRegistrationOptions>(true),
+            // Argument names at positional arguments (plan.md §6.56).
+            .inlayHintProvider       = lsp::OneOf<bool, lsp::InlayHintOptions,
+                                                  lsp::InlayHintRegistrationOptions>(true),
         },
         .serverInfo = lsp::InitializeResultServerInfo{
             .name    = "svlsp",

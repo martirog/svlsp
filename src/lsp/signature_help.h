@@ -2,6 +2,7 @@
 
 #include <lsp/messages.h>
 #include "db/symbol_database.h"
+#include "lsp/symbol_resolution.h"
 
 // SignatureHelpProvider handles textDocument/signatureHelp requests.
 //
@@ -39,6 +40,29 @@
 //      not in the table (a vendor/PLI task) stays null.
 class SignatureHelpProvider {
 public:
+    // What the `(` at `parenOffset` of `text` (comments and strings
+    // blanked) takes arguments of, for inlay hints (plan.md §6.56): the
+    // formal names, in order. A macro's parameters (`macro` set); a
+    // function, task or constructor resolved exactly (no name-only
+    // fallback); an instance's ports (`Type inst (` or `Type #(...) inst (`)
+    // or parameters (`Type #(`). nullopt for anything else -- a keyword
+    // header, a system task, an unresolved name. With `resolveCalls`
+    // false, a function or task call comes back unresolved: `names` empty,
+    // `callName` the name's position, for the caller to resolve many at
+    // once (resolveSymbolsAt) and pass to formalsOfCallee.
+    struct Formals {
+        std::vector<std::string> names;
+        bool macro{false};
+        std::optional<lsp::Position> callName{};
+    };
+    static std::optional<Formals> formalsAtParen(SymbolDatabase& db, const std::string& path,
+                                                 const std::string& text, size_t parenOffset,
+                                                 bool resolveCalls = true);
+    // A resolved callee's formal names: an exact function, task, sequence,
+    // property or let; nullopt otherwise.
+    static std::optional<std::vector<std::string>> formalsOfCallee(
+        SymbolDatabase& db, const std::optional<ResolvedSymbol>& callee);
+
     static lsp::TextDocument_SignatureHelpResult getSignatureHelp(
         const lsp::SignatureHelpParams& params, SymbolDatabase& db,
         const std::string& docText);
