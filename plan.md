@@ -12269,7 +12269,21 @@ resolution is the cost. Rows: uvm, gen (a screen of a driver).
 
 ### 6.57 Folding Ranges
 
-**Status:** planned 2026-12-06, not started.
+**Status:** done 2026-12-07, D1 as recommended (the scanner).
+`src/lsp/block_scanner.{h,cpp}` (`scanBlocks`, its own small lexer: it
+needs the comments) and `src/lsp/folding_ranges.{h,cpp}`. Beyond the
+plan's no-closer list: `with function` (a covergroup's `sample`),
+`virtual interface`, `interface class` (the class opens), an assertion's
+`property`/`sequence`, `default clocking cb;`, `extern module`; a
+`` `define ``'s body is skipped. A closer matching an opener below the
+top closes the ones above. A block folds to the line before its closer;
+characters are sent unless the client says `lineFoldingOnly`. The
+request is answered from the document store, with no compile awaited
+and no DB lock. Tests: 4 unit cases (`test_folding_ranges.cpp`),
+`test_80_folding.sh` (1 Emacs case through `lsp--get-folding-ranges`).
+Perf: `scanBlocks` on a generated 4000-class package (519 KB, 12k
+blocks), -O2: 8.6 ms. lsp_perf, release, p90: small 0.2 ms, uvm 0.2 ms.
+The full Emacs suite: 415/415.
 
 **What a user gets.** Modules, classes, functions, `begin`/`end` blocks,
 `case`, `fork`/`join`, `` `ifdef `` regions, comment blocks and runs of
