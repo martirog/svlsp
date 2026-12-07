@@ -12699,6 +12699,183 @@ its includer's buffer.
 
 ---
 
+### 6.67 Class-Scoped Static Variables as Assignment Targets
+
+**Status:** planned 2026-12-07. Test written, failing (`[!mayfail]`).
+
+**What a user sees.** `pkg_a::b::c = 1'b1;` (a static variable of class
+`b` in package `pkg_a`) is a syntax error: `mismatched input '1'b1'
+expecting {'new', '$unit', IDENTIFIER}`. The parser read the name as the
+start of a declaration or a call. `b::c = 0;` parses only because `b` is
+taken for a package.
+
+**Cause.** `variable_lvalue` and `nonrange_variable_lvalue`
+(`grammar/Sv.g4:3615`) take `(implicit_class_handle '.' |
+package_scope)?`, as IEEE 1800-2017 A.8.5 writes them. The BNF has no
+`class_scope` there, but 8.23 lets a static member be named through its
+class, and every simulator accepts it as a target.
+
+**Steps.**
+- **S1: grammar.** Both rules take `(implicit_class_handle '.' |
+  class_scope | '$unit' '::')?`. As in §6.42 for `primary`, a
+  package-scoped name goes to `class_scope` (`package_scope?
+  class_identifier ...`), so `p::x` has only one alternative and LL has
+  no tie to resolve. Regenerate; rerun the §6.33 grammar profile
+  (`tools/grammar_profile.sh`) on UVM for SLL/LL fallbacks.
+- **S2: the walker.** The lvalue's qualifier is recorded the way a
+  qualified name in an expression is, so definition, hover, references
+  and rename on `c` in `pkg_a::b::c = 1` reach the static member, and
+  the type check sees `pkg_a::b`.
+
+**Tests.** Parser: `class-scoped static variables parse as assignment
+targets under LL and SLL` (`test_sv_parser.cpp`; drop `[!mayfail]`),
+covering `pkg::C::s =`, `C::s =`, `<=`, `+=`, `++`, a select,
+`C#(4)::s`, a concatenation target, `always_comb`. Add: definition on
+`c` in `pkg_a::b::c = 1` lands on `static bit c`.
+
+**Performance.** Grammar profile on the UVM corpus before and after; no
+new LL ambiguity in `variable_lvalue`.
+
+---
+
+### 6.68 Duplicate Port Rows Cut a Signature Short
+
+**Status:** planned 2026-12-07, D1 (b) chosen. Test written, failing
+(`[!mayfail]`).
+
+**What a user sees.** A VIP class's `set_config_int(string field_name,
+int unsigned value, bit verbose = 0)`, called as `vip.set_config_int(`.
+Definition goes to the VIP's function (right), but hover shows `void
+set_config_int(string field_name)`: one argument. UVM's
+`uvm_component::set_config_int` also starts with a string, which made it
+look like a mix-up between the two. It isn't one: the scope is right
+(`vip_pkg::vip_env_cfg`).
+
+**Cause.** The VIP is in an attached library DB and also compiled into
+the project DB (open in the editor, or listed in both). `portsOfScopes`
+reads every schema, so each port row is there twice: same file, line and
+column. `firstPortSet` (`src/db/symbol_database.cpp:874`) sorts by file
+and line, then stops at the first repeated *name* (its way of keeping an
+extern prototype's ports and dropping the out-of-class body's), so it
+stops after the first port. Signature help (`signature_help.cpp:470`,
+`:573`) reads the same list.
+
+**Steps.**
+- **S1.** Decide D1, then make the same declaration seen twice count
+  once.
+- **S2.** Signature help on `vip.set_config_int(` gets the same check.
+
+**Decisions.**
+- **D1: where to drop the duplicate.** (a) In `firstPortSet` only: drop
+  rows with the same (file, line, col, name) before the cut. Small; fixes
+  hover and signature help. (b) In `queryAcrossAttachedDbs`: a library
+  row for a file the main DB also holds is dropped, so the open, newer
+  copy wins everywhere (completion, references and workspace symbols
+  could list such a symbol twice today). **Recommended: (b)**, with (a)
+  as a guard; check with `lsp_perf` that the extra filter costs nothing
+  measurable.
+
+**Also found.** A function with non-ANSI ports (`function void f;
+input string name; ...`) shows `f()` in hover: those ports aren't Port
+rows. Separate, smaller fix.
+
+**Tests.** `vip.set_config_int shows the VIP's own full signature, not
+UVM's or a cut-short one` (`test_hover.cpp`; drop `[!mayfail]`): UVM's
+real three-line extern prototype plus out-of-class body, a VIP in a
+library DB; with the VIP only in the library DB (passes today) and also
+compiled into the project (fails). Add the same for signature help.
+
+**Performance.** (a) none; (b) one more condition per attached schema
+in each cross-DB query.
+
+---
+
+### 6.69 `--build-db --log-files` Logs Nothing
+
+**Status:** planned 2026-12-07. Test written, failing (`[!mayfail]`).
+
+**What a user sees.** `svlsp --build-db lib.f --output lib.db
+--log-files parsed.log` creates `parsed.log` but writes nothing to it.
+
+**Cause.** `main` opens the log (`src/main.cpp:334`) but only passes it
+to the server. `buildDb()` gives `LibraryDbBuilder::build` a stream
+whose buffer (`ProgressCounterBuf`) only counts lines for the progress
+counter.
+
+**Steps.**
+- **S1.** `buildDb()` takes the log stream. A tee buffer sends each line
+  to both the counter and the log, so the counter on stderr stays as it
+  is. Nested `libraryDbSources` builds log through the same stream.
+- **S2.** `--lint` builds a DB too: same wiring there.
+
+**Tests.** `--build-db --log-files logs every file it parses`
+(`test_library_staleness.cpp`; drop `[!mayfail]`): runs the real binary
+on a two-unit library and checks each `[parsed] <path>` line. Add one
+for `--lint`.
+
+**Performance.** One line per file, only with `--log-files`.
+
+---
+
+### 6.70 Built-In Method Completion: Real Declarations
+
+**Status:** planned 2026-12-07. Tests written: one passing (the forms
+that work), five failing (`[!mayfail]`), one per step.
+
+**What a user sees.** Built-in completion after `.` sometimes gives
+nothing, and sometimes starts working only after a while.
+
+**What works** (the new passing test compiles real source, unlike the
+§6.13 tests, which hand the DB rows with their container tag): queues,
+associative, dynamic and fixed arrays, `mailbox` (`#(T)`, bare,
+`std::`), `semaphore`, `string`, `event`, `process`; as class members,
+subroutine arguments and locals, module variables and block locals;
+through `h.member.`, `this.`, an index (`q[0].`, `aa[1].`, `qq[0].`),
+and with a prefix (`cq.pu`). A file with the half-typed `x.` in it
+still compiles to the same rows.
+
+**What doesn't.**
+- **S1: through a typedef.** `typedef int q_t[$]; q_t q; q.` gives
+  nothing; likewise `aa_t`, `typedef string str_t`, `typedef mailbox
+  #(int) mb_t`. The receiver's type is a Typedef; follow it to the
+  aliased type and use that type's container tag.
+- **S2: enum methods.** `col.` on an enum variable gives nothing:
+  `first`, `last`, `next`, `prev`, `num`, `name` (6.19.5). A new
+  `ENUM_METHODS` table for a value whose type is an enum.
+- **S3: struct members.** `st.sq.` (a queue member) and `st.ss.` (a
+  string member) give nothing. A Member row with a container type gets
+  the built-in methods, the same as a Signal row.
+- **S4: `rand_mode`/`constraint_mode`.** `ci.r.` (a `rand` member) has
+  no `rand_mode`; `ci.c1.` (a constraint) has no `constraint_mode`
+  (18.8, 18.9).
+- **S5: covergroups.** `cg.` offers nothing: `sample`, `get_coverage`,
+  `get_inst_coverage`, `set_inst_name`, `start`, `stop` (19.8).
+- **S6: "it took a while."** Completion reads the DB, which holds the
+  last compile. A compile runs `debounceMs` (300) after the last change,
+  so a variable declared while typing continuously isn't known until a
+  pause plus the compile time (long in a UVM-sized unit). The unit tests
+  can't show this. Decide D1 after a `--log-requests` log from a
+  session where it happened.
+
+**Decisions.**
+- **D1: a declaration not compiled yet.** (a) Leave it: it works after
+  the next compile. (b) When the receiver isn't in the DB, read its
+  declaration from the live text of the enclosing block (the block
+  scanner already finds the blocks) and take its type from there.
+  **Recommended: (b)**, limited to the cursor's enclosing subroutine or
+  block, if the log shows the compile delay is the cause.
+
+**Tests.** `test_completion_scope.cpp`: `Built-in completion:
+containers, mailboxes, ...` (passing, 32 forms); `... declared through a
+typedef` (S1), `enum methods` (S2), `a struct member that is a queue or
+a string` (S3), `rand_mode ... constraint_mode` (S4), `covergroup
+methods` (S5), each `[!mayfail]` until its step is done.
+
+**Performance.** S1-S5 add lookups only when a receiver's type isn't a
+class; an `lsp_perf` row for `q.` on a typedef'd queue.
+
+---
+
 ## Appendix A — Technology Stack Summary
 
 | Concern | Choice | Rationale |

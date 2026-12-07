@@ -943,3 +943,35 @@ TEST_CASE("package- and class-scoped names in expressions parse under LL and SLL
     CHECK(parseErrors(src, true) == 0);
     CHECK(llAmbiguities(src).count("primary") == 0);
 }
+
+TEST_CASE("class-scoped static variables parse as assignment targets under LL and SLL",
+          "[compiler][parser][sll][lvalue][!mayfail]") {
+    // plan.md §6.67: `pkg_a::b::c = 1'b1;` -- a class's static variable
+    // written through its package and class scope. IEEE 1800-2017 A.8.5's
+    // variable_lvalue takes only a package_scope, but 8.23 lets a static
+    // member be named through its class, and every simulator takes it as a
+    // target. `C::s = 1` parsed only because `C` was taken for a package.
+    const std::string src =
+        "package pkg_a;\n"
+        "  class b; static bit c; static int arr[4]; static int q[$]; endclass\n"
+        "  class P #(int W = 1); static int s; endclass\n"
+        "endpackage\n"
+        "class K; static int ks; endclass\n"
+        "module m;\n"
+        "  import pkg_a::*;\n"
+        "  initial begin\n"
+        "    pkg_a::b::c = 1'b1;\n"
+        "    b::c = 1'b0;\n"
+        "    K::ks = 2;\n"
+        "    pkg_a::b::arr[0] = 1;\n"
+        "    pkg_a::b::c <= 1'b1;\n"
+        "    pkg_a::b::arr[1] += 2;\n"
+        "    pkg_a::b::arr[2]++;\n"
+        "    pkg_a::P#(4)::s = 3;\n"
+        "    {pkg_a::b::c, K::ks} = 0;\n"
+        "  end\n"
+        "  always_comb pkg_a::b::c = 1;\n"
+        "endmodule\n";
+    CHECK(parseErrors(src) == 0);
+    CHECK(parseErrors(src, true) == 0);
+}

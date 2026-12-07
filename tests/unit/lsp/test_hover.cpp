@@ -4,6 +4,10 @@
 #include "db/symbol_database.h"
 #include "compiler/parse_record.h"
 #include "db/compilation_controller.h"
+#include "lsp/library_db_builder.h"
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 
 namespace {
 
@@ -322,4 +326,86 @@ TEST_CASE("HoverProvider: a forward typedef with no class shows the forward decl
     REQUIRE_FALSE(result.isNull());
     const std::string val{std::get<lsp::MarkupContent>(result->contents).value};
     CHECK(val.rfind("**Typedef** `typedef class hg_ghost`", 0) == 0);
+}
+
+TEST_CASE("HoverProvider: vip.set_config_int shows the VIP's own full signature, not UVM's "
+          "or a cut-short one", "[hover][port][library][!mayfail]")
+{
+    // plan.md §6.68: UVM's uvm_component::set_config_int and a VIP's
+    // set_config_int both start with a string and differ after it. Called
+    // through a VIP handle, hover must show the VIP's, with every argument.
+    // The VIP comes from a library DB *and* is compiled into the project
+    // (open in the editor, or listed in both): each port row is there
+    // twice, and the port list stopped at the first repeat -- one argument.
+    namespace fs = std::filesystem;
+    const std::string root = (fs::temp_directory_path() / "svlsp_test_hover_scfg").string();
+    fs::remove_all(root);
+    fs::create_directories(root + "/vip");
+    const std::string uvm =
+        "package uvm_pkg;\n"
+        "  typedef logic signed [4095:0] uvm_bitstream_t;\n"
+        "  virtual class uvm_component;\n"
+        "    // Function -- NODOCS -- set_config_int\n"
+        "    extern virtual function void set_config_int (string inst_name,  \n"
+        "                                                 string field_name,\n"
+        "                                                 uvm_bitstream_t value);\n"
+        "  endclass\n"
+        "  function void uvm_component::set_config_int(string inst_name,\n"
+        "                                             string field_name,\n"
+        "                                             uvm_bitstream_t value);\n"
+        "  endfunction\n"
+        "endpackage\n";
+    const std::string vipSrc =
+        "package vip_pkg;\n"
+        "  class vip_env_cfg;\n"
+        "    function void set_config_int(string field_name, int unsigned value,\n"
+        "                                 bit verbose = 0);\n"
+        "    endfunction\n"
+        "  endclass\n"
+        "endpackage\n";
+    std::ofstream(root + "/vip/vip_pkg.sv") << vipSrc;
+    std::ofstream(root + "/vip/vip.f") << "vip_pkg.sv\n";
+    REQUIRE(LibraryDbBuilder::build(root + "/vip/vip.f", root + "/vip/vip.db").ok);
+
+    Fixture f;
+    f.sdb.attachLibraryDbs({root + "/vip/vip.db"});
+    CompilationController ctrl{f.sdb};
+    const std::string tb =
+        "module tb;\n"
+        "  import uvm_pkg::*;\n"
+        "  vip_pkg::vip_env_cfg vip;\n"
+        "  uvm_component comp;\n"
+        "  initial begin\n"
+        "    vip.set_config_int(\"x\", 1, 1);\n"      // line 5, name at col 8
+        "    comp.set_config_int(\"*\", \"x\", 1);\n" // line 6, name at col 9
+        "  end\n"
+        "endmodule\n";
+    ctrl.compile("/uvm_pkg.sv", uvm);
+    ctrl.compile("/tb.sv", tb);
+    auto hoverText = [&](unsigned line, unsigned col) {
+        auto result = HoverProvider::getHover(makeParams("/tb.sv", line, col), f.sdb, tb);
+        REQUIRE_FALSE(result.isNull());
+        return std::get<lsp::MarkupContent>(result->contents).value;
+    };
+    const std::string vipSig =
+        "void set_config_int(string field_name, int unsigned value, bit verbose = 0)";
+    const std::string uvmSig =
+        "void set_config_int(string inst_name, string field_name, uvm_bitstream_t value)";
+    auto checkBoth = [&] {
+        const std::string v = hoverText(5, 8);
+        INFO(v);
+        CHECK(v.find(vipSig) != std::string::npos);
+        CHECK(v.find("vip_pkg::vip_env_cfg") != std::string::npos);
+        CHECK(v.find("uvm_bitstream_t") == std::string::npos);
+        const std::string u = hoverText(6, 9);
+        INFO(u);
+        CHECK(u.find(uvmSig) != std::string::npos);
+        CHECK(u.find("uvm_pkg::uvm_component") != std::string::npos);
+    };
+    SECTION("the VIP only in its library DB") { checkBoth(); }
+    SECTION("the VIP in its library DB and opened in the project")
+    {
+        ctrl.compile(root + "/vip/vip_pkg.sv", vipSrc);
+        checkBoth();
+    }
 }

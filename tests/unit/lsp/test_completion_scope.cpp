@@ -530,3 +530,160 @@ TEST_CASE("Out-of-block body: a statement's C:: is not a header",
     REQUIRE(l);
     CHECK(has(*l, "sc_get"));
 }
+
+// ---------------------------------------------------------------------------
+// Built-in methods on real declarations (plan.md §6.70): the §6.13 cases in
+// test_completion.cpp hand the DB rows with their container tag; these
+// compile the source, as the server does.
+// ---------------------------------------------------------------------------
+
+namespace {
+const std::string kBuiltinSrc =
+    "typedef int q_t[$];\n"
+    "typedef int aa_t[string];\n"
+    "typedef string str_t;\n"
+    "typedef mailbox #(int) mb_t;\n"
+    "typedef enum {BI_RED, BI_GREEN} bi_color_e;\n"
+    "typedef struct { int sq[$]; string ss; } bi_st_t;\n"
+    "class BiItem; rand int r; int v; constraint c1 { r < 4; } endclass\n"
+    "class BiHolder; int hq[$]; mailbox #(BiItem) hmb; endclass\n"
+    "class Bi;\n"
+    "  int cq[$];\n"
+    "  int caa[string];\n"
+    "  BiItem ciq[$];\n"
+    "  BiItem caai[int];\n"
+    "  int cqq[$][$];\n"
+    "  int cdyn[];\n"
+    "  bit [7:0] cfix[4];\n"
+    "  mailbox #(BiItem) cmb;\n"
+    "  mailbox cmb0;\n"
+    "  std::mailbox #(int) smb;\n"
+    "  semaphore csem;\n"
+    "  std::semaphore ssem;\n"
+    "  string cs;\n"
+    "  event cev;\n"
+    "  BiHolder h;\n"
+    "  q_t ctq;\n"
+    "  aa_t ctaa;\n"
+    "  str_t ctstr;\n"
+    "  mb_t ctmb;\n"
+    "  bi_color_e col;\n"
+    "  bi_st_t st;\n"
+    "  BiItem ci;\n"
+    "  covergroup cg; coverpoint col; endgroup\n"
+    "  function void run(int aq[$], ref mailbox #(int) amb);\n"
+    "    int lq[$];\n"
+    "    mailbox #(int) lmb = new();\n"
+    "    automatic int laa[int];\n"
+    "    process lp = process::self();\n"
+    "                // @f\n"
+    "  endfunction\n"
+    "  task trun(); int tq[$]; string ts;\n"
+    "                // @t\n"
+    "  endtask\n"
+    "endclass\n"
+    "module bim;\n"
+    "  int mq[$];\n"
+    "  mailbox #(int) mmb = new();\n"
+    "  initial begin\n"
+    "    int iq[$];\n"
+    "    string is;\n"
+    "                // @m\n"
+    "  end\n"
+    "endmodule\n";
+
+struct BuiltinCase { const char* marker; const char* typed; std::vector<const char*> want, not_want; };
+
+void checkBuiltinCases(const std::vector<BuiltinCase>& cases)
+{
+    Fixture f;
+    f.ctrl.compile("/bi.sv", kBuiltinSrc);
+    for (const auto& c : cases) {
+        INFO(c.typed);
+        auto l = labelsAfter(f, "/bi.sv", kBuiltinSrc, c.marker, c.typed, ".");
+        REQUIRE(l);
+        for (const char* w : c.want) CHECK(has(*l, w));
+        for (const char* w : c.not_want) CHECK_FALSE(has(*l, w));
+    }
+}
+} // namespace
+
+TEST_CASE("Built-in completion: containers, mailboxes, semaphores, strings, events and "
+          "processes declared in classes, subroutines, modules and blocks",
+          "[completion][dot][builtin]")
+{
+    checkBuiltinCases({
+        {"@f", "    cq.", {"push_back", "pop_front", "size", "find"}, {"exists", "try_get"}},
+        {"@f", "    caa.", {"exists", "num", "first"}, {"push_back"}},
+        {"@f", "    ciq.", {"push_back"}, {"v"}},
+        {"@f", "    ciq[0].", {"v", "r"}, {"push_back"}},
+        {"@f", "    caai[1].", {"v"}, {"exists"}},
+        {"@f", "    cqq[0].", {"push_back"}, {}},
+        {"@f", "    cdyn.", {"delete", "size"}, {"push_back"}},
+        {"@f", "    cfix.", {"sum", "sort"}, {"delete"}},
+        {"@f", "    cmb.", {"put", "get", "try_get", "num"}, {"push_back"}},
+        {"@f", "    cmb0.", {"try_put"}, {}},
+        {"@f", "    smb.", {"put"}, {}},
+        {"@f", "    csem.", {"get", "put", "try_get"}, {"num"}},
+        {"@f", "    ssem.", {"get"}, {}},
+        {"@f", "    cs.", {"len", "toupper", "substr"}, {}},
+        {"@f", "    cev.", {"triggered"}, {}},
+        {"@f", "    h.hq.", {"push_back"}, {}},
+        {"@f", "    h.hmb.", {"put"}, {}},
+        {"@f", "    this.cq.", {"push_back"}, {}},
+        {"@f", "    ci.", {"randomize", "v"}, {}},
+        {"@f", "    aq.", {"push_back"}, {}},
+        {"@f", "    amb.", {"put"}, {}},
+        {"@f", "    lq.", {"push_back"}, {}},
+        {"@f", "    lmb.", {"put"}, {}},
+        {"@f", "    laa.", {"exists"}, {}},
+        {"@f", "    lp.", {"status", "kill"}, {}},
+        {"@f", "    cq.pu", {"push_back"}, {}},
+        {"@t", "    tq.", {"push_back"}, {}},
+        {"@t", "    ts.", {"len"}, {}},
+        {"@m", "    mq.", {"push_back"}, {}},
+        {"@m", "    mmb.", {"put"}, {}},
+        {"@m", "    iq.", {"push_back"}, {}},
+        {"@m", "    is.", {"len"}, {}},
+    });
+}
+
+TEST_CASE("Built-in completion: a container, mailbox or string declared through a typedef",
+          "[completion][dot][builtin][!mayfail]")
+{
+    checkBuiltinCases({
+        {"@f", "    ctq.", {"push_back"}, {"exists"}},
+        {"@f", "    ctaa.", {"exists"}, {"push_back"}},
+        {"@f", "    ctstr.", {"len"}, {}},
+        {"@f", "    ctmb.", {"try_get"}, {}},
+    });
+}
+
+TEST_CASE("Built-in completion: enum methods", "[completion][dot][builtin][!mayfail]")
+{
+    checkBuiltinCases({{"@f", "    col.", {"first", "last", "next", "prev", "num", "name"}, {}}});
+}
+
+TEST_CASE("Built-in completion: a struct member that is a queue or a string",
+          "[completion][dot][builtin][!mayfail]")
+{
+    checkBuiltinCases({
+        {"@f", "    st.", {"sq", "ss"}, {}},
+        {"@f", "    st.sq.", {"push_back"}, {}},
+        {"@f", "    st.ss.", {"len"}, {}},
+    });
+}
+
+TEST_CASE("Built-in completion: rand_mode on a rand member, constraint_mode on a constraint",
+          "[completion][dot][builtin][!mayfail]")
+{
+    checkBuiltinCases({
+        {"@f", "    ci.r.", {"rand_mode"}, {}},
+        {"@f", "    ci.c1.", {"constraint_mode"}, {}},
+    });
+}
+
+TEST_CASE("Built-in completion: covergroup methods", "[completion][dot][builtin][!mayfail]")
+{
+    checkBuiltinCases({{"@f", "    cg.", {"sample", "get_coverage", "start", "stop"}, {}}});
+}
