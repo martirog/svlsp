@@ -12531,7 +12531,21 @@ encoding. Emacs: the faces lsp-mode puts on three names.
 
 ### 6.64 Code Lens: Counts Above Declarations
 
-**Status:** planned 2026-12-06, not started.
+**Status:** done 2026-12-07, D1 and D2 as recommended (opt-in; no
+reference counts, S2 not done). `"codeLens": true` in `.svlsp.json`
+(`ProjectConfig.codeLens`). `src/lsp/code_lens.{h,cpp}`
+(`CodeLensProvider`): per class of the file, `allSubclasses` once, then
+one name query per method; counts of 0 get no lens, and an extern
+method's prototype and body one lens. Each lens's command is
+`svlsp.showImplementations` [uri, position, locations] (VS Code's
+showReferences shape); `docs/usage.md` shows an lsp-mode action handler
+listing them, and without one the server's executeCommand opens the
+first through `window/showDocument`. Tests: 1 unit case
+(`test_code_lens.cpp`) and a manifest case; `test_84_code_lens.sh`
+(lenses only with the key on; running a lens's command moves point to
+the subclass). lsp_perf, release, p90: uvm 3.3 ms (`uvm_perf_tb.sv`
+gained a subclass of `perf_env` at its end; the scenario's config turns
+`codeLens` on). The full Emacs suite: 419/419.
 
 **What a user gets.** Above a class, "3 subclasses"; above a virtual
 method, "overridden in 5". Clicking shows them. **lsp-mode shows lenses

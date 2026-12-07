@@ -1027,7 +1027,7 @@ What §6.29 changed that other work must know about:
   **Status:** says what is done; §6.51 highlight, §6.52 implementation
   (schema **v28** `symbols.implements`) , §6.53 type hierarchy and §6.54 call
   hierarchy done 2026-12-06; §6.59 type definition / declaration
-  §6.60 document links, §6.61 prepareRename §6.55 code actions §6.56 inlay hints §6.57 folding ranges §6.58 selection ranges §6.66 willRenameFiles and §6.65 external formatter 2026-12-07)
+  §6.60 document links, §6.61 prepareRename §6.55 code actions §6.56 inlay hints §6.57 folding ranges §6.58 selection ranges §6.66 willRenameFiles §6.65 external formatter and §6.64 code lens 2026-12-07)
   (plan.md "LSP Coverage Review", one section
   each): highlight, implementation, type and call hierarchy (lsp-treemacs
   sends the pre-3.17 `textDocument/typeHierarchy`: a generic handler),
