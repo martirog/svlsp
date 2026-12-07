@@ -272,6 +272,7 @@ add_library(svlsp_lib STATIC
     src/lsp/formatter.cpp
     src/lsp/code_lens.cpp
     src/lsp/semantic_tokens.cpp
+    src/lsp/linked_editing.cpp
     src/lsp/definition.cpp
     src/lsp/document_highlight.cpp
     src/lsp/document_links.cpp
@@ -358,6 +359,7 @@ add_executable(unit_tests
     tests/unit/lsp/test_formatter.cpp
     tests/unit/lsp/test_code_lens.cpp
     tests/unit/lsp/test_semantic_tokens.cpp
+    tests/unit/lsp/test_linked_editing.cpp
     tests/unit/lsp/test_implementation.cpp
     tests/unit/lsp/test_type_hierarchy.cpp
     tests/unit/lsp/test_document_highlight.cpp

@@ -1283,6 +1283,14 @@ void LanguageServer::registerHandlers()
                 if (!doc) return nullptr;
                 return SelectionRangesProvider::getRanges(params, doc->text);
             })
+        // From the live text alone, like folding (plan.md §6.62).
+        .add<lsp::requests::TextDocument_LinkedEditingRange>(
+            [this](lsp::LinkedEditingRangeParams&& params) -> lsp::TextDocument_LinkedEditingRangeResult {
+                toInternal(params.textDocument.uri);
+                const auto doc = m_store.find(params.textDocument.uri);
+                if (!doc) return nullptr;
+                return LinkedEditingProvider::getRanges(doc->text, params.position);
+            })
         .add<lsp::requests::TextDocument_SemanticTokens_Full>(
             [this](lsp::SemanticTokensParams&& params) {
                 toInternal(params.textDocument.uri);

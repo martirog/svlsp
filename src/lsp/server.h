@@ -16,6 +16,7 @@
 #include "formatter.h"
 #include "code_lens.h"
 #include "semantic_tokens.h"
+#include "linked_editing.h"
 #include "compile_queue.h"
 #include "completion.h"
 #include "definition.h"

@@ -88,6 +88,7 @@
     {"name": "codeLens", "method": "textDocument/codeLens", "tier": "point"},
     {"name": "semanticTokens/range: the testbench (60 lines)", "method": "textDocument/semanticTokens/range", "tier": "point", "params": {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 60, "character": 0}}}},
     {"name": "semanticTokens/full", "method": "textDocument/semanticTokens/full", "tier": "point"},
+    {"name": "linkedEditingRange: a class name", "method": "textDocument/linkedEditingRange", "tier": "point", "at": {"find": "class perf_env extends", "sub": "perf_env"}},
     { "name": "workspace/symbol: uvm_comp", "method": "workspace/symbol",
       "tier": "navigation", "params": { "query": "uvm_comp" } },
     { "name": "workspace/symbol: get_name", "method": "workspace/symbol",

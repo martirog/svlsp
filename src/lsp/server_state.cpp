@@ -100,6 +100,9 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
                                                     "svlsp.showImplementations"}},
             .callHierarchyProvider   = lsp::OneOf<bool, lsp::CallHierarchyOptions,
                                                   lsp::CallHierarchyRegistrationOptions>(true),
+            // A block's name and its end label edit together (plan.md §6.62).
+            .linkedEditingRangeProvider = lsp::OneOf<bool, lsp::LinkedEditingRangeOptions,
+                                                     lsp::LinkedEditingRangeRegistrationOptions>(true),
             // Declarations and macros coloured by what they are (plan.md
             // §6.63 S1): cheap enough for a whole file, so `full` too.
             .semanticTokensProvider  = lsp::SemanticTokensOptions{
