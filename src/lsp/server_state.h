@@ -82,6 +82,9 @@ public:
     // labelDetailsSupport` (plan.md §6.46 S3): a function's arguments go in
     // the item's labelDetails, else in its detail.
     bool labelDetailsSupported() const { return m_labelDetails; }
+    // `capabilities.textDocument.foldingRange.lineFoldingOnly` (plan.md
+    // §6.57 S3): folding ranges without characters.
+    bool lineFoldingOnly() const { return m_lineFoldingOnly; }
 
     // The client's `window.workDoneProgress` capability: it accepts
     // `window/workDoneProgress/create` and `$/progress` (plan.md §6.34 S4).
@@ -107,6 +110,7 @@ private:
     int                m_debounceMs{300};
     bool               m_workDoneProgress{false};
     bool               m_labelDetails{false};
+    bool               m_lineFoldingOnly{false};
     std::string        m_databasePath;
     bool               m_watchedFiles{false};
 

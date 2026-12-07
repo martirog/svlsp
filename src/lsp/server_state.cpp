@@ -28,6 +28,8 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
         m_labelDetails = td && td->completion && td->completion->completionItem &&
                          td->completion->completionItem->labelDetailsSupport &&
                          *td->completion->completionItem->labelDetailsSupport;
+        m_lineFoldingOnly = td && td->foldingRange && td->foldingRange->lineFoldingOnly &&
+                            *td->foldingRange->lineFoldingOnly;
     }
     m_workDoneProgress = params.capabilities.window && params.capabilities.window->workDoneProgress &&
                          *params.capabilities.window->workDoneProgress;
@@ -75,6 +77,9 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
             // Checked first by prepareRename (plan.md §6.61).
             .renameProvider          = lsp::OneOf<bool, lsp::RenameOptions>(
                 lsp::RenameOptions{.prepareProvider = true}),
+            // From the live text alone (plan.md §6.57).
+            .foldingRangeProvider    = lsp::OneOf<bool, lsp::FoldingRangeOptions,
+                                                  lsp::FoldingRangeRegistrationOptions>(true),
             // svlsp.refresh: bring the project DB up to date with the files
             // on disk (plan.md §6.34 S6); ["--rehash"] ignores stat data.
             // svlsp.waitForIndexing: answers once no project load or

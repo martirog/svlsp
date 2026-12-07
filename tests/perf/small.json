@@ -27,6 +27,7 @@
       "tier": "navigation", "at": { "find": "fp_top_bus;", "sub": "fp_top_bus" },
       "params": { "newName": "fp_bus" } },
     {"name": "codeAction: silence", "method": "textDocument/codeAction", "tier": "keystroke", "params": {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 4}}, "context": {"diagnostics": [{"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 4}}, "message": "a lint finding", "severity": 2, "source": "svlsp", "code": "no-magic"}]}}},
+    {"name": "foldingRange", "method": "textDocument/foldingRange", "tier": "point"},
     { "name": "workspace/symbol: Fp", "method": "workspace/symbol",
       "tier": "navigation", "params": { "query": "Fp" } }
   ],

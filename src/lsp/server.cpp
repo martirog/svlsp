@@ -1248,6 +1248,15 @@ void LanguageServer::registerHandlers()
                     return CodeActionsProvider::getCodeActions(params, req.db(), doc->text);
                 });
             })
+        // From the live text alone: no compile awaited, no DB lock (plan.md
+        // §6.57 D1).
+        .add<lsp::requests::TextDocument_FoldingRange>(
+            [this](lsp::FoldingRangeParams&& params) -> lsp::TextDocument_FoldingRangeResult {
+                toInternal(params.textDocument.uri);
+                const auto doc = m_store.find(params.textDocument.uri);
+                if (!doc) return nullptr;
+                return FoldingRangesProvider::getRanges(doc->text, m_state.lineFoldingOnly());
+            })
         .add<lsp::requests::TextDocument_InlayHint>(
             [this](lsp::InlayHintParams&& params) {
                 toInternal(params.textDocument.uri);
