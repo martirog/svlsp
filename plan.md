@@ -12495,8 +12495,24 @@ here). lsp-mode has no live linked editing; VS Code does.
 
 ### 6.63 Semantic Tokens: Highlighting by Meaning
 
-**Status:** planned 2026-12-06, not started. S0 decides whether to do
-the rest.
+**Status:** done 2026-12-07 as S1 only (D1: S2 and S3 not done). S0,
+measured with a first S2 (every name of the range resolved in one
+`resolveSymbolsAt` batch, exact only; a bare name once per scope): a 60-line
+screen took 34 ms on uvm and 78 ms on gen (gen_tb's env: 106 names, 93
+distinct, ~0.65 ms each in the resolver) -- over the 50 ms rule.
+`src/lsp/semantic_tokens.{h,cpp}` (`SemanticTokensProvider`): the file's
+own declarations from its rows (package, class, type, enum, enumMember,
+parameter, typeParameter, variable, property, function, method, and a
+custom `module` type; an enum typedef is told by its literals coming
+just before its name) and every `` `macro `` use and `` `define `` name.
+No modifiers: every name but a macro use is a declaration, and lsp-mode
+gives `declaration` a face of its own. `semanticTokens/full` and
+`/range` (lsp-mode asks for `full` unless ranged requests are turned
+on); no deltas. Tests: 1 unit case (`test_semantic_tokens.cpp`: the
+types, uses left alone, a range, the encoding), `test_85_semantic_tokens.sh`
+(lsp-mode's faces on a class, a property and a macro). lsp_perf, release,
+p90: uvm range 0.2 ms, full 0.2 ms; gen range 0.4 ms, full 0.4 ms. The full
+Emacs suite: 420/420.
 
 **What a user gets.** Names are coloured by what they are: classes and
 typedefs, parameters as distinct from signals, ports, macros, enum
