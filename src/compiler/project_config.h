@@ -50,6 +50,10 @@ struct ProjectConfig {
     // a compile's key.
     std::vector<std::string> formatCommand;
     std::vector<std::string> formatRangeArgs;
+    // "codeLens": true (plan.md §6.64 D1): subclass and override counts
+    // above declarations. Off by default: lsp-mode shows lenses whenever a
+    // server offers them, and they push lines down.
+    bool codeLens{false};
 };
 
 // A pre-include as the config names it: the path beside the config when a

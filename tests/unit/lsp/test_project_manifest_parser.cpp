@@ -221,3 +221,11 @@ TEST_CASE("formatter: its command and range arguments, as written (plan.md §6.6
     CHECK_THROWS(ProjectManifestParser::parse(
         writeManifest("badfmt2.svlsp.json", R"({"formatter": "verible"})")));
 }
+
+TEST_CASE("codeLens: off unless true (plan.md §6.64)", "[lsp][project-manifest][code_lens]") {
+    CHECK_FALSE(ProjectManifestParser::parse(writeManifest("nolens.svlsp.json", R"({"files": []})"))
+                    .codeLens);
+    CHECK(ProjectManifestParser::parse(writeManifest("lens.svlsp.json", R"({"codeLens": true})"))
+              .codeLens);
+    CHECK_THROWS(ProjectManifestParser::parse(writeManifest("badlens.svlsp.json", R"({"codeLens": "on"})")));
+}

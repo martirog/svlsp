@@ -45,3 +45,16 @@ module perf_top;
   probe-outside: env.
 `endif
 endmodule
+
+// A subclass of perf_env (codeLens: "1 subclass", "overridden in 1").
+package perf_sub_pkg;
+  import uvm_pkg::*;
+  class perf_env_ext extends perf_pkg::perf_env;
+    function new(string name, uvm_component parent);
+      super.new(name, parent);
+    endfunction
+    function void build_phase(uvm_phase phase);
+      super.build_phase(phase);
+    endfunction
+  endclass
+endpackage

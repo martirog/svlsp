@@ -112,6 +112,10 @@ ProjectConfig ProjectManifestParser::parse(const std::string& path) {
         config.lintRules = v->string();
     }
 
+    if (const lsp::json::Value* v = obj.find("codeLens")) {
+        if (!v->isBoolean()) throw std::runtime_error(path + ": \"codeLens\" must be true or false");
+        config.codeLens = v->boolean();
+    }
     if (const lsp::json::Value* v = obj.find("formatter")) {
         if (!v->isObject())
             throw std::runtime_error(path + ": \"formatter\" must be an object");

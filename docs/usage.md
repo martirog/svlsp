@@ -825,6 +825,31 @@ one named in `.svlsp.json`:
 only when you ask to format. Look at a project's `formatter` before
 formatting in a checkout you don't trust, as you would its build scripts.
 
+## Code lens: `codeLens`
+
+With `"codeLens": true` in `.svlsp.json`, a class with subclasses shows
+"N subclasses" above it, and a method a subclass overrides "overridden in
+N". It is off by default: lsp-mode shows lenses whenever a server offers
+them (`lsp-lens-enable`), and they push lines down.
+
+A lens runs the command `svlsp.showImplementations` with three arguments:
+the file's URI, the position, and the locations (VS Code's
+`editor.action.showReferences` shape). An editor with a handler for it
+can list them; lsp-mode, for example:
+
+```elisp
+(lsp-register-client
+ (make-lsp-client
+  ;; ... :new-connection, :major-modes, :server-id as before ...
+  :action-handlers
+  (ht ("svlsp.showImplementations"
+       (lambda (command)
+         (let ((locations (elt (gethash "arguments" command) 2)))
+           (lsp-show-xrefs (lsp--locations-to-xref-items locations) nil t)))))))
+```
+
+Without a handler the server goes to the first one (`window/showDocument`).
+
 ## A project database built ahead: `database`
 
 A project's database is a file, so it lasts between sessions. By default

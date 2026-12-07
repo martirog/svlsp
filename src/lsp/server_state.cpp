@@ -72,6 +72,9 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
             // Quick fixes for svlsp's own diagnostics (plan.md §6.55).
             .codeActionProvider      = lsp::OneOf<bool, lsp::CodeActionOptions>(lsp::CodeActionOptions{
                 .codeActionKinds = lsp::Array<lsp::CodeActionKindEnum>{lsp::CodeActionKind::QuickFix}}),
+            // Subclass and override counts, when the project turns them on
+            // (plan.md §6.64).
+            .codeLensProvider        = lsp::CodeLensOptions{.resolveProvider = false},
             .documentLinkProvider    = lsp::DocumentLinkOptions{.resolveProvider = false},
             .workspaceSymbolProvider = lsp::OneOf<bool, lsp::WorkspaceSymbolOptions>(true),
             // Through the project's "formatter" (plan.md §6.65).
@@ -92,7 +95,8 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
             // refresh is queued or running, and every opened or saved
             // document has been compiled (scripts, tests).
             .executeCommandProvider  = lsp::ExecuteCommandOptions{
-                .commands = lsp::Array<lsp::String>{"svlsp.refresh", "svlsp.waitForIndexing"}},
+                .commands = lsp::Array<lsp::String>{"svlsp.refresh", "svlsp.waitForIndexing",
+                                                    "svlsp.showImplementations"}},
             .callHierarchyProvider   = lsp::OneOf<bool, lsp::CallHierarchyOptions,
                                                   lsp::CallHierarchyRegistrationOptions>(true),
             // The standard requests, and lsp-treemacs's pre-3.17

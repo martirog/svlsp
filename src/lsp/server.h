@@ -14,6 +14,7 @@
 #include "selection_ranges.h"
 #include "file_rename.h"
 #include "formatter.h"
+#include "code_lens.h"
 #include "compile_queue.h"
 #include "completion.h"
 #include "definition.h"

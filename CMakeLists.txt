@@ -270,6 +270,7 @@ add_library(svlsp_lib STATIC
     src/lsp/selection_ranges.cpp
     src/lsp/file_rename.cpp
     src/lsp/formatter.cpp
+    src/lsp/code_lens.cpp
     src/lsp/definition.cpp
     src/lsp/document_highlight.cpp
     src/lsp/document_links.cpp
@@ -354,6 +355,7 @@ add_executable(unit_tests
     tests/unit/lsp/test_selection_ranges.cpp
     tests/unit/lsp/test_file_rename.cpp
     tests/unit/lsp/test_formatter.cpp
+    tests/unit/lsp/test_code_lens.cpp
     tests/unit/lsp/test_implementation.cpp
     tests/unit/lsp/test_type_hierarchy.cpp
     tests/unit/lsp/test_document_highlight.cpp

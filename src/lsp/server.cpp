@@ -1114,6 +1114,25 @@ void LanguageServer::registerHandlers()
                             std::this_thread::sleep_for(std::chrono::milliseconds{20});
                         return lsp::Workspace_ExecuteCommandResult{nullptr};
                     });
+                // A code lens's command (plan.md §6.64) in an editor with no
+                // handler of its own: opens the first location.
+                if (params.command == CodeLensProvider::kShowImplementations) {
+                    const auto& args = params.arguments;
+                    if (args && args->size() == 3 && (*args)[2].isArray() &&
+                        !(*args)[2].array().empty() && (*args)[2].array()[0].isObject()) {
+                        const auto& loc = (*args)[2].array()[0].object();
+                        lsp::json::Object show;
+                        if (const auto* uri = loc.find("uri")) show["uri"] = *uri;
+                        if (const auto* range = loc.find("range")) show["selection"] = *range;
+                        show["takeFocus"] = true;
+                        m_messageHandler.sendRequest(
+                            "window/showDocument", lsp::json::Value{std::move(show)},
+                            [](lsp::json::Value&&) {}, [](const lsp::ResponseError&) {});
+                    }
+                    std::promise<lsp::Workspace_ExecuteCommandResult> done;
+                    done.set_value(nullptr);
+                    return done.get_future();
+                }
                 if (params.command != "svlsp.refresh")
                     throw lsp::RequestError(lsp::MessageError::InvalidParams,
                                             "unknown command '" + params.command + "'");
@@ -1273,6 +1292,22 @@ void LanguageServer::registerHandlers()
                     const auto doc = m_store.find(params.textDocument.uri);
                     if (!doc) return lsp::TextDocument_InlayHintResult{nullptr};
                     return InlayHintsProvider::getHints(params, req.db(), doc->text);
+                });
+            })
+        .add<lsp::requests::TextDocument_CodeLens>(
+            [this](lsp::CodeLensParams&& params) {
+                toInternal(params.textDocument.uri);
+                const auto uri = params.textDocument.uri;
+                return answer<lsp::requests::TextDocument_CodeLens>(uri, [this, uri]() {
+                    Request req{*this, "textDocument/codeLens"};
+                    const std::string path{uri.path()};
+                    const ProjectConfig* config = nullptr;
+                    try {
+                        config = m_projects.configFor(path);
+                    } catch (const std::exception&) {
+                    }
+                    if (!config || !config->codeLens) return lsp::TextDocument_CodeLensResult{nullptr};
+                    return CodeLensProvider::getLenses(path, req.db());
                 });
             })
         .add<lsp::requests::TextDocument_DocumentLink>(
