@@ -1,5 +1,6 @@
 #include "server_state.h"
 #include <lsp/json/json.h>
+#include "lsp/semantic_tokens.h"
 
 auto ServerState::handleInitialize(lsp::InitializeParams params)
     -> lsp::requests::Initialize::Result
@@ -99,6 +100,13 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
                                                     "svlsp.showImplementations"}},
             .callHierarchyProvider   = lsp::OneOf<bool, lsp::CallHierarchyOptions,
                                                   lsp::CallHierarchyRegistrationOptions>(true),
+            // Declarations and macros coloured by what they are (plan.md
+            // §6.63 S1): cheap enough for a whole file, so `full` too.
+            .semanticTokensProvider  = lsp::SemanticTokensOptions{
+                .legend = {.tokenTypes     = SemanticTokensProvider::tokenTypes(),
+                           .tokenModifiers = SemanticTokensProvider::tokenModifiers()},
+                .range  = true,
+                .full   = true},
             // The standard requests, and lsp-treemacs's pre-3.17
             // textDocument/typeHierarchy (plan.md §6.53).
             .typeHierarchyProvider   = lsp::OneOf<bool, lsp::TypeHierarchyOptions,

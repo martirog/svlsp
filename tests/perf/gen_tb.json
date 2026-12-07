@@ -51,6 +51,8 @@
       "itemFrom": { "method": "textDocument/prepareCallHierarchy",
                     "at": { "find": "  function void build_phase(uvm_phase phase);", "sub": "build_phase" } } },
     {"name": "inlayHint: an env (60 lines)", "method": "textDocument/inlayHint", "tier": "keystroke", "params": {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 60, "character": 0}}}},
+    {"name": "semanticTokens/range: an env (60 lines)", "method": "textDocument/semanticTokens/range", "tier": "point", "params": {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 60, "character": 0}}}},
+    {"name": "semanticTokens/full", "method": "textDocument/semanticTokens/full", "tier": "point"},
     { "name": "workspace/symbol: agent_1", "method": "workspace/symbol",
       "tier": "navigation", "params": { "query": "agent_1" } }
   ],

@@ -86,6 +86,8 @@
     {"name": "foldingRange", "method": "textDocument/foldingRange", "tier": "point"},
     {"name": "selectionRange: in a call", "method": "textDocument/selectionRange", "tier": "point", "params": {"positions": [{"line": 21, "character": 30}]}},
     {"name": "codeLens", "method": "textDocument/codeLens", "tier": "point"},
+    {"name": "semanticTokens/range: the testbench (60 lines)", "method": "textDocument/semanticTokens/range", "tier": "point", "params": {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 60, "character": 0}}}},
+    {"name": "semanticTokens/full", "method": "textDocument/semanticTokens/full", "tier": "point"},
     { "name": "workspace/symbol: uvm_comp", "method": "workspace/symbol",
       "tier": "navigation", "params": { "query": "uvm_comp" } },
     { "name": "workspace/symbol: get_name", "method": "workspace/symbol",

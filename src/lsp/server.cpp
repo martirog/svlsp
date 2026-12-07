@@ -1283,6 +1283,34 @@ void LanguageServer::registerHandlers()
                 if (!doc) return nullptr;
                 return SelectionRangesProvider::getRanges(params, doc->text);
             })
+        .add<lsp::requests::TextDocument_SemanticTokens_Full>(
+            [this](lsp::SemanticTokensParams&& params) {
+                toInternal(params.textDocument.uri);
+                const auto uri = params.textDocument.uri;
+                return answer<lsp::requests::TextDocument_SemanticTokens_Full>(uri, [this, params]() {
+                    Request req{*this, "textDocument/semanticTokens/full"};
+                    const auto doc = m_store.find(params.textDocument.uri);
+                    if (!doc) return lsp::TextDocument_SemanticTokens_FullResult{nullptr};
+                    return lsp::TextDocument_SemanticTokens_FullResult{SemanticTokensProvider::getTokens(
+                        std::string(params.textDocument.uri.path()), doc->text, req.db(), 0,
+                        static_cast<unsigned>(std::count(doc->text.begin(), doc->text.end(), '\n') + 1))};
+                });
+            })
+        .add<lsp::requests::TextDocument_SemanticTokens_Range>(
+            [this](lsp::SemanticTokensRangeParams&& params) {
+                toInternal(params.textDocument.uri);
+                const auto uri = params.textDocument.uri;
+                return answer<lsp::requests::TextDocument_SemanticTokens_Range>(uri, [this, params]() {
+                    Request req{*this, "textDocument/semanticTokens/range"};
+                    const auto doc = m_store.find(params.textDocument.uri);
+                    if (!doc) return lsp::TextDocument_SemanticTokens_RangeResult{nullptr};
+                    const unsigned end = params.range.end.character > 0 ? params.range.end.line + 1
+                                                                        : params.range.end.line;
+                    return lsp::TextDocument_SemanticTokens_RangeResult{SemanticTokensProvider::getTokens(
+                        std::string(params.textDocument.uri.path()), doc->text, req.db(),
+                        params.range.start.line, end)};
+                });
+            })
         .add<lsp::requests::TextDocument_InlayHint>(
             [this](lsp::InlayHintParams&& params) {
                 toInternal(params.textDocument.uri);
