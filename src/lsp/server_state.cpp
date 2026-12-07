@@ -99,6 +99,18 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
             // Argument names at positional arguments (plan.md §6.56).
             .inlayHintProvider       = lsp::OneOf<bool, lsp::InlayHintOptions,
                                                   lsp::InlayHintRegistrationOptions>(true),
+            // `include names follow a renamed file or folder (plan.md §6.66).
+            .workspace = lsp::ServerCapabilitiesWorkspace{
+                .fileOperations = lsp::FileOperationOptions{
+                    .willRename = lsp::FileOperationRegistrationOptions{
+                        .filters = {
+                            lsp::FileOperationFilter{
+                                .pattern = {.glob = "**/*.{sv,svh,v,vh,svi,svp,inc}",
+                                            .matches = lsp::FileOperationPatternKind::File}},
+                            lsp::FileOperationFilter{
+                                .pattern = {.glob = "**",
+                                            .matches = lsp::FileOperationPatternKind::Folder}},
+                        }}}},
         },
         .serverInfo = lsp::InitializeResultServerInfo{
             .name    = "svlsp",

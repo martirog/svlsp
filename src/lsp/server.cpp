@@ -1444,6 +1444,21 @@ void LanguageServer::registerHandlers()
                     return DocumentSymbolsProvider::getDocumentSymbols(params, req.db());
                 });
             })
+        .add<lsp::requests::Workspace_WillRenameFiles>(
+            [this](lsp::RenameFilesParams&& params) -> lsp::Workspace_WillRenameFilesResult {
+                FileRenameProvider::Result r;
+                {
+                    Request req{*this, "workspace/willRenameFiles"};
+                    r = FileRenameProvider::willRename(
+                        params, req.db(), [this](const std::string& p) { return currentTextFor(p); });
+                }
+                for (const auto& w : r.warnings)
+                    m_messageHandler.sendNotification<lsp::notifications::Window_ShowMessage>(
+                        lsp::ShowMessageParams{.type = lsp::MessageType::Warning,
+                                               .message = "svlsp: " + w});
+                if (!r.edit.changes) return nullptr;
+                return std::move(r.edit);
+            })
         .add<lsp::requests::Workspace_Symbol>(
             [this](lsp::WorkspaceSymbolParams&& params) {
                 Request req{*this, "workspace/symbol"};
