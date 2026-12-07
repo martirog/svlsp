@@ -1293,6 +1293,35 @@ bool SymbolDatabase::packageProvides(const std::string& pkg, const std::string& 
     return false;
 }
 
+std::vector<SymbolRow> SymbolDatabase::reexportedMembers(const std::string& pkg,
+                                                       const std::string& name) const
+{
+    // {package, name filter ("" = every member)} still to look at.
+    std::vector<std::pair<std::string, std::string>> todo, seen;
+    auto exportsOf = [&](const std::string& p, const std::string& filter) {
+        for (auto& [from, item] : exportsOfPackage(p)) {
+            if (from == "*" || from == pkg) continue;
+            if (item == "*") todo.emplace_back(from, filter);
+            else if (filter.empty() || item == filter) todo.emplace_back(from, item);
+        }
+    };
+    exportsOf(pkg, name);
+    std::vector<SymbolRow> out;
+    while (!todo.empty()) {
+        auto cur = std::move(todo.back());
+        todo.pop_back();
+        if (std::find(seen.begin(), seen.end(), cur) != seen.end()) continue;
+        seen.push_back(cur);
+        for (auto& r : findSymbolsInScope(cur.first, cur.second))
+            if (std::none_of(out.begin(), out.end(), [&](const SymbolRow& o) {
+                    return o.id == r.id && o.filePath == r.filePath;
+                }))
+                out.push_back(std::move(r));
+        exportsOf(cur.first, cur.second);
+    }
+    return out;
+}
+
 std::vector<SymbolRow> SymbolDatabase::symbolsForFile(
     const std::string& path) const
 {
@@ -1790,6 +1819,32 @@ std::vector<SymbolRow> SymbolDatabase::findSymbolsVisibleAt(
         auto directWildcards = wildcardPkgs;
         for (auto& pkg : directWildcards)
             collectExportedImports(pkg, wildcardPkgs, specificImports, visited);
+    }
+
+    // A specific import of a re-exported name (`import PB::a_t;` where PB
+    // has `import PA::a_t; export PA::a_t;`, or `export PA::*;`): the row
+    // is declared in PA, not PB, so follow PB's exports of that name to the
+    // package(s) that may declare it. `export *::*` is not followed.
+    {
+        const size_t direct = specificImports.size();
+        for (size_t i = 0; i < direct; ++i) {
+            const std::string item = specificImports[i].second;
+            std::vector<std::string> todo{specificImports[i].first}, seen;
+            while (!todo.empty()) {
+                const std::string p = std::move(todo.back());
+                todo.pop_back();
+                if (std::find(seen.begin(), seen.end(), p) != seen.end()) continue;
+                seen.push_back(p);
+                for (auto& [from, exported] : exportsOfPackage(p)) {
+                    if (from == "*" || (exported != "*" && exported != item)) continue;
+                    const std::pair<std::string, std::string> imp{from, item};
+                    if (std::find(specificImports.begin(), specificImports.end(), imp) ==
+                        specificImports.end())
+                        specificImports.push_back(imp);
+                    todo.push_back(from);
+                }
+            }
+        }
     }
 
     // The packages on the chain: their members are visible from every file,

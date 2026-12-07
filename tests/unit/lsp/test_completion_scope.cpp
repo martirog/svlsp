@@ -385,6 +385,83 @@ TEST_CASE("Resolution: a member after a ::-qualified head resolves exactly",
     CHECK(r->row.scope == "sc_p::ScBase");
 }
 
+namespace {
+const std::string kExportSrc =
+    "package scx_a;\n"
+    "  typedef int scx_t;\n"
+    "  class ScxC; endclass\n"
+    "  function int scx_f(); return 0; endfunction\n"
+    "endpackage\n"
+    "package scx_one;\n"            // re-exports scx_t by name only
+    "  import scx_a::scx_t;\n"
+    "  export scx_a::scx_t;\n"
+    "  import scx_a::ScxC;\n"
+    "  int scx_own;\n"
+    "endpackage\n"
+    "package scx_all;\n"            // re-exports all of scx_a
+    "  import scx_a::*;\n"
+    "  export scx_a::*;\n"
+    "endpackage\n"
+    "package scx_chain;\n"          // re-exports what scx_one exports
+    "  export scx_one::*;\n"
+    "endpackage\n"
+    "module scx_m;\n"
+    "  int x;\n"
+    "  initial begin\n"
+    "                // @m\n"
+    "  end\n"
+    "endmodule\n";
+} // namespace
+
+TEST_CASE("Scope completion: pkg:: also offers what the package re-exports",
+          "[completion][scope_completion][export]")
+{
+    Fixture f;
+    f.ctrl.compile("/scx.sv", kExportSrc);
+    auto one = labelsAfter(f, "/scx.sv", kExportSrc, "@m", "    x = scx_one::");
+    REQUIRE(one);
+    CHECK(has(*one, "scx_own"));
+    CHECK(has(*one, "scx_t"));        // export scx_a::scx_t
+    CHECK_FALSE(has(*one, "ScxC"));   // imported, not exported
+    CHECK_FALSE(has(*one, "scx_f"));
+    auto all = labelsAfter(f, "/scx.sv", kExportSrc, "@m", "    x = scx_all::");
+    REQUIRE(all);
+    CHECK(has(*all, "scx_t"));
+    CHECK(has(*all, "ScxC"));
+    CHECK(has(*all, "scx_f"));
+    auto chain = labelsAfter(f, "/scx.sv", kExportSrc, "@m", "    x = scx_chain::");
+    REQUIRE(chain);
+    CHECK(has(*chain, "scx_own"));    // scx_one's own member
+    CHECK(has(*chain, "scx_t"));      // and what scx_one re-exports
+    CHECK_FALSE(has(*chain, "ScxC"));
+}
+
+TEST_CASE("Resolution: pkg::name of a re-exported name resolves to its declaration",
+          "[completion][scope_completion][export]")
+{
+    Fixture f;
+    f.ctrl.compile("/scx.sv", kExportSrc);
+    auto resolveTyped = [&](const std::string& typed, const std::string& word) {
+        const std::string marker = "                // @m";
+        std::string doc = kExportSrc;
+        doc.replace(doc.find(marker), marker.size(), typed);
+        const auto line = static_cast<unsigned>(
+            std::count(doc.begin(), doc.begin() + doc.find(typed), '\n'));
+        return resolveSymbolAt(f.sdb, "/scx.sv", doc, line,
+                               static_cast<unsigned>(typed.rfind(word)));
+    };
+    for (const char* q : {"scx_one", "scx_all", "scx_chain"}) {
+        auto r = resolveTyped(std::string("    x = ") + q + "::scx_t'(1);", "scx_t");
+        INFO(q);
+        REQUIRE(r);
+        CHECK(r->row.name == "scx_t");
+        CHECK(r->row.scope == "scx_a");
+    }
+    auto f1 = resolveTyped("    x = scx_all::scx_f();", "scx_f");
+    REQUIRE(f1);
+    CHECK(f1->row.scope == "scx_a");
+}
+
 // ---------------------------------------------------------------------------
 // Out-of-block method bodies (plan.md §6.44 S5)
 // ---------------------------------------------------------------------------

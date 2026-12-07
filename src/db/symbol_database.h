@@ -607,6 +607,14 @@ public:
     // Exports are followed in this DB and every attached one.
     bool packageProvides(const std::string& pkg, const std::string& name) const;
 
+    // The rows package `pkg` re-exports but doesn't declare (LRM 26.6):
+    // each `export q::name` gives q's `name`, each `export q::*` all of q's
+    // members, followed through q's own exports in turn; `export *::*` is
+    // not followed. With `name`, only the rows of that name. What `pkg`
+    // declares itself is findSymbolsInScope(pkg).
+    std::vector<SymbolRow> reexportedMembers(const std::string& pkg,
+                                             const std::string& name = {}) const;
+
     // All symbols whose direct enclosing scope equals `scope`
     // (pass "" for top-level symbols).  Ordered by name. With `name`, only
     // the rows of that name.

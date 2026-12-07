@@ -294,6 +294,46 @@ TEST_CASE("type refs: a unit with an export re-checks every warning", "[typechec
     CHECK(refreshed == std::vector<std::string>{"/tr13/u.sv"});
 }
 
+TEST_CASE("type refs: a specific import of a re-exported name is visible", "[typecheck][export]")
+{
+    F f;
+    f.compile("/tr15/pa.sv", "package tr15_pa;\n  typedef int a_t;\n  class C; endclass\nendpackage\n");
+    f.compile("/tr15/pb.sv",
+              "package tr15_pb;\n  import tr15_pa::a_t;\n  export tr15_pa::a_t;\n"
+              "  import tr15_pa::C;\n  export tr15_pa::C;\nendpackage\n");
+    const std::string top = "module tr15_top;\n  import tr15_pb::a_t;\n  import tr15_pb::C;\n"
+                            "  a_t x;\n  C obj;\nendmodule\n";
+    CHECK(f.compile("/tr15/top.sv", top).empty());
+    // A name tr15_pb imports but no longer exports is not visible.
+    f.compile("/tr15/pb.sv",
+              "package tr15_pb;\n  import tr15_pa::a_t;\n  export tr15_pa::a_t;\n"
+              "  import tr15_pa::C;\nendpackage\n");
+    const auto w = f.compile("/tr15/top.sv", top + "\n");
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].line == 5);
+}
+
+TEST_CASE("type refs: pkg::name of a re-exported name is known", "[typecheck][export]")
+{
+    F f;
+    f.compile("/tr16/pa.sv", "package tr16_pa;\n  typedef int a_t;\n  class C; endclass\nendpackage\n");
+    f.compile("/tr16/pb.sv",
+              "package tr16_pb;\n  import tr16_pa::a_t;\n  export tr16_pa::a_t;\n"
+              "  import tr16_pa::C;\nendpackage\n");
+    f.compile("/tr16/pw.sv",
+              "package tr16_pw;\n  import tr16_pa::*;\n  export tr16_pa::*;\nendpackage\n");
+    const auto w = f.compile("/tr16/top.sv",
+                             "module tr16_top;\n"
+                             "  tr16_pb::a_t x;\n"
+                             "  tr16_pw::a_t y;\n"
+                             "  tr16_pw::C c1;\n"
+                             "  tr16_pb::C c2;\n" // imported, not exported
+                             "endmodule\n");
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].line == 5);
+    CHECK(w[0].message == "unknown type 'C' in 'tr16_pb'");
+}
+
 TEST_CASE("type refs: a load's commits defer the re-check to refreshDeferred", "[typecheck][d9]")
 {
     F f;

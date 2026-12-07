@@ -381,6 +381,9 @@ std::optional<std::vector<Candidate>> candidatesForQualifier(
     }
 
     auto rows = db.findSymbolsInScope(q->scope);
+    // `pkg::` also offers what the package re-exports (LRM 26.6).
+    if (!q->scope.empty() && db.isPackage(q->scope))
+        for (auto& r : db.reexportedMembers(q->scope)) rows.push_back(std::move(r));
     if (q->scope.empty())
         std::erase_if(rows, [](const SymbolRow& r) {
             return r.kind == "Module" || r.kind == "Interface" || r.kind == "Program" ||

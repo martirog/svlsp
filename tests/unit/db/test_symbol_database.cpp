@@ -428,6 +428,54 @@ TEST_CASE("export of a specific symbol re-exports only that item",
     CHECK_FALSE(hasBar);
 }
 
+TEST_CASE("a specific import of a re-exported name resolves to its declaring package",
+          "[db][symbol-db][import][export]") {
+    Fixture f;
+    auto fidBase = f.sdb.upsertFile("/base_pkg.sv", "h");
+    f.sdb.replaceSymbols(fidBase, {
+        {ParseRecordKind::Package, "base_pkg", 1, 0, "", "", 10, ""},
+        {ParseRecordKind::Class,   "Foo", 2, 0, "base_pkg", "", 4, "base_pkg"},
+        {ParseRecordKind::Class,   "Bar", 5, 0, "base_pkg", "", 7, "base_pkg"}
+    });
+
+    // middle_pkg re-exports only Foo, by name; all_pkg everything, by wildcard.
+    auto fidMiddle = f.sdb.upsertFile("/middle_pkg.sv", "h");
+    f.sdb.replaceSymbols(fidMiddle, {
+        {ParseRecordKind::Package, "middle_pkg", 1, 0, "", "", 10, ""}
+    });
+    f.sdb.replaceImports(fidMiddle, {
+        {"base_pkg", "Foo", 0, "", false}, // import base_pkg::Foo;
+        {"base_pkg", "Foo", 0, "", true}   // export base_pkg::Foo;
+    });
+    auto fidAll = f.sdb.upsertFile("/all_pkg.sv", "h");
+    f.sdb.replaceSymbols(fidAll, {
+        {ParseRecordKind::Package, "all_pkg", 1, 0, "", "", 10, ""}
+    });
+    f.sdb.replaceImports(fidAll, {
+        {"base_pkg", "*", 0, "", false}, // import base_pkg::*;
+        {"base_pkg", "*", 0, "", true}   // export base_pkg::*;
+    });
+
+    // a.sv: import middle_pkg::Foo; import middle_pkg::Bar; (Bar not exported)
+    auto fid = f.sdb.upsertFile("/a.sv", "h");
+    f.sdb.replaceImports(fid, {{"middle_pkg", "Foo"}, {"middle_pkg", "Bar"}});
+    f.sdb.replaceSymbols(fid, {
+        {ParseRecordKind::Module, "top", 1, 0, "", "", 20, ""}
+    });
+    auto has = [](const std::vector<SymbolRow>& v, const char* n) {
+        return std::any_of(v.begin(), v.end(), [&](const SymbolRow& r){ return r.name == n; });
+    };
+    auto visible = f.sdb.findSymbolsVisibleAt("/a.sv", {10, 0});
+    CHECK(has(visible, "Foo"));       // middle_pkg exports base_pkg::Foo
+    CHECK_FALSE(has(visible, "Bar")); // ... but not Bar
+
+    // a.sv: import all_pkg::Bar; -- exported through all_pkg's wildcard.
+    f.sdb.replaceImports(fid, {{"all_pkg", "Bar"}});
+    visible = f.sdb.findSymbolsVisibleAt("/a.sv", {10, 0});
+    CHECK(has(visible, "Bar"));
+    CHECK_FALSE(has(visible, "Foo")); // only the imported name
+}
+
 // ---------------------------------------------------------------------------
 // Instantiations
 // ---------------------------------------------------------------------------

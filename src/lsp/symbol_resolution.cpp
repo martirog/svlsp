@@ -928,7 +928,10 @@ std::optional<SymbolRow> Resolver::memberInScope(const std::string& scope, const
             if (auto m = pick(m_db.findSymbolsInScope(qualifiedScopeOf(c), name))) return m;
         return std::nullopt;
     }
-    return pick(m_db.findSymbolsInScope(scope, name));
+    if (auto m = pick(m_db.findSymbolsInScope(scope, name))) return m;
+    // `pkg::name` of a name `pkg` re-exports (`export q::name` / `q::*`).
+    if (scope.empty() || !m_db.isPackage(scope)) return std::nullopt;
+    return pick(m_db.reexportedMembers(scope, name));
 }
 
 // `name` as a member of the receiver `owner`: for a view (isView), only a
