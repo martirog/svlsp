@@ -12475,7 +12475,17 @@ off, and `libraryDeclPath` tells it the name is a library's.
 
 ### 6.62 Linked Editing: End Labels Follow Their Names
 
-**Status:** planned 2026-12-06, not started. Lowest priority.
+**Status:** done 2026-12-07 (D1: last, as recommended).
+`src/lsp/linked_editing.{h,cpp}` (`LinkedEditingProvider`), from
+`scanBlocks` over the live text (no compile awaited, no DB lock): the
+name (after `begin :` / `fork :`, else the header's last identifier
+before its `(`, `;`, `#`, `@`, `=`, `extends` or `implements`, so
+`function int C::f(` gives `f`) and the closer's `: label`. No label:
+the name alone; a label that doesn't match its name: nothing. Tests: 1
+unit case, 10 checks (`test_linked_editing.cpp`), and
+`test_86_linked_editing.sh` (the request through lsp-mode; lsp-mode has
+no live linked editing). lsp_perf, release, p90: uvm 0.2 ms. The full
+Emacs suite: 421/421.
 
 **What a user gets.** Editing the name in `class foo` also edits
 `endclass : foo`; the same goes for `begin : blk` with `end : blk`, and
