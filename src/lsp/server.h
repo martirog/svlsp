@@ -13,6 +13,7 @@
 #include "folding_ranges.h"
 #include "selection_ranges.h"
 #include "file_rename.h"
+#include "formatter.h"
 #include "compile_queue.h"
 #include "completion.h"
 #include "definition.h"
@@ -39,6 +40,7 @@
 #include "lint/lint_rules.h"
 #include <atomic>
 #include <condition_variable>
+#include <filesystem>
 #include <future>
 #include <map>
 #include <set>
@@ -199,6 +201,42 @@ private:
         return std::async(std::launch::async, [this, uri, run, body = std::move(body)]() mutable {
             const bool stale = !waitForDocument(uri);
             return run(body, stale);
+        });
+    }
+
+    // textDocument/formatting and rangeFormatting (plan.md §6.65).
+    template <typename M>
+    lsp::AsyncRequestResult<M> formatDocument(const lsp::DocumentUri& uri,
+                                              std::optional<std::pair<unsigned, unsigned>> lines)
+    {
+        const std::string path{uri.path()};
+        std::vector<std::string> command, rangeArgs;
+        std::string cwd;
+        std::optional<std::string> text;
+        {
+            std::lock_guard lock{m_dataMutex};
+            try {
+                if (const ProjectConfig* config = m_projects.configFor(path)) {
+                    command   = config->formatCommand;
+                    rangeArgs = config->formatRangeArgs;
+                }
+            } catch (const std::exception&) {
+            }
+            cwd = std::filesystem::path(m_projects.configPathFor(path)).parent_path().string();
+            if (auto doc = m_store.find(uri)) text = std::move(doc->text);
+        }
+        return std::async(std::launch::async, [this, command, rangeArgs, cwd, text, lines]() {
+            typename M::Result result{nullptr};
+            if (!text) return result;
+            auto r = FormattingProvider::format(*text, command, rangeArgs, cwd, lines);
+            if (auto* msg = std::get_if<std::string>(&r)) {
+                m_messageHandler.sendNotification<lsp::notifications::Window_ShowMessage>(
+                    lsp::ShowMessageParams{.type = lsp::MessageType::Error,
+                                           .message = "svlsp: " + *msg});
+                return result;
+            }
+            result = std::move(std::get<lsp::Array<lsp::TextEdit>>(r));
+            return result;
         });
     }
 

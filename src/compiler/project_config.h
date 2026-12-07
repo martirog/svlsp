@@ -44,6 +44,12 @@ struct ProjectConfig {
     std::string lintRules;                         // "lintRules": the lint rules file
                                                     // ("" = .svlsp-lint.json beside the
                                                     // config; plan.md §6.50 D1)
+    // "formatter": {"command": [...], "rangeArgs": [...]} (plan.md §6.65):
+    // the external formatter, reading the text on stdin and writing it on
+    // stdout. rangeArgs' {startLine}/{endLine} are 1-based. Never part of
+    // a compile's key.
+    std::vector<std::string> formatCommand;
+    std::vector<std::string> formatRangeArgs;
 };
 
 // A pre-include as the config names it: the path beside the config when a

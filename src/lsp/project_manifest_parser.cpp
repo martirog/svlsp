@@ -112,6 +112,16 @@ ProjectConfig ProjectManifestParser::parse(const std::string& path) {
         config.lintRules = v->string();
     }
 
+    if (const lsp::json::Value* v = obj.find("formatter")) {
+        if (!v->isObject())
+            throw std::runtime_error(path + ": \"formatter\" must be an object");
+        config.formatCommand   = readStringArray(v->object(), "command", path + ": formatter");
+        config.formatRangeArgs = readStringArray(v->object(), "rangeArgs", path + ": formatter");
+        if (config.formatCommand.empty())
+            throw std::runtime_error(path + ": \"formatter.command\" must be a non-empty array "
+                                            "of strings");
+    }
+
     if (const lsp::json::Value* v = obj.find("defines")) {
         if (!v->isObject()) {
             throw std::runtime_error(path + ": \"defines\" must be an object");

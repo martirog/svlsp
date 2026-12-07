@@ -1444,6 +1444,25 @@ void LanguageServer::registerHandlers()
                     return DocumentSymbolsProvider::getDocumentSymbols(params, req.db());
                 });
             })
+        // Through the project's formatter (plan.md §6.65): its command read
+        // under the lock, run on a thread of its own -- up to 5 s -- so the
+        // other requests go on meanwhile. A failure is a showMessage.
+        .add<lsp::requests::TextDocument_Formatting>(
+            [this](lsp::DocumentFormattingParams&& params) {
+                toInternal(params.textDocument.uri);
+                return formatDocument<lsp::requests::TextDocument_Formatting>(
+                    params.textDocument.uri, std::nullopt);
+            })
+        .add<lsp::requests::TextDocument_RangeFormatting>(
+            [this](lsp::DocumentRangeFormattingParams&& params) {
+                toInternal(params.textDocument.uri);
+                // A range ending at a line's start doesn't take that line.
+                unsigned last = params.range.end.line;
+                if (params.range.end.character == 0 && last > params.range.start.line) --last;
+                return formatDocument<lsp::requests::TextDocument_RangeFormatting>(
+                    params.textDocument.uri,
+                    std::pair<unsigned, unsigned>{params.range.start.line, last});
+            })
         .add<lsp::requests::Workspace_WillRenameFiles>(
             [this](lsp::RenameFilesParams&& params) -> lsp::Workspace_WillRenameFilesResult {
                 FileRenameProvider::Result r;

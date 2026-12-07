@@ -204,3 +204,20 @@ TEST_CASE("preincludes that isn't an array of strings throws", "[lsp][project-ma
     std::string path = writeManifest("pre_bad.svlsp.json", R"({"preincludes": "x.svh"})");
     CHECK_THROWS(ProjectManifestParser::parse(path));
 }
+
+TEST_CASE("formatter: its command and range arguments, as written (plan.md §6.65)",
+          "[lsp][project-manifest][formatter]") {
+    auto config = ProjectManifestParser::parse(writeManifest("fmt.svlsp.json", R"({
+        "files": ["a.sv"],
+        "formatter": {"command": ["verible-verilog-format", "-"],
+                      "rangeArgs": ["--lines", "{startLine}-{endLine}"]}
+    })"));
+    CHECK(config.formatCommand == std::vector<std::string>{"verible-verilog-format", "-"});
+    CHECK(config.formatRangeArgs == std::vector<std::string>{"--lines", "{startLine}-{endLine}"});
+    CHECK(ProjectManifestParser::parse(writeManifest("nofmt.svlsp.json", R"({"files": []})"))
+              .formatCommand.empty());
+    CHECK_THROWS(ProjectManifestParser::parse(
+        writeManifest("badfmt.svlsp.json", R"({"formatter": {"command": []}})")));
+    CHECK_THROWS(ProjectManifestParser::parse(
+        writeManifest("badfmt2.svlsp.json", R"({"formatter": "verible"})")));
+}

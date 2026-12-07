@@ -796,6 +796,35 @@ exit code is 1 when a diagnostic is at the `--fail-on` severity
 project can't be loaded, else 0. `--build-db` lints too, so a
 pre-built database has the findings.
 
+## Formatting: `formatter`
+
+svlsp has no formatter of its own. `lsp-format-buffer` and
+`lsp-format-region` (`textDocument/formatting`, `rangeFormatting`) run the
+one named in `.svlsp.json`:
+
+```json
+{
+  "files": ["top.sv"],
+  "formatter": {
+    "command": ["verible-verilog-format", "-"],
+    "rangeArgs": ["--lines", "{startLine}-{endLine}"]
+  }
+}
+```
+
+- `command` gets the buffer's text on stdin and writes the formatted text
+  on stdout. It runs in the config's directory, with a 5 s limit.
+- `rangeArgs` are added for a region; `{startLine}` and `{endLine}` become
+  its 1-based lines. Without them only whole buffers are formatted.
+- The result is applied as line edits: unchanged lines keep their place,
+  so the cursor and markers stay put.
+- A failure (a non-zero exit, a timeout, no output) leaves the buffer
+  alone and shows the formatter's stderr.
+
+**The command is the project's.** Opening a project never runs it: it runs
+only when you ask to format. Look at a project's `formatter` before
+formatting in a checkout you don't trust, as you would its build scripts.
+
 ## A project database built ahead: `database`
 
 A project's database is a file, so it lasts between sessions. By default

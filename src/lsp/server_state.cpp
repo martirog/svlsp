@@ -74,6 +74,9 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
                 .codeActionKinds = lsp::Array<lsp::CodeActionKindEnum>{lsp::CodeActionKind::QuickFix}}),
             .documentLinkProvider    = lsp::DocumentLinkOptions{.resolveProvider = false},
             .workspaceSymbolProvider = lsp::OneOf<bool, lsp::WorkspaceSymbolOptions>(true),
+            // Through the project's "formatter" (plan.md §6.65).
+            .documentFormattingProvider      = lsp::OneOf<bool, lsp::DocumentFormattingOptions>(true),
+            .documentRangeFormattingProvider = lsp::OneOf<bool, lsp::DocumentRangeFormattingOptions>(true),
             // Checked first by prepareRename (plan.md §6.61).
             .renameProvider          = lsp::OneOf<bool, lsp::RenameOptions>(
                 lsp::RenameOptions{.prepareProvider = true}),
