@@ -1,6 +1,6 @@
 # svlsp — Handoff Document
 
-**Last updated:** 2026-12-05 (§6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
+**Last updated:** 2026-12-07 (§6.51-§6.66 done: every LSP request in plan.md's "LSP Coverage Review"; 2026-12-05: §6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
 
 This file covers only **current state, what's next, and what you need to know
 to work in the repo**. The full design and implementation history of every
@@ -10,6 +10,29 @@ write-up) — read the relevant section there rather than looking for it here.
 ---
 
 ## Current state
+
+**§6.51-§6.66 are done** (2026-12-06/07, a `feat(lsp)` and a
+`docs(plan,handoff)` commit each; plan.md "LSP Coverage Review", each
+section's **Status:** has its write-up and numbers): document highlight,
+implementation (schema **v28** `symbols.implements`), type and call
+hierarchy (and lsp-treemacs's pre-3.17 `textDocument/typeHierarchy`),
+type definition / declaration, document links, prepareRename, code
+actions (diagnostics now carry `source` "svlsp" and their id as `code`),
+inlay hints, folding and selection ranges (a text-only block scanner,
+`src/lsp/block_scanner.h`), willRenameFiles, an external formatter
+(`"formatter"` in `.svlsp.json`), code lens (opt-in `"codeLens"`),
+semantic tokens (S1 only: declarations and macros; resolving every name
+measured 78 ms per gen screen) and linked editing. Emacs tests test_71 to
+test_86. Batch verification: unit 1470 cases, Emacs **421/421**, UVM
+corpus 4445 / 38, `make test-integration-uvm` 15/15 (release, v28 DB).
+UVM `--build-db` at v28: 4.4 s, 0 diagnostics, symbols identical to
+`uvm-v19.db`; swapped in as the corpus `uvm.db` (previous
+`uvm.db.v16.bak`). `make perf-check`: small clean; uvm flags "edit ->
+diagnostics" server 15.2 -> ~22 ms, but the pre-batch binary (42e779f)
+measures the same 21.6-22.1 ms on this machine now: the baseline is
+stale, not a regression (refresh it with `make perf-baseline
+SCENARIO=uvm`). Over budget, as noted in plan.md: call hierarchy's
+incoming calls on gen (~1.2 s, the references search).
 
 **§6.33 C2 is committed** (8028b9f code, e353b36 docs, d514915 the
 `uvm_src` perf baseline). The grammar is SLL-clean on UVM and the parse is
@@ -1022,20 +1045,6 @@ What §6.29 changed that other work must know about:
 
 ## Other open work (priority roughly top-down)
 
-- **§6.51-§6.66** the LSP requests svlsp doesn't answer -- planned
-  2026-12-06, being done in the review's order (each section's
-  **Status:** says what is done; §6.51 highlight, §6.52 implementation
-  (schema **v28** `symbols.implements`) , §6.53 type hierarchy and §6.54 call
-  hierarchy done 2026-12-06; §6.59 type definition / declaration
-  §6.60 document links, §6.61 prepareRename §6.55 code actions §6.56 inlay hints §6.57 folding ranges §6.58 selection ranges §6.66 willRenameFiles §6.65 external formatter §6.64 code lens §6.63 semantic tokens (S1) and §6.62 linked editing 2026-12-07)
-  (plan.md "LSP Coverage Review", one section
-  each): highlight, implementation, type and call hierarchy (lsp-treemacs
-  sends the pre-3.17 `textDocument/typeHierarchy`: a generic handler),
-  quick fixes, inlay hints, folding, selection, type definition, include
-  links, prepareRename, linked editing, semantic tokens, code lens,
-  external formatter, include paths on file rename. Order in the review.
-  Found by it and fixed 2026-12-06: a lint rule or override with
-  severity "hint" was published as an error (`buildDiagnostic`).
 - **§6.44** completion after `::` (`pkg::`, `C::`, `uvm_factory::get().`)
   -- S1 done 2026-11-30 (`pkg::`/`C::`/`$unit::`/`std::` completion,
   access applied); S2 done 2026-11-30 (schema **v24** `symbols.is_static`,
