@@ -12598,7 +12598,20 @@ the largest file).
 
 ### 6.66 `` `include `` Paths Follow a Renamed File
 
-**Status:** planned 2026-12-06, not started.
+**Status:** done 2026-12-07, D1 as recommended (filelists and `files`
+are never edited). `src/lsp/file_rename.{h,cpp}` (`FileRenameProvider`)
+and the `workspace.fileOperations.willRename` capability (files
+`**/*.{sv,svh,v,vh,svi,svp,inc}` and folders). Each of this DB's include
+sites of a renamed file (a folder's: the known files under it) gets its
+written name rewritten relative to the directory it resolved through,
+else relative to the includer's own; a name that still resolves is left
+alone; a site neither reaches is left alone with a `window/showMessage`
+warning naming it. Tests: 1 unit case, 7 checks (`test_file_rename.cpp`),
+`test_82_will_rename_files.sh` (`rename-file` of an included file in a
+temp directory rewrites its includer's buffer). Perf: one indexed query
+per renamed file, plus one listing of the known files for a folder; no
+lsp_perf row (the request names real paths). The full Emacs suite:
+417/417.
 
 **What a user gets.** Renaming or moving `foo.svh` in Emacs (lsp-mode
 advises `rename-file`, so dired too; `lsp-mode.el:6880`) also updates
