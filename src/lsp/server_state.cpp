@@ -80,6 +80,9 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
             // From the live text alone (plan.md §6.57).
             .foldingRangeProvider    = lsp::OneOf<bool, lsp::FoldingRangeOptions,
                                                   lsp::FoldingRangeRegistrationOptions>(true),
+            // Likewise (plan.md §6.58).
+            .selectionRangeProvider  = lsp::OneOf<bool, lsp::SelectionRangeOptions,
+                                                  lsp::SelectionRangeRegistrationOptions>(true),
             // svlsp.refresh: bring the project DB up to date with the files
             // on disk (plan.md §6.34 S6); ["--rehash"] ignores stat data.
             // svlsp.waitForIndexing: answers once no project load or

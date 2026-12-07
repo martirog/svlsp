@@ -267,6 +267,7 @@ add_library(svlsp_lib STATIC
     src/lsp/inlay_hints.cpp
     src/lsp/block_scanner.cpp
     src/lsp/folding_ranges.cpp
+    src/lsp/selection_ranges.cpp
     src/lsp/definition.cpp
     src/lsp/document_highlight.cpp
     src/lsp/document_links.cpp
@@ -348,6 +349,7 @@ add_executable(unit_tests
     tests/unit/lsp/test_code_actions.cpp
     tests/unit/lsp/test_inlay_hints.cpp
     tests/unit/lsp/test_folding_ranges.cpp
+    tests/unit/lsp/test_selection_ranges.cpp
     tests/unit/lsp/test_implementation.cpp
     tests/unit/lsp/test_type_hierarchy.cpp
     tests/unit/lsp/test_document_highlight.cpp

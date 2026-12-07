@@ -11,6 +11,7 @@
 #include "code_actions.h"
 #include "inlay_hints.h"
 #include "folding_ranges.h"
+#include "selection_ranges.h"
 #include "compile_queue.h"
 #include "completion.h"
 #include "definition.h"

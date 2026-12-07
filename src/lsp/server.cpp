@@ -1257,6 +1257,13 @@ void LanguageServer::registerHandlers()
                 if (!doc) return nullptr;
                 return FoldingRangesProvider::getRanges(doc->text, m_state.lineFoldingOnly());
             })
+        .add<lsp::requests::TextDocument_SelectionRange>(
+            [this](lsp::SelectionRangeParams&& params) -> lsp::TextDocument_SelectionRangeResult {
+                toInternal(params.textDocument.uri);
+                const auto doc = m_store.find(params.textDocument.uri);
+                if (!doc) return nullptr;
+                return SelectionRangesProvider::getRanges(params, doc->text);
+            })
         .add<lsp::requests::TextDocument_InlayHint>(
             [this](lsp::InlayHintParams&& params) {
                 toInternal(params.textDocument.uri);
