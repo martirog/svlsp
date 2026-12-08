@@ -5,6 +5,7 @@
 #include "compiler/parse_record.h"
 #include "db/compilation_controller.h"
 #include "lsp/library_db_builder.h"
+#include "lsp/signature_help.h"
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -329,7 +330,7 @@ TEST_CASE("HoverProvider: a forward typedef with no class shows the forward decl
 }
 
 TEST_CASE("HoverProvider: vip.set_config_int shows the VIP's own full signature, not UVM's "
-          "or a cut-short one", "[hover][port][library][!mayfail]")
+          "or a cut-short one", "[hover][port][library]")
 {
     // plan.md §6.68: UVM's uvm_component::set_config_int and a VIP's
     // set_config_int both start with a string and differ after it. Called
@@ -402,10 +403,66 @@ TEST_CASE("HoverProvider: vip.set_config_int shows the VIP's own full signature,
         CHECK(u.find(uvmSig) != std::string::npos);
         CHECK(u.find("uvm_pkg::uvm_component") != std::string::npos);
     };
-    SECTION("the VIP only in its library DB") { checkBoth(); }
+    auto checkSignatureHelp = [&] {
+        // Inside `vip.set_config_int(` -- signature help reads the same ports.
+        lsp::SignatureHelpParams p;
+        p.textDocument.uri   = lsp::DocumentUri::fromPath("/tb.sv");
+        p.position.line      = 5;
+        p.position.character = 23;
+        auto help = SignatureHelpProvider::getSignatureHelp(p, f.sdb, tb);
+        REQUIRE_FALSE(help.isNull());
+        REQUIRE(help->signatures.size() == 1);
+        REQUIRE(help->signatures[0].parameters.has_value());
+        CHECK(help->signatures[0].parameters->size() == 3);
+    };
+    SECTION("the VIP only in its library DB")
+    {
+        checkBoth();
+        checkSignatureHelp();
+    }
     SECTION("the VIP in its library DB and opened in the project")
     {
         ctrl.compile(root + "/vip/vip_pkg.sv", vipSrc);
         checkBoth();
+        checkSignatureHelp();
+        // The project's copy wins; the library's is not a second row.
+        const auto rows = f.sdb.findSymbolsInScope("vip_pkg::vip_env_cfg", "set_config_int");
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0].filePath == root + "/vip/vip_pkg.sv");
     }
+}
+
+TEST_CASE("HoverProvider: a function with non-ANSI argument declarations shows them all",
+          "[hover][port]")
+{
+    // plan.md §6.68, also found: `input string name;` in the body.
+    Fixture f;
+    CompilationController ctrl{f.sdb};
+    const std::string text =
+        "class Hna;\n"
+        "  function void set_config_int;\n"
+        "    input string name;\n"
+        "    input int a, b = 2;\n"
+        "    output bit ok;\n"
+        "    int local_v;\n"
+        "  endfunction\n"
+        "  function void use(); bit k; set_config_int(\"x\", 1, 2, k); endfunction\n" // line 7
+        "endclass\n";
+    ctrl.compile("/hna.sv", text);
+    auto result = HoverProvider::getHover(makeParams("/hna.sv", 7, 34), f.sdb, text);
+    REQUIRE_FALSE(result.isNull());
+    const std::string h = std::get<lsp::MarkupContent>(result->contents).value;
+    INFO(h);
+    CHECK(h.find("set_config_int(string name, int a, int b = 2, output bit ok)") !=
+          std::string::npos);
+
+    lsp::SignatureHelpParams p;
+    p.textDocument.uri   = lsp::DocumentUri::fromPath("/hna.sv");
+    p.position.line      = 7;
+    p.position.character = 49;
+    auto help = SignatureHelpProvider::getSignatureHelp(p, f.sdb, text);
+    REQUIRE_FALSE(help.isNull());
+    REQUIRE(help->signatures.size() == 1);
+    REQUIRE(help->signatures[0].parameters.has_value());
+    CHECK(help->signatures[0].parameters->size() == 4);
 }

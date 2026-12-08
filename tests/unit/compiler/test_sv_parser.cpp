@@ -945,7 +945,7 @@ TEST_CASE("package- and class-scoped names in expressions parse under LL and SLL
 }
 
 TEST_CASE("class-scoped static variables parse as assignment targets under LL and SLL",
-          "[compiler][parser][sll][lvalue][!mayfail]") {
+          "[compiler][parser][sll][lvalue]") {
     // plan.md §6.67: `pkg_a::b::c = 1'b1;` -- a class's static variable
     // written through its package and class scope. IEEE 1800-2017 A.8.5's
     // variable_lvalue takes only a package_scope, but 8.23 lets a static

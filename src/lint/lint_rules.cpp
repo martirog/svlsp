@@ -157,7 +157,7 @@ const std::set<std::string>& knownKinds()
         "Module", "Interface", "Program", "Package", "Class", "Function", "Task", "Signal",
         "Port", "Parameter", "Typedef", "EnumLiteral", "Member", "Genvar", "Block", "Instance",
         "Modport", "Clocking", "TypeParameter", "Covergroup", "Sequence", "Property", "Let",
-        "Checker"};
+        "Checker", "Constraint"};
     return kinds;
 }
 

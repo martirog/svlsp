@@ -723,6 +723,9 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
                 auto members = accessibleClassMembers(db, type, path,
                                                       db.enclosingClassScopesAt(path, at), seen);
                 if (members) {
+                    // A constraint's name is no operand (plan.md §6.70 S4).
+                    std::erase_if(*members,
+                                  [](const SymbolRow& r) { return r.kind == "Constraint"; });
                     if (!b->restricted.empty())
                         std::erase_if(*members, [&](const SymbolRow& r) {
                             return std::find(b->restricted.begin(), b->restricted.end(),
@@ -744,6 +747,8 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
             candidates.back().rank = -1;
         }
     }
+    if (inConstraint)
+        std::erase_if(rows, [](const SymbolRow& r) { return r.kind == "Constraint"; });
     auto local = candidatesFromRows(rows);
     candidates.insert(candidates.end(), std::make_move_iterator(local.begin()),
                       std::make_move_iterator(local.end()));

@@ -370,6 +370,10 @@ public:
     // body's name is included through it.
     std::unordered_set<std::string> staticMembers(const std::string& scope) const;
 
+    // Whether `row` (a class property) is declared `rand`/`randc` (plan.md
+    // §6.70 S4). False for a row from a library DB built before schema v29.
+    bool isRandMember(const SymbolRow& row) const;
+
     // A row's specialization data (schema v25, plan.md §6.44 S6), found by
     // its file, position, name and kind in this DB or an attached library
     // DB: a Class's parameter port names (`params`), and the `#(...)` actuals
@@ -506,6 +510,7 @@ public:
     void connectionChanged()
     {
         m_attachedLibraryPaths.clear();
+        m_libRandKeys.clear();
         clearIncludeCaches();
     }
 
@@ -756,8 +761,25 @@ private:
     mutable std::unordered_map<std::string, std::shared_ptr<const UnitOrder>> m_unitOrderCache;
     mutable std::unordered_map<std::string, std::string> m_unitPrimaryCache;
     const UnitOrder& unitOrderFor(const std::string& path) const;
+
+    // §6.68's shadowing clause for library arm `libIndex`, or "" when that
+    // library holds no file that the main DB (with symbols) or an earlier
+    // library also holds -- the usual case, where the clause's per-row
+    // lookups would only cost time. Which libraries overlap is cached, keyed
+    // on this connection's change count, so a write here recomputes it; a
+    // commit by another connection, an attach and a reattach clear it
+    // (clearIncludeCaches).
+    std::string shadowClause(size_t libIndex) const;
+    std::vector<std::string> shadowClauses() const; // one per attached library
+    // isRandMember's library half: each attached library's rand members, as
+    // randKey()s, loaded on first use. A library DB only changes through
+    // attachLibraryDbs / reattachLibraryDb, which reset it.
+    mutable std::vector<std::unordered_set<std::string>> m_libRandKeys;
+    mutable std::vector<char> m_libShadowed;
+    mutable std::string m_libShadowedKey;
     void clearIncludeCaches() const
     {
+        m_libShadowedKey.clear();
         m_includeSitesCache.clear();
         m_unitSitesCache.clear();
         m_unitOrderCache.clear();

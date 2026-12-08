@@ -128,7 +128,9 @@ bool kindMatches(const SymbolRow& r, KindFilter f)
     case KindFilter::Value:
         return r.kind == "Signal" || r.kind == "Parameter" || r.kind == "Port" ||
                r.kind == "Member" || r.kind == "Instance" || r.kind == "Block" ||
-               isView(r) || isDesignUnit(r);
+               isView(r) || isDesignUnit(r) ||
+               r.kind == "Covergroup" || // an embedded one is its instance (§6.70 S5)
+               r.kind == "Constraint";   // `obj.c.constraint_mode(0)` (§6.70 S4)
     case KindFilter::Typedef:   return r.kind == "Typedef";
     case KindFilter::TypeParameter: return r.kind == "TypeParameter";
     case KindFilter::TypeLike: // what a declared type name may name (plan.md §6.21 step 3)
@@ -322,6 +324,7 @@ private:
     std::optional<SymbolRow> resolveTypeName(const std::string& type, const std::string& ctxPath,
                                              SrcPos ctxAt, bool valueType = false,
                                              TypeBindings* bindings = nullptr) const;
+    std::string builtinThroughType(std::string type, std::string ctxPath, SrcPos ctxAt) const;
     std::optional<SymbolRow> followTypedef(const SymbolRow& td, bool valueType,
                                            TypeBindings* bindings = nullptr,
                                            const TypeBindings& outer = {}) const;
@@ -962,11 +965,40 @@ std::optional<SymbolRow> Resolver::rootMember(const std::string& name) const
 // that doesn't resolve. A named block is its own owner (indexed for a
 // generate loop's `gen[0]`), and so is a design unit named from the top, a
 // struct-typed variable declared with an inline struct.
+// The built-in type text a type name stands for where it is written: a
+// typedef of a container or built-in (`typedef int q_t[$];` is "$queue",
+// plan.md §6.70 S1), followed through typedefs of typedefs, or a
+// covergroup ("$covergroup", S5). "" for anything else.
+std::string Resolver::builtinThroughType(std::string type, std::string ctxPath, SrcPos ctxAt) const
+{
+    for (int depth = 0; depth < 8 && !type.empty(); ++depth) {
+        std::optional<SymbolRow> r;
+        if (const auto sep = type.rfind("::"); sep != std::string::npos)
+            r = memberInScope(type.substr(0, sep), type.substr(sep + 2), KindFilter::TypeLike);
+        else
+            r = lookupBare(ctxPath, ctxAt, type, KindFilter::TypeLike);
+        if (!r) return "";
+        if (r->kind == "Covergroup") return CONTAINER_COVERGROUP;
+        if (r->kind != "Typedef" || isForwardTypedef(*r) || r->detail.empty()) return "";
+        const std::string first = firstTypeLayer(r->detail);
+        if (first != r->detail || (first[0] == '$' && first.rfind("$unit::", 0) != 0) ||
+            first == "mailbox" || first == "semaphore" || first == "process")
+            return r->detail;
+        type    = r->detail;
+        ctxPath = r->filePath;
+        ctxAt   = posOf(*r);
+    }
+    return "";
+}
+
 ReceiverType Resolver::typeOfRow(const SymbolRow& row, int indexDepth,
                                  const TypeBindings& ownerBindings) const
 {
     if (row.kind == "Block" || isView(row) || (isDesignUnit(row) && indexDepth == 0))
         return {row, ""};
+    // An embedded covergroup is also its instance (`cg.sample()`, §6.70 S5).
+    if (row.kind == "Covergroup" && indexDepth == 0) return {std::nullopt, CONTAINER_COVERGROUP};
+    if (row.kind == "Constraint" && indexDepth == 0) return {std::nullopt, CONTAINER_CONSTRAINT};
     std::string detail;
     if (row.kind == "Signal" || row.kind == "Parameter" || row.kind == "Member" ||
         row.kind == "Instance")
@@ -977,7 +1009,21 @@ ReceiverType Resolver::typeOfRow(const SymbolRow& row, int indexDepth,
         detail = row.detail; // return type
     else
         return {};
-    const std::string type = peelDimensionLayers(detail, indexDepth);
+    std::string type = peelDimensionLayers(detail, indexDepth);
+    if (type.empty() && indexDepth > 0) {
+        // `q_t q; q[0].` -- the index layers are the typedef's (§6.70 S1).
+        auto layers = splitLayers(detail);
+        if (!layers.empty() && !isContainerDimensionTag(layers.back()) &&
+            layers.back()[0] != '$') {
+            if (std::string through = builtinThroughType(layers.back(), row.filePath, posOf(row));
+                !through.empty()) {
+                layers.back() = std::move(through);
+                detail.clear();
+                for (size_t i = 0; i < layers.size(); ++i) detail += (i ? ":" : "") + layers[i];
+                type = peelDimensionLayers(detail, indexDepth);
+            }
+        }
+    }
     if (type.empty()) {
         // `struct {...} s[4]` has detail "$fixed_array" and members under `s`.
         const auto layers = splitLayers(detail);
@@ -985,6 +1031,9 @@ ReceiverType Resolver::typeOfRow(const SymbolRow& row, int indexDepth,
                                std::all_of(layers.begin(), layers.end(), isContainerDimensionTag);
         if ((detail.empty() || allPeeled) && row.kind != "Instance" && hasMembers(row))
             return {row, ""};
+        // `rand int r;`: `obj.r.rand_mode(0)` (plan.md §6.70 S4).
+        if (detail.empty() && indexDepth == 0 && row.kind == "Signal" && m_db.isRandMember(row))
+            return {std::nullopt, CONTAINER_RAND_VAR};
         return {};
     }
     if (firstTypeLayer(type) != type || (type[0] == '$' && type.rfind("$unit::", 0) != 0))
@@ -1011,6 +1060,8 @@ ReceiverType Resolver::typeOfRow(const SymbolRow& row, int indexDepth,
                                         ownerBindings);
     }
     if (out.owner) return out;
+    if (std::string builtin = builtinThroughType(type, row.filePath, posOf(row)); !builtin.empty())
+        return {std::nullopt, std::move(builtin)};
     return {std::nullopt, type};
 }
 

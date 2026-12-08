@@ -54,6 +54,8 @@ enum class ParseRecordKind {
     Property,      // `property name ...`
     Let,           // `let name(...) = ...;`
     Checker,       // `checker name ...`
+    Constraint,    // a class's `constraint name ...` (or its prototype), scoped by
+                   // the class (plan.md §6.70 S4)
 };
 
 // Reserved ParseRecord::detail values for built-in container/data types with
@@ -72,6 +74,10 @@ inline constexpr const char* CONTAINER_DYNAMIC_ARRAY = "$dynamic_array";
 inline constexpr const char* CONTAINER_FIXED_ARRAY   = "$fixed_array";
 inline constexpr const char* CONTAINER_STRING        = "$string";
 inline constexpr const char* CONTAINER_EVENT         = "$event";
+inline constexpr const char* CONTAINER_ENUM          = "$enum";       // plan.md §6.70
+inline constexpr const char* CONTAINER_COVERGROUP    = "$covergroup"; // resolver-only, never stored
+inline constexpr const char* CONTAINER_RAND_VAR      = "$rand_var";   // resolver-only (§6.70 S4)
+inline constexpr const char* CONTAINER_CONSTRAINT    = "$constraint"; // resolver-only (§6.70 S4)
 
 // Separator byte inside a function/task parameter's Port::detail (plan.md
 // §6.22 follow-up), splitting the "<direction> <type>" prefix (rendered
@@ -124,6 +130,7 @@ struct ParseRecord {
     int             endCol{0};     // 0-based column just past a scope's last token
                                     // (on endLine); 0 = unknown (whole end line)
     bool            isStatic{false}; // class member declared `static` (plan.md §6.44 S2)
+    bool            isRand{false};   // class property declared `rand`/`randc` (§6.70 S4)
     // plan.md §6.44 S6, '\x1F'-joined lists. typeParams: a Class's
     // parameter port names, in order. typeArgs: the `#(...)` actuals of the
     // class type a Signal / Typedef is declared with, or a Class `extends`

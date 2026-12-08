@@ -547,6 +547,8 @@ const std::string kBuiltinSrc =
     "typedef struct { int sq[$]; string ss; } bi_st_t;\n"
     "class BiItem; rand int r; int v; constraint c1 { r < 4; } endclass\n"
     "class BiHolder; int hq[$]; mailbox #(BiItem) hmb; endclass\n"
+    "typedef BiItem item_q_t[$];\n"
+    "typedef q_t q2_t;\n"
     "class Bi;\n"
     "  int cq[$];\n"
     "  int caa[string];\n"
@@ -571,6 +573,10 @@ const std::string kBuiltinSrc =
     "  bi_st_t st;\n"
     "  BiItem ci;\n"
     "  covergroup cg; coverpoint col; endgroup\n"
+    "  item_q_t ctiq;\n"
+    "  q2_t ctq2;\n"
+    "  enum {BI_E1, BI_E2} inl;\n"
+    "  cg cgi;\n"
     "  function void run(int aq[$], ref mailbox #(int) amb);\n"
     "    int lq[$];\n"
     "    mailbox #(int) lmb = new();\n"
@@ -649,23 +655,29 @@ TEST_CASE("Built-in completion: containers, mailboxes, semaphores, strings, even
 }
 
 TEST_CASE("Built-in completion: a container, mailbox or string declared through a typedef",
-          "[completion][dot][builtin][!mayfail]")
+          "[completion][dot][builtin]")
 {
     checkBuiltinCases({
         {"@f", "    ctq.", {"push_back"}, {"exists"}},
         {"@f", "    ctaa.", {"exists"}, {"push_back"}},
         {"@f", "    ctstr.", {"len"}, {}},
         {"@f", "    ctmb.", {"try_get"}, {}},
+        {"@f", "    ctq2.", {"push_back"}, {}},     // a typedef of a typedef
+        {"@f", "    ctiq.", {"push_back"}, {"v"}},  // a typedef'd queue of a class
+        {"@f", "    ctiq[0].", {"v", "randomize"}, {"push_back"}},
     });
 }
 
-TEST_CASE("Built-in completion: enum methods", "[completion][dot][builtin][!mayfail]")
+TEST_CASE("Built-in completion: enum methods", "[completion][dot][builtin]")
 {
-    checkBuiltinCases({{"@f", "    col.", {"first", "last", "next", "prev", "num", "name"}, {}}});
+    checkBuiltinCases({
+        {"@f", "    col.", {"first", "last", "next", "prev", "num", "name"}, {"push_back"}},
+        {"@f", "    inl.", {"next", "name"}, {}}, // an inline enum
+    });
 }
 
 TEST_CASE("Built-in completion: a struct member that is a queue or a string",
-          "[completion][dot][builtin][!mayfail]")
+          "[completion][dot][builtin]")
 {
     checkBuiltinCases({
         {"@f", "    st.", {"sq", "ss"}, {}},
@@ -675,7 +687,7 @@ TEST_CASE("Built-in completion: a struct member that is a queue or a string",
 }
 
 TEST_CASE("Built-in completion: rand_mode on a rand member, constraint_mode on a constraint",
-          "[completion][dot][builtin][!mayfail]")
+          "[completion][dot][builtin]")
 {
     checkBuiltinCases({
         {"@f", "    ci.r.", {"rand_mode"}, {}},
@@ -683,7 +695,11 @@ TEST_CASE("Built-in completion: rand_mode on a rand member, constraint_mode on a
     });
 }
 
-TEST_CASE("Built-in completion: covergroup methods", "[completion][dot][builtin][!mayfail]")
+TEST_CASE("Built-in completion: covergroup methods", "[completion][dot][builtin]")
 {
-    checkBuiltinCases({{"@f", "    cg.", {"sample", "get_coverage", "start", "stop"}, {}}});
+    checkBuiltinCases({
+        {"@f", "    cg.", {"sample", "get_coverage", "start", "stop"}, {}}, // embedded: its instance
+        {"@f", "    cgi.", {"sample", "get_inst_coverage"}, {}},
+        {"@f", "    this.cg.", {"sample"}, {}},
+    });
 }

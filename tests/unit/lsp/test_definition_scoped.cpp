@@ -193,6 +193,43 @@ TEST_CASE("Definition: pkg_b::Item::stat() resolves to pkg_b's static method",
                         "/pkgs.sv", posOf(kPkgs, "@b_stat", "stat("));
 }
 
+TEST_CASE("Definition: a class-scoped static variable as an assignment target resolves "
+          "to the named class's member", "[definition][scoped][scope-op][lvalue]")
+{
+    // plan.md §6.67: `pkg::C::s = ...` used to be a syntax error.
+    RealCompileFixture f;
+    const std::string pkgs =
+        "package dsl_a;\n"
+        "  class Cfg; static bit en; endclass // @a_en\n"
+        "endpackage\n"
+        "package dsl_b;\n"
+        "  class Cfg; static bit en; static int arr[4]; endclass // @b_en\n"
+        "endpackage\n";
+    f.ctrl.compile("/dsl_pkgs.sv", pkgs);
+    const std::string top =
+        "module top;\n"
+        "  import dsl_a::*;\n"
+        "  initial begin\n"
+        "    dsl_b::Cfg::en = 1'b1; // @eq\n"
+        "    dsl_b::Cfg::en <= 1'b0; // @nb\n"
+        "    dsl_b::Cfg::arr[0] += 1; // @arr\n"
+        "    Cfg::en = 1'b0; // @imp\n"
+        "  end\n"
+        "endmodule\n";
+    f.ctrl.compile("/top.sv", top);
+    const Pos bEn = posOf(pkgs, "@b_en", "en;");
+    requireDefinitionAt(f.sdb, "/top.sv", top, posOf(top, "@eq", "en ="), "/dsl_pkgs.sv", bEn);
+    requireDefinitionAt(f.sdb, "/top.sv", top, posOf(top, "@nb", "en <="), "/dsl_pkgs.sv", bEn);
+    requireDefinitionAt(f.sdb, "/top.sv", top, posOf(top, "@arr", "arr["), "/dsl_pkgs.sv",
+                        posOf(pkgs, "@b_en", "arr["));
+    // Through the imported package: dsl_a's Cfg.
+    requireDefinitionAt(f.sdb, "/top.sv", top, posOf(top, "@imp", "en ="), "/dsl_pkgs.sv",
+                        posOf(pkgs, "@a_en", "en;"));
+    // And the file compiles clean.
+    auto errs = f.ctrl.compile("/top.sv", top + "\n");
+    for (const auto& e : errs) CHECK(e.severity != 1);
+}
+
 TEST_CASE("Definition: pkg::Class::type_id::create() resolves each segment through the "
           "class's own typedef, not an earlier same-named one",
           "[definition][scoped][scope-op]")

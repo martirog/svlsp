@@ -118,10 +118,10 @@ TEST_CASE("--build-db --check: up to date, then stale after an edit, without wri
     CHECK(LibraryDbBuilder::check(lib.path("lib.json"), lib.path("missing.db"), "v1").stale);
 }
 
-TEST_CASE("--build-db --log-files logs every file it parses", "[library][cli][log][!mayfail]")
+TEST_CASE("--build-db --log-files logs every file it parses", "[library][cli][log]")
 {
     // plan.md §6.69: the real binary, as a user runs it. --log-files opened
-    // its file but --build-db never wrote to it.
+    // its file but --build-db (and --lint) never wrote to it.
     Lib lib("logfiles");
     lib.write("lib_two.sv", "module st_two; endmodule\n");
     lib.write("lib.json", R"({"files": ["lib_pkg.sv", "lib_two.sv"]})");
@@ -136,6 +136,17 @@ TEST_CASE("--build-db --log-files logs every file it parses", "[library][cli][lo
     INFO(text);
     CHECK(text.find("[parsed] " + lib.path("lib_pkg.sv")) != std::string::npos);
     CHECK(text.find("[parsed] " + lib.path("lib_two.sv")) != std::string::npos);
+
+    // --lint builds a DB the same way.
+    const std::string lintLog = lib.path("lint.log");
+    const std::string lint = std::string(SVLSP_EXE) + " --lint " + lib.path("lib.json") +
+                             " --log-files " + lintLog + " >/dev/null 2>&1";
+    REQUIRE(std::system(lint.c_str()) == 0);
+    std::ifstream lin(lintLog);
+    const std::string lintText{std::istreambuf_iterator<char>(lin),
+                               std::istreambuf_iterator<char>()};
+    INFO(lintText);
+    CHECK(lintText.find("[parsed] " + lib.path("lib_pkg.sv")) != std::string::npos);
 }
 
 // ---------------------------------------------------------------------------

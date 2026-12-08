@@ -224,6 +224,38 @@ inline constexpr BuiltinMethod EVENT_MEMBERS[] = {
     {"triggered", "triggered", lsp::CompletionItemKind::Property},
 };
 
+// An enum value's methods (LRM 6.19.5; plan.md §6.70 S2).
+inline constexpr BuiltinMethod ENUM_METHODS[] = {
+    {"first", "first()",     lsp::CompletionItemKind::Method},
+    {"last",  "last()",      lsp::CompletionItemKind::Method},
+    {"next",  "next(N = 1)", lsp::CompletionItemKind::Method},
+    {"prev",  "prev(N = 1)", lsp::CompletionItemKind::Method},
+    {"num",   "num()",       lsp::CompletionItemKind::Method},
+    {"name",  "name()",      lsp::CompletionItemKind::Method},
+};
+
+// A covergroup instance's methods (LRM 19.8; plan.md §6.70 S5).
+inline constexpr BuiltinMethod COVERGROUP_METHODS[] = {
+    {"sample",            "sample()",                          lsp::CompletionItemKind::Method},
+    {"get_coverage",      "get_coverage(ref int covered, ref int total)",
+                                                               lsp::CompletionItemKind::Method},
+    {"get_inst_coverage", "get_inst_coverage(ref int covered, ref int total)",
+                                                               lsp::CompletionItemKind::Method},
+    {"set_inst_name",     "set_inst_name(string name)",        lsp::CompletionItemKind::Method},
+    {"start",             "start()",                           lsp::CompletionItemKind::Method},
+    {"stop",              "stop()",                            lsp::CompletionItemKind::Method},
+};
+
+// A rand/randc class property's method (LRM 18.8; plan.md §6.70 S4).
+inline constexpr BuiltinMethod RAND_VARIABLE_METHODS[] = {
+    {"rand_mode", "rand_mode(on_off)", lsp::CompletionItemKind::Method},
+};
+
+// A constraint block's method (LRM 18.9; plan.md §6.70 S4).
+inline constexpr BuiltinMethod CONSTRAINT_METHODS[] = {
+    {"constraint_mode", "constraint_mode(on_off)", lsp::CompletionItemKind::Method},
+};
+
 // Returns the built-in method table for `detail` -- either one of
 // parse_record.h's $-tagged container/type markers, or a literal built-in
 // class name (mailbox/semaphore/process, which use userTypeName()'s
@@ -239,6 +271,10 @@ inline std::span<const BuiltinMethod> builtinMethodsFor(const std::string& detai
     if (detail == CONTAINER_FIXED_ARRAY)   return FIXED_ARRAY_METHODS;
     if (detail == CONTAINER_STRING)        return STRING_METHODS;
     if (detail == CONTAINER_EVENT)         return EVENT_MEMBERS;
+    if (detail == CONTAINER_ENUM)          return ENUM_METHODS;
+    if (detail == CONTAINER_COVERGROUP)    return COVERGROUP_METHODS;
+    if (detail == CONTAINER_RAND_VAR)      return RAND_VARIABLE_METHODS;
+    if (detail == CONTAINER_CONSTRAINT)    return CONSTRAINT_METHODS;
     if (detail == "mailbox")               return MAILBOX_METHODS;
     if (detail == "semaphore")             return SEMAPHORE_METHODS;
     if (detail == "process")               return PROCESS_METHODS;

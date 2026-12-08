@@ -3186,3 +3186,49 @@ TEST_CASE("type references: a variable's declared type in every declaration posi
     CHECK(typeRefsNamed(r, "Obj").size() == 3);
     CHECK(typeRefsNamed(r, "e_t").size() == 2);
 }
+
+TEST_CASE("typedefs, struct members and enums carry their built-in tags; rand properties and "
+          "constraints are recorded (plan.md §6.70)", "[compiler][listener][builtin]") {
+    auto [recs, errs, imps, insts, calls, incScopes, typeRefs] = walkSource(
+        "typedef int q_t[$];\n"
+        "typedef int aa_t[string];\n"
+        "typedef string str_t;\n"
+        "typedef enum {A, B} e_t;\n"
+        "typedef q_t q2_t;\n"
+        "typedef struct { int sq[$]; string ss; e_t se; } st_t;\n"
+        "class C;\n"
+        "  rand int r; randc bit [3:0] rc; int plain; static rand int sr;\n"
+        "  enum {X, Y} inl;\n"
+        "  constraint c1 { r < 4; }\n"
+        "  extern constraint c2;\n"
+        "endclass\n"
+        "constraint C::c2 { r > 0; }\n");
+    REQUIRE(errs.empty());
+    auto detail = [&](ParseRecordKind k, const char* n) {
+        auto* r = findRecord(recs, k, n);
+        REQUIRE(r);
+        return r->detail;
+    };
+    CHECK(detail(ParseRecordKind::Typedef, "q_t") == CONTAINER_QUEUE);
+    CHECK(detail(ParseRecordKind::Typedef, "aa_t") == CONTAINER_ASSOC);
+    CHECK(detail(ParseRecordKind::Typedef, "str_t") == CONTAINER_STRING);
+    CHECK(detail(ParseRecordKind::Typedef, "e_t") == CONTAINER_ENUM);
+    CHECK(detail(ParseRecordKind::Typedef, "q2_t") == "q_t");
+    CHECK(detail(ParseRecordKind::Member, "sq") == CONTAINER_QUEUE);
+    CHECK(detail(ParseRecordKind::Member, "ss") == CONTAINER_STRING);
+    CHECK(detail(ParseRecordKind::Member, "se") == "e_t");
+    CHECK(detail(ParseRecordKind::Signal, "inl") == CONTAINER_ENUM);
+    auto isRand = [&](const char* n) {
+        auto* r = findRecord(recs, ParseRecordKind::Signal, n);
+        REQUIRE(r);
+        return r->isRand;
+    };
+    CHECK(isRand("r"));
+    CHECK(isRand("rc"));
+    CHECK(isRand("sr"));
+    CHECK_FALSE(isRand("plain"));
+    CHECK(findRecord(recs, ParseRecordKind::Signal, "sr")->isStatic);
+    CHECK(countKind(recs, ParseRecordKind::Constraint) == 2); // c1, c2's prototype only
+    REQUIRE(findRecord(recs, ParseRecordKind::Constraint, "c1"));
+    CHECK(findRecord(recs, ParseRecordKind::Constraint, "c1")->scope == "C");
+}

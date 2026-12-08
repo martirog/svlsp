@@ -39,7 +39,11 @@ namespace {
 // changes to LibraryDbBuilder/CompilationController/ProjectCompiler.
 class ProgressCounterBuf : public std::streambuf {
 public:
-    explicit ProgressCounterBuf(int floorTotal) : m_floorTotal(floorTotal) {}
+    // `tee`, when set (`--log-files`, plan.md §6.69), also gets every line.
+    explicit ProgressCounterBuf(int floorTotal, std::ostream* tee = nullptr)
+        : m_floorTotal(floorTotal), m_tee(tee)
+    {
+    }
 
     // Call after the compile finishes to erase the last in-place line.
     void finish()
@@ -53,6 +57,10 @@ protected:
         if (traits_type::eq_int_type(ch, traits_type::eof())) return ch;
         char c = traits_type::to_char_type(ch);
         if (c == '\n') {
+            if (m_tee) {
+                *m_tee << m_line << '\n';
+                m_tee->flush();
+            }
             handleLine(m_line);
             m_line.clear();
         } else {
@@ -95,6 +103,7 @@ private:
     }
 
     int m_floorTotal;
+    std::ostream* m_tee;
     std::string m_line;
     std::unordered_set<std::string> m_seen;
     std::size_t m_lastWidth{0};
@@ -128,7 +137,7 @@ int explicitFileCount(const std::string& configPath)
 // factored out so it's unit-testable; this is just the CLI-facing wrapper.
 // Returns the process exit code.
 int buildDb(const std::string& configPath, const std::string& outputPath, bool collectDocs,
-            bool wait, int jobs)
+            bool wait, int jobs, std::ostream* log)
 {
     // One writer at a time (plan.md §6.34 S3). A server that has the DB
     // open refreshes it itself; another --build-db is waited for with
@@ -159,7 +168,7 @@ int buildDb(const std::string& configPath, const std::string& outputPath, bool c
     // targets a file and keeps every line, since stdout/stderr are reserved
     // for the LSP client there), this is a one-shot CLI invocation with a
     // real terminal to update in place.
-    ProgressCounterBuf progressBuf(explicitFileCount(configPath));
+    ProgressCounterBuf progressBuf(explicitFileCount(configPath), log);
     std::ostream progressStream(&progressBuf);
 
     // SVLSP_GIT_VERSION lets LibraryDbBuilder::build detect (and rebuild
@@ -196,14 +205,14 @@ int buildDb(const std::string& configPath, const std::string& outputPath, bool c
 // stdout. Exits 1 when one is at <severity> (default error) or worse, 2
 // when the project can't be loaded, else 0.
 int lintProject(const std::string& configPath, const std::string& outputPath,
-                const std::string& failOn, bool collectDocs, int jobs)
+                const std::string& failOn, bool collectDocs, int jobs, std::ostream* log)
 {
     namespace fs = std::filesystem;
     std::string db = outputPath;
     const bool temporary = db.empty();
     if (temporary)
         db = (fs::temp_directory_path() / ("svlsp-lint-" + std::to_string(::getpid()) + ".db")).string();
-    const int built = buildDb(configPath, db, collectDocs, /*wait=*/true, jobs);
+    const int built = buildDb(configPath, db, collectDocs, /*wait=*/true, jobs, log);
     LintReport report;
     if (built == 0) report = lintReport(configPath, db);
     if (temporary)
@@ -236,6 +245,7 @@ int lintProject(const std::string& configPath, const std::string& outputPath,
 // plus every `include`d file discovered that pass. Lets you confirm a
 // multi-file project's full expected file set actually got parsed, rather
 // than silently missing files (e.g. a misconfigured include path).
+// With --build-db or --lint, the files that run compiles (plan.md §6.69).
 //
 // --log-requests <path>: opens <path> (appending) and logs one line per
 // request and compile with its lock wait and run time (request_log.h) --
@@ -459,7 +469,8 @@ int main(int argc, char** argv)
     }
 
     if (!lintConfigPath.empty())
-        return lintProject(lintConfigPath, buildDbOutputPath, lintFailOn, collectDocs, buildJobs);
+        return lintProject(lintConfigPath, buildDbOutputPath, lintFailOn, collectDocs, buildJobs,
+                           logStream);
 
     if (!buildDbConfigPath.empty()) {
         if (buildDbOutputPath.empty()) {
@@ -482,7 +493,8 @@ int main(int argc, char** argv)
             std::cerr << "svlsp: '" << buildDbOutputPath << "' is up to date\n";
             return 0;
         }
-        return buildDb(buildDbConfigPath, buildDbOutputPath, collectDocs, waitForLock, buildJobs);
+        return buildDb(buildDbConfigPath, buildDbOutputPath, collectDocs, waitForLock, buildJobs,
+                       logStream);
     }
 
     const std::string root = unix_socket::normalizeRoot(

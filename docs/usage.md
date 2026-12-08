@@ -302,6 +302,13 @@ confirming a multi-file project's full expected file set is actually being
 parsed — e.g. spotting a misconfigured include path that silently leaves a
 file out.
 
+`--build-db` and `--lint` take it too, and log every file the build
+compiles, in the same format:
+
+```bash
+svlsp --build-db vip.f --output vip.db --log-files /tmp/vip-files.log
+```
+
 ## Timing requests: `--log-requests`
 
 Pass `--log-requests <path>` to log how long the server itself spends on

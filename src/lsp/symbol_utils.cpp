@@ -60,6 +60,7 @@ lsp::SymbolKind symbolKindFor(const std::string& kind)
     if (kind == "Clocking")    return lsp::SymbolKind::Event;
     if (kind == "TypeParameter") return lsp::SymbolKind::TypeParameter;
     if (kind == "Covergroup")    return lsp::SymbolKind::Class;
+    if (kind == "Constraint")    return lsp::SymbolKind::Property;
     if (kind == "Sequence" || kind == "Property" || kind == "Let")
         return lsp::SymbolKind::Function;
     if (kind == "Checker")       return lsp::SymbolKind::Module;
@@ -88,6 +89,7 @@ lsp::CompletionItemKind completionKindFor(const std::string& kind)
     if (kind == "Clocking")    return lsp::CompletionItemKind::Event;
     if (kind == "TypeParameter") return lsp::CompletionItemKind::TypeParameter;
     if (kind == "Covergroup")    return lsp::CompletionItemKind::Class;
+    if (kind == "Constraint")    return lsp::CompletionItemKind::Property;
     if (kind == "Sequence" || kind == "Property" || kind == "Let")
         return lsp::CompletionItemKind::Function;
     if (kind == "Checker")       return lsp::CompletionItemKind::Module;

@@ -14,6 +14,28 @@
 #include <set>
 #include <ctime>
 
+namespace {
+
+// For a row of attached library DB `lib<libIndex>` joined to its file as
+// `f`: AND-ed onto its WHERE, it drops the row when the main DB, or an
+// earlier library DB, holds symbols for the same file (plan.md §6.68). The
+// same declaration is then seen once, from the copy that wins: the
+// project's own (a file open in the editor, or listed in both) is the
+// newer one. A main-DB file row with no symbols (one kept only for its
+// diagnostics) doesn't hide anything.
+std::string unlessShadowed(size_t libIndex)
+{
+    auto heldIn = [](const std::string& schema) {
+        return " AND NOT EXISTS (SELECT 1 FROM " + schema + ".files sf JOIN " + schema +
+               ".symbols ss ON ss.file_id = sf.id WHERE sf.path = f.path)";
+    };
+    std::string cond = heldIn("main");
+    for (size_t j = 0; j < libIndex; ++j) cond += heldIn("lib" + std::to_string(j));
+    return cond;
+}
+
+} // namespace
+
 // Stringify ParseRecordKind for storage.
 static std::string kindStr(ParseRecordKind k)
 {
@@ -43,6 +65,7 @@ static std::string kindStr(ParseRecordKind k)
     case ParseRecordKind::Property:      return "Property";
     case ParseRecordKind::Let:           return "Let";
     case ParseRecordKind::Checker:       return "Checker";
+    case ParseRecordKind::Constraint:    return "Constraint";
     }
     return "Unknown";
 }
@@ -82,6 +105,7 @@ void SymbolDatabase::attachLibraryDbs(const std::vector<std::string>& paths)
         std::string alias = "lib" + std::to_string(m_attachedLibraryPaths.size());
         m_db.prepare("ATTACH DATABASE ? AS " + alias).bind(1, path).step();
         m_attachedLibraryPaths.push_back(path);
+        m_libRandKeys.clear();
         clearIncludeCaches();
     }
 }
@@ -93,7 +117,38 @@ void SymbolDatabase::reattachLibraryDb(const std::string& path)
     const std::string alias = "lib" + std::to_string(it - m_attachedLibraryPaths.begin());
     m_db.execute("DETACH DATABASE " + alias);
     m_db.prepare("ATTACH DATABASE ? AS " + alias).bind(1, path).step();
+    m_libRandKeys.clear();
     clearIncludeCaches();
+}
+
+std::string SymbolDatabase::shadowClause(size_t libIndex) const
+{
+    const size_t n = m_attachedLibraryPaths.size();
+    if (libIndex >= n) return {};
+    std::string key = std::to_string(m_db.totalChanges());
+    if (key != m_libShadowedKey || m_libShadowed.size() != n) {
+        m_libShadowed.assign(n, 0);
+        for (size_t i = 0; i < n; ++i) {
+            const std::string lib = "lib" + std::to_string(i);
+            auto heldIn = [&](const std::string& schema) {
+                return "EXISTS (SELECT 1 FROM " + schema + ".files sf JOIN " + schema +
+                       ".symbols ss ON ss.file_id = sf.id WHERE sf.path = lf.path)";
+            };
+            std::string held = heldIn("main");
+            for (size_t j = 0; j < i; ++j) held += " OR " + heldIn("lib" + std::to_string(j));
+            auto q = m_db.prepare("SELECT 1 FROM " + lib + ".files lf WHERE " + held + " LIMIT 1");
+            m_libShadowed[i] = q.step() ? 1 : 0;
+        }
+        m_libShadowedKey = std::move(key);
+    }
+    return m_libShadowed[libIndex] ? unlessShadowed(libIndex) : std::string();
+}
+
+std::vector<std::string> SymbolDatabase::shadowClauses() const
+{
+    std::vector<std::string> out;
+    for (size_t i = 0; i < m_attachedLibraryPaths.size(); ++i) out.push_back(shadowClause(i));
+    return out;
 }
 
 void SymbolDatabase::setLibraryIncludeDirs(const std::vector<std::string>& dirs)
@@ -165,7 +220,8 @@ std::vector<SymbolRow> SymbolDatabase::queryAcrossAttachedDbs(
     for (size_t i = 0; i < m_attachedLibraryPaths.size(); ++i) {
         std::string alias = "lib" + std::to_string(i);
         sql += " UNION ALL SELECT " + std::string(kCols) + " FROM " + alias + ".symbols s "
-               "JOIN " + alias + ".files f ON f.id = s.file_id WHERE " + cond;
+               "JOIN " + alias + ".files f ON f.id = s.file_id WHERE (" + cond + ")" +
+               shadowClause(i);
     }
 
     auto stmt = m_db.prepare(sql);
@@ -463,8 +519,8 @@ void SymbolDatabase::replaceSymbols(int64_t fileId,
     auto ins = m_db.prepare(
         "INSERT INTO symbols "
         "(file_id,kind,name,line,col,parent,detail,end_line,scope,access,end_col,is_static,"
-        "type_params,type_args,implements) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+        "type_params,type_args,implements,is_rand) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
     for (const auto& r : records) {
         ins.reset();
         ins.bind(1, fileId)
@@ -481,7 +537,8 @@ void SymbolDatabase::replaceSymbols(int64_t fileId,
            .bind(12, r.isStatic ? 1 : 0)
            .bind(13, r.typeParams)
            .bind(14, r.typeArgs)
-           .bind(15, r.implements);
+           .bind(15, r.implements)
+           .bind(16, r.isRand ? 1 : 0);
         ins.step();
     }
 
@@ -534,6 +591,46 @@ std::unordered_map<std::string, std::string> SymbolDatabase::memberAccess(
         while (stmt.step()) access.emplace(stmt.columnText(0), stmt.columnText(1));
     }
     return access;
+}
+
+namespace {
+std::string randKey(const std::string& path, int64_t line, int64_t col, const std::string& name)
+{
+    return path + '\n' + std::to_string(line) + ':' + std::to_string(col) + ':' + name;
+}
+} // namespace
+
+bool SymbolDatabase::isRandMember(const SymbolRow& row) const
+{
+    // Typing resolves many signals (plan.md §6.70 S4): the project's own row
+    // is one indexed lookup; a library's comes from a set loaded once.
+    {
+        auto stmt = m_db.prepare("SELECT s.is_rand FROM symbols s JOIN files f ON f.id = s.file_id "
+                                 "WHERE f.path = ? AND s.line = ? AND s.col = ? AND s.name = ? "
+                                 "LIMIT 1");
+        stmt.bind(1, row.filePath).bind(2, row.line).bind(3, row.col).bind(4, row.name);
+        if (stmt.step()) return stmt.columnInt(0) != 0;
+    }
+    const size_t n = m_attachedLibraryPaths.size();
+    if (m_libRandKeys.size() != n) {
+        m_libRandKeys.assign(n, {});
+        for (size_t i = 0; i < n; ++i) {
+            const std::string schema = "lib" + std::to_string(i);
+            auto chk = m_db.prepare("SELECT 1 FROM pragma_table_info('symbols', '" + schema +
+                                    "') WHERE name = 'is_rand'");
+            if (!chk.step()) continue; // built before schema v29
+            auto stmt = m_db.prepare("SELECT f.path, s.line, s.col, s.name FROM " + schema +
+                                     ".symbols s JOIN " + schema +
+                                     ".files f ON f.id = s.file_id WHERE s.is_rand <> 0");
+            while (stmt.step())
+                m_libRandKeys[i].insert(randKey(stmt.columnText(0), stmt.columnInt(1),
+                                                stmt.columnInt(2), stmt.columnText(3)));
+        }
+    }
+    const std::string key = randKey(row.filePath, row.line, row.col, row.name);
+    for (const auto& keys : m_libRandKeys)
+        if (keys.count(key)) return true;
+    return false;
 }
 
 std::unordered_set<std::string> SymbolDatabase::staticMembers(const std::string& scope) const
@@ -600,9 +697,11 @@ std::string lastSegment(const std::string& t)
 } // namespace
 
 // `name` empty: every Class row with a supertype.
+// `shadow[i]`: library arm i's §6.68 clause (SymbolDatabase::shadowClause).
 static std::vector<SymbolDatabase::ClassCandidate> classCandidates(
-    Database& db, size_t attached, const std::string& name)
+    Database& db, const std::vector<std::string>& shadow, const std::string& name)
 {
+    const size_t attached = shadow.size();
     std::vector<SymbolDatabase::ClassCandidate> out;
     for (size_t i = 0; i <= attached; ++i) {
         const std::string schema = i == 0 ? "main" : "lib" + std::to_string(i - 1);
@@ -621,7 +720,7 @@ static std::vector<SymbolDatabase::ClassCandidate> classCandidates(
             "SELECT s.id,s.kind,s.name,s.line,s.col,s.parent,s.detail,s.end_line,s.scope,f.path," +
             std::string(hasImplements ? "s.implements" : "''") + " FROM " + schema +
             ".symbols s JOIN " + schema + ".files f ON f.id = s.file_id "
-            "WHERE s.kind = 'Class' AND " + cond);
+            "WHERE s.kind = 'Class' AND " + cond + (i > 0 ? shadow[i - 1] : std::string()));
         if (!name.empty()) stmt.bind(1, name);
         while (stmt.step()) {
             SymbolDatabase::ClassCandidate c{rowFromStmt(stmt),
@@ -640,12 +739,12 @@ std::vector<SymbolDatabase::ClassCandidate> SymbolDatabase::classesNamingSuperty
     const std::string& name) const
 {
     if (name.empty()) return {};
-    return classCandidates(m_db, m_attachedLibraryPaths.size(), name);
+    return classCandidates(m_db, shadowClauses(), name);
 }
 
 std::vector<SymbolDatabase::ClassCandidate> SymbolDatabase::classesWithSupertypes() const
 {
-    return classCandidates(m_db, m_attachedLibraryPaths.size(), {});
+    return classCandidates(m_db, shadowClauses(), {});
 }
 
 std::vector<std::string> SymbolDatabase::supertypeNamesOf(const SymbolRow& row) const
@@ -1874,6 +1973,10 @@ std::vector<SymbolRow> SymbolDatabase::findSymbolsVisibleAt(
     std::vector<std::string> schemas = {""};
     for (size_t i = 0; i < m_attachedLibraryPaths.size(); ++i)
         schemas.push_back("lib" + std::to_string(i) + ".");
+    // A library arm skips the files a schema before it holds (§6.68).
+    auto shadow = [&](size_t schemaIndex) {
+        return schemaIndex == 0 ? std::string() : shadowClause(schemaIndex - 1);
+    };
 
     std::string sql =
         "SELECT s.id,s.kind,s.name,s.line,s.col,s.parent,s.detail,s.end_line,s.scope,f.path "
@@ -1899,23 +2002,25 @@ std::vector<SymbolRow> SymbolDatabase::findSymbolsVisibleAt(
     if (!wildcardPkgs.empty())
         part2Cond += " OR (s.scope IN (" + wildPh + ") AND NOT (f.path = ? AND s.scope IN (" +
                      localPh + ")))";
-    for (const auto& schema : schemas) {
+    for (size_t si = 0; si < schemas.size(); ++si) {
+        const std::string& schema = schemas[si];
         std::string cond = part2Cond;
         if (schema.empty() && !wildcardPkgs.empty() && !chainPkgs.empty())
             cond = "(" + cond + ") AND s.scope NOT IN (" + chainPkgPh + ")";
         sql += " UNION ALL "
                "SELECT s.id,s.kind,s.name,s.line,s.col,s.parent,s.detail,s.end_line,s.scope,f.path "
                "FROM " + schema + "symbols s JOIN " + schema + "files f ON f.id = s.file_id "
-               "WHERE (" + cond + ")" + nameCond;
+               "WHERE (" + cond + ")" + nameCond + shadow(si);
     }
 
     // Part 3: one UNION ALL per specific import, per schema, filtered by scope + name.
-    for (const auto& schema : schemas)
+    for (size_t si = 0; si < schemas.size(); ++si)
         for (size_t i = 0; i < specificImports.size(); ++i)
             sql += " UNION ALL "
                    "SELECT s.id,s.kind,s.name,s.line,s.col,s.parent,s.detail,s.end_line,s.scope,f.path "
-                   "FROM " + schema + "symbols s JOIN " + schema + "files f ON f.id = s.file_id "
-                   "WHERE s.scope = ? AND s.name = ?" + nameCond;
+                   "FROM " + schemas[si] + "symbols s JOIN " + schemas[si] +
+                   "files f ON f.id = s.file_id WHERE s.scope = ? AND s.name = ?" + nameCond +
+                   shadow(si);
 
     auto stmt = m_db.prepare(sql);
     int idx = 1;

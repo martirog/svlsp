@@ -4,7 +4,7 @@ namespace db {
 
 // Current schema version.  Increment and add a migration in Database::initSchema
 // whenever the schema changes.
-inline constexpr int SCHEMA_VERSION = 28;
+inline constexpr int SCHEMA_VERSION = 29;
 
 // DDL executed on a fresh (version-0) database — always reflects the latest schema.
 inline constexpr const char* SCHEMA_DDL = R"sql(
@@ -42,7 +42,8 @@ CREATE TABLE files (
 -- of a Class's `extends` (a named one written `.N(text)`). `implements`
 -- (schema v28, plan.md §6.52 S3), '\x1F'-joined: a Class row's `implements`
 -- interface classes, or an interface class's `extends` after the first
--- (the first is its detail), each as written without `#(...)`.
+-- (the first is its detail), each as written without `#(...)`. `is_rand`
+-- (schema v29, plan.md §6.70 S4) is 1 for a `rand`/`randc` class property.
 CREATE TABLE symbols (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
     file_id  INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
@@ -59,7 +60,8 @@ CREATE TABLE symbols (
     is_static INTEGER NOT NULL DEFAULT 0,
     type_params TEXT NOT NULL DEFAULT '',
     type_args   TEXT NOT NULL DEFAULT '',
-    implements  TEXT NOT NULL DEFAULT ''
+    implements  TEXT NOT NULL DEFAULT '',
+    is_rand     INTEGER NOT NULL DEFAULT 0
 );
 
 -- Exact-name lookup (workspace/definition queries).
@@ -452,6 +454,14 @@ UPDATE schema_version SET version = 27;
 // SQL applied when migrating an existing v27 database to v28: a class's
 // `implements` list (plan.md §6.52 S3). Existing rows read '' until their
 // file is recompiled (a new svlsp build resets every file anyway).
+// SQL applied when migrating an existing v28 database to v29: whether a
+// class property is `rand`/`randc` (plan.md §6.70 S4). Existing rows read 0
+// until their file is recompiled (a new svlsp build resets every file).
+inline constexpr const char* MIGRATION_V28_TO_V29 = R"sql(
+ALTER TABLE symbols ADD COLUMN is_rand INTEGER NOT NULL DEFAULT 0;
+UPDATE schema_version SET version = 29;
+)sql";
+
 inline constexpr const char* MIGRATION_V27_TO_V28 = R"sql(
 ALTER TABLE symbols ADD COLUMN implements TEXT NOT NULL DEFAULT '';
 UPDATE schema_version SET version = 28;

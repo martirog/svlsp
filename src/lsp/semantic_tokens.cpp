@@ -104,21 +104,9 @@ lsp::SemanticTokens SemanticTokensProvider::getTokens(const std::string& path,
     for (const auto& r : rows)
         if (r.kind == "Class") classScope[r.scope.empty() ? r.name : r.scope + "::" + r.name] = true;
     auto inClass = [&](const std::string& scope) { return classScope.count(scope) > 0; };
-    // `typedef enum {...} t;`: its literals come between the previous
-    // declaration of its scope and its name.
-    auto isEnumTypedef = [&](const SymbolRow& td) {
-        if (!td.detail.empty()) return false;
-        const auto at = std::make_pair(td.line, td.col);
-        std::pair<int, int> prev{0, 0};
-        for (const auto& r : rows)
-            if (r.scope == td.scope && r.kind != "EnumLiteral" && std::make_pair(r.line, r.col) < at)
-                prev = std::max(prev, std::make_pair(r.line, r.col));
-        for (const auto& r : rows)
-            if (r.scope == td.scope && r.kind == "EnumLiteral" &&
-                std::make_pair(r.line, r.col) > prev && std::make_pair(r.line, r.col) < at)
-                return true;
-        return false;
-    };
+    // `typedef enum {...} t;` is tagged "$enum" (plan.md §6.70 S2); an
+    // array of enums ("$fixed_array:$enum") is an array, not an enum.
+    auto isEnumTypedef = [&](const SymbolRow& td) { return td.detail == CONTAINER_ENUM; };
     for (const auto& row : rows) {
         if (row.line < static_cast<int>(startLine) + 1 || row.line > static_cast<int>(endLine)) continue;
         const size_t l = static_cast<size_t>(row.line - 1);

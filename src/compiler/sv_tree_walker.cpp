@@ -302,7 +302,38 @@ static std::string builtinBareTypeTag(SvParser::Data_typeContext* dt)
     const std::string text = dt->getText();
     if (text == "string") return CONTAINER_STRING;
     if (text == "event")  return CONTAINER_EVENT;
+    // An enum's methods (plan.md §6.70 S2): `enum {A, B} e;`, and through a
+    // typedef, whose detail this is too.
+    if (dt->getStart() && dt->getStart()->getText() == "enum") return CONTAINER_ENUM;
     return "";
+}
+
+// A declarator's layered detail (plan.md §6.15): its container-dimension
+// tags, outermost first, then the element's tag or type name.
+static std::string layeredDetail(std::vector<std::string> layers, const std::string& element)
+{
+    if (!element.empty()) layers.push_back(element);
+    std::string detail;
+    for (size_t i = 0; i < layers.size(); ++i) {
+        if (i) detail += ':';
+        detail += layers[i];
+    }
+    return detail;
+}
+
+// The container-dimension tags of a typedef's own unpacked dimensions
+// (`typedef int q_t[$];`, plan.md §6.70 S1).
+static std::vector<std::string> containerDimensionTags(
+    const std::vector<SvParser::Variable_dimensionContext*>& dims)
+{
+    std::vector<std::string> tags;
+    for (auto* dim : dims) {
+        if (dim->queue_dimension())            tags.push_back(CONTAINER_QUEUE);
+        else if (dim->associative_dimension()) tags.push_back(CONTAINER_ASSOC);
+        else if (dim->unsized_dimension())     tags.push_back(CONTAINER_DYNAMIC_ARRAY);
+        else if (dim->unpacked_dimension())    tags.push_back(CONTAINER_FIXED_ARRAY);
+    }
+    return tags;
 }
 
 // Ordered list of container-dimension tags for a queue/associative-array/
@@ -320,12 +351,7 @@ static std::vector<std::string> containerDimensionTags(SvParser::Variable_decl_a
 {
     std::vector<std::string> tags;
     if (vda->unsized_dimension()) tags.push_back(CONTAINER_DYNAMIC_ARRAY); // `v[] = new[n]`
-    for (auto* dim : vda->variable_dimension()) {
-        if (dim->queue_dimension())            tags.push_back(CONTAINER_QUEUE);
-        else if (dim->associative_dimension()) tags.push_back(CONTAINER_ASSOC);
-        else if (dim->unsized_dimension())     tags.push_back(CONTAINER_DYNAMIC_ARRAY);
-        else if (dim->unpacked_dimension())    tags.push_back(CONTAINER_FIXED_ARRAY);
-    }
+    for (auto& t : containerDimensionTags(vda->variable_dimension())) tags.push_back(std::move(t));
     return tags;
 }
 
@@ -894,6 +920,47 @@ public:
         setTypeArgs(before, port.typeArgs);
     }
 
+    // Non-ANSI subroutine arguments, `function void f; input string name;
+    // input int a, b = 2; ...` (plan.md §6.68): Port rows, as
+    // enterTf_port_item records the ANSI ones, in the subroutine's scope.
+    void enterTf_port_declaration(SvParser::Tf_port_declarationContext* ctx) override {
+        auto* ids = ctx->list_of_tf_variable_identifiers();
+        if (!ids) return;
+        const std::string dir = ctx->tf_port_direction() ? m_tokens->getText(ctx->tf_port_direction())
+                                                         : "input";
+        auto* dtoi = ctx->data_type_or_implicit();
+        std::string type = dtoi ? m_tokens->getText(dtoi) : "";
+        if (type.empty()) type = "logic";
+        if (dtoi) recordTypeRef(dtoi->data_type());
+        const std::string prefix = dir == "input" ? type : dir + " " + type;
+        const std::string typeArgs = dtoi ? dataTypeArgs(dtoi->data_type()) : "";
+        // The identifiers, each with the dimensions and default after it.
+        antlr4::tree::TerminalNode* name = nullptr;
+        antlr4::ParserRuleContext* at = nullptr;
+        std::string suffix;
+        auto flush = [&] {
+            if (!name) return;
+            std::string detail = prefix;
+            if (!suffix.empty()) detail += PARAM_DEFAULT_VALUE_SEP + suffix;
+            const size_t before = m_records.size();
+            pushId(ParseRecordKind::Port, name, at, currentScope(), detail);
+            setTypeArgs(before, typeArgs);
+        };
+        for (auto* child : ids->children) {
+            if (auto* pid = dynamic_cast<SvParser::Port_identifierContext*>(child)) {
+                flush();
+                name = pid->IDENTIFIER();
+                at = ctx;
+                suffix.clear();
+            } else if (auto* dim = dynamic_cast<SvParser::Variable_dimensionContext*>(child)) {
+                suffix += m_tokens->getText(dim);
+            } else if (auto* expr = dynamic_cast<SvParser::ExpressionContext*>(child)) {
+                suffix += " = " + m_tokens->getText(expr);
+            }
+        }
+        flush();
+    }
+
     // ---- Ports (ANSI style) ----
 
     void enterAnsi_port_declaration(
@@ -1054,9 +1121,15 @@ public:
         if (ctx->data_type()) { // typedef <data_type> name;
             recordTypeRef(ctx->data_type());
             if (!ids.empty()) {
+                // `typedef int q_t[$];` is a queue, `typedef string s_t;` a
+                // string, `typedef enum {...} e_t;` an enum: tagged as a
+                // variable of that type is (plan.md §6.70 S1, S2).
+                const std::string bareTag = builtinBareTypeTag(ctx->data_type());
                 const size_t before = m_records.size();
                 pushId(ParseRecordKind::Typedef, ids[0]->IDENTIFIER(), ctx, currentScope(),
-                       dataTypeName(ctx->data_type()));
+                       layeredDetail(containerDimensionTags(ctx->variable_dimension()),
+                                     !bareTag.empty() ? bareTag
+                                                      : dataTypeName(ctx->data_type())));
                 setTypeArgs(before, dataTypeArgs(ctx->data_type()));
             }
         } else if (ctx->interface_instance_identifier()) { // typedef intf.T name;
@@ -1097,13 +1170,29 @@ public:
         const std::string chain = currentScopeChain();
         const std::string scope = chain.empty() ? *owner : chain + "::" + *owner;
         if (auto* dtv = ctx->data_type_or_void()) recordTypeRef(dtv->data_type());
-        const std::string typeName =
-            ctx->data_type_or_void() ? dataTypeName(ctx->data_type_or_void()->data_type()) : "";
+        auto* memberType = ctx->data_type_or_void() ? ctx->data_type_or_void()->data_type() : nullptr;
+        const std::string bareTag = builtinBareTypeTag(memberType);
+        const std::string typeName = !bareTag.empty() ? bareTag : dataTypeName(memberType);
         auto* list = ctx->list_of_variable_decl_assignments();
         if (!list) return;
+        // A member's container dimensions and built-in tag, as a
+        // variable's (plan.md §6.70 S3): `int q[$];` in a struct is a queue.
         for (auto* vda : list->variable_decl_assignment())
             if (auto* id = declaredVariable(vda))
-                pushIdInScope(ParseRecordKind::Member, id, ctx, scope, currentScope(), typeName);
+                pushIdInScope(ParseRecordKind::Member, id, ctx, scope, currentScope(),
+                              layeredDetail(containerDimensionTags(vda), typeName));
+    }
+
+    // A class's constraint blocks and prototypes (plan.md §6.70 S4):
+    // `obj.c.constraint_mode(0)` names one. An extern constraint's
+    // out-of-class body isn't a second row: its prototype is the one.
+    void enterConstraint_declaration(SvParser::Constraint_declarationContext* ctx) override {
+        if (auto* id = ctx->constraint_identifier(); id && id->IDENTIFIER())
+            pushId(ParseRecordKind::Constraint, id->IDENTIFIER(), ctx, currentScope());
+    }
+    void enterConstraint_prototype(SvParser::Constraint_prototypeContext* ctx) override {
+        if (auto* id = ctx->constraint_identifier(); id && id->IDENTIFIER())
+            pushId(ParseRecordKind::Constraint, id->IDENTIFIER(), ctx, currentScope());
     }
 
     void enterCovergroup_declaration(SvParser::Covergroup_declarationContext* ctx) override {
@@ -1713,6 +1802,7 @@ private:
     std::string               m_itemAccess;      // current class item's access ("" outside one)
     std::string               m_itemAccessScope; // the class scope chain it applies in
     bool                      m_itemStatic = false; // current class item is `static`
+    bool                      m_itemRand = false;   // current class item is `rand`/`randc`
 
     // One tf_port_item's name, direction and type after LRM 13.3's
     // inheritance rules. A default-constructed TfPort stands for "no
@@ -1942,11 +2032,14 @@ private:
     void beginClassItem(antlr4::ParserRuleContext* ctx) {
         m_itemAccess.clear();
         m_itemStatic = false;
+        m_itemRand = false;
         m_itemAccessScope = currentScopeChain();
         for (auto* child : ctx->children) {
             auto* q = dynamic_cast<SvParser::Class_item_qualifierContext*>(child);
-            if (auto* pq = dynamic_cast<SvParser::Property_qualifierContext*>(child))
+            if (auto* pq = dynamic_cast<SvParser::Property_qualifierContext*>(child)) {
+                if (pq->random_qualifier()) m_itemRand = true;
                 q = pq->class_item_qualifier();
+            }
             else if (auto* mq = dynamic_cast<SvParser::Method_qualifierContext*>(child))
                 q = mq->class_item_qualifier();
             if (!q) continue;
@@ -1963,6 +2056,7 @@ private:
     void endClassItem() {
         m_itemAccess.clear();
         m_itemStatic = false;
+        m_itemRand = false;
     }
 
     // A block is a scope if `isScope`, or if it is named (`label`) unless
@@ -2038,6 +2132,7 @@ private:
                              ctx && m_collectDocs ? docFor(ctx) : std::string{},
                              inItem ? m_itemAccess : std::string{}});
         m_records.back().isStatic = inItem && m_itemStatic;
+        m_records.back().isRand   = inItem && m_itemRand;
     }
 
     // ---- Doc comments (plan.md §6.31) ----

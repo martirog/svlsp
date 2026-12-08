@@ -3612,15 +3612,19 @@ net_lvalue :
     | assignment_pattern_expression_type? assignment_pattern_net_lvalue
 ;
 
+// A static member written through its class (`pkg::C::s = 1`, IEEE
+// 1800-2017 8.23) is a target too, though A.8.5 lists only package_scope:
+// as in primary (plan.md §6.42), a package-scoped name is class_scope's,
+// so `p::x` has one alternative (plan.md §6.67).
 variable_lvalue :
-      (implicit_class_handle '.' | package_scope)? hierarchical_variable_identifier select
+      (implicit_class_handle '.' | class_scope | '$unit' '::')? hierarchical_variable_identifier select
     | '{' variable_lvalue (',' variable_lvalue)* '}'
     | assignment_pattern_expression_type? assignment_pattern_variable_lvalue
     | streaming_concatenation
 ;
 
 nonrange_variable_lvalue :
-      (implicit_class_handle '.' | package_scope)? hierarchical_variable_identifier nonrange_select
+      (implicit_class_handle '.' | class_scope | '$unit' '::')? hierarchical_variable_identifier nonrange_select
 ;
 
 

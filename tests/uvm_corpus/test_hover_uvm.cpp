@@ -114,9 +114,11 @@ TEST_CASE("doc comments: count recorded across the UVM corpus",
     // parameter ports written without the `parameter` keyword. 18737 ->
     // 18736 (plan.md §6.35 P4, conditionals in `define bodies): the phantom
     // `UVM_LEGACY_FIELD_MACRO_SEMANTICS behavior` Signal that both branches
-    // of m_warn_if_no_positive_ops left behind is gone.
-    CHECK(symbols == 18736);
-    CHECK(documented == 965);
+    // of m_warn_if_no_positive_ops left behind is gone. 18736 -> 18745 and
+    // 965 -> 969 (plan.md §6.70 S4): +9 Constraint rows, 4 with a doc
+    // comment.
+    CHECK(symbols == 18745);
+    CHECK(documented == 969);
 }
 
 TEST_CASE("hover: a long UVM method signature is laid out one argument per line",

@@ -105,6 +105,9 @@ public:
     // Row id of the last successful INSERT on this connection.
     int64_t lastInsertRowId() const;
 
+    // Rows changed by this connection since it opened (sqlite3_total_changes).
+    int64_t totalChanges() const;
+
 private:
     sqlite3* m_db{nullptr};
     std::string m_path;
