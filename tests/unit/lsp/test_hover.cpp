@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include "lsp/hover.h"
+#include "lsp/definition.h"
 #include "db/database.h"
 #include "db/symbol_database.h"
 #include "compiler/parse_record.h"
@@ -334,14 +335,18 @@ TEST_CASE("HoverProvider: vip.set_config_int shows the VIP's own full signature,
 {
     // plan.md §6.68: UVM's uvm_component::set_config_int and a VIP's
     // set_config_int both start with a string and differ after it. Called
-    // through a VIP handle, hover must show the VIP's, with every argument.
-    // The VIP comes from a library DB *and* is compiled into the project
-    // (open in the editor, or listed in both): each port row is there
-    // twice, and the port list stopped at the first repeat -- one argument.
+    // through a VIP handle, hover, signature help and definition must use
+    // the VIP's, with every argument; through a uvm_component handle,
+    // UVM's. The VIP comes from a library DB, and in some sections is also
+    // compiled into the project (open in the editor, or listed in both):
+    // each port row was then there twice, and the port list stopped at the
+    // first repeat -- one argument. UVM is compiled into the project, or
+    // (as usual) a library DB of its own attached before the VIP's.
     namespace fs = std::filesystem;
     const std::string root = (fs::temp_directory_path() / "svlsp_test_hover_scfg").string();
     fs::remove_all(root);
     fs::create_directories(root + "/vip");
+    fs::create_directories(root + "/uvm");
     const std::string uvm =
         "package uvm_pkg;\n"
         "  typedef logic signed [4095:0] uvm_bitstream_t;\n"
@@ -364,13 +369,15 @@ TEST_CASE("HoverProvider: vip.set_config_int shows the VIP's own full signature,
         "    endfunction\n"
         "  endclass\n"
         "endpackage\n";
-    std::ofstream(root + "/vip/vip_pkg.sv") << vipSrc;
+    const std::string uvmLibPath = root + "/uvm/uvm_pkg.sv";
+    const std::string vipPath    = root + "/vip/vip_pkg.sv";
+    std::ofstream(uvmLibPath) << uvm;
+    std::ofstream(root + "/uvm/uvm.f") << "uvm_pkg.sv\n";
+    std::ofstream(vipPath) << vipSrc;
     std::ofstream(root + "/vip/vip.f") << "vip_pkg.sv\n";
+    REQUIRE(LibraryDbBuilder::build(root + "/uvm/uvm.f", root + "/uvm/uvm.db").ok);
     REQUIRE(LibraryDbBuilder::build(root + "/vip/vip.f", root + "/vip/vip.db").ok);
 
-    Fixture f;
-    f.sdb.attachLibraryDbs({root + "/vip/vip.db"});
-    CompilationController ctrl{f.sdb};
     const std::string tb =
         "module tb;\n"
         "  import uvm_pkg::*;\n"
@@ -381,8 +388,25 @@ TEST_CASE("HoverProvider: vip.set_config_int shows the VIP's own full signature,
         "    comp.set_config_int(\"*\", \"x\", 1);\n" // line 6, name at col 9
         "  end\n"
         "endmodule\n";
-    ctrl.compile("/uvm_pkg.sv", uvm);
-    ctrl.compile("/tb.sv", tb);
+
+    Fixture f;
+    CompilationController ctrl{f.sdb};
+    // Where UVM's declarations are: the project's /uvm_pkg.sv, or the
+    // UVM library DB's file.
+    std::string uvmPath;
+    auto setUp = [&](bool uvmInLibrary, bool vipInProject) {
+        if (uvmInLibrary) {
+            f.sdb.attachLibraryDbs({root + "/uvm/uvm.db", root + "/vip/vip.db"});
+            uvmPath = uvmLibPath;
+        } else {
+            f.sdb.attachLibraryDbs({root + "/vip/vip.db"});
+            ctrl.compile("/uvm_pkg.sv", uvm);
+            uvmPath = "/uvm_pkg.sv";
+        }
+        if (vipInProject) ctrl.compile(vipPath, vipSrc);
+        ctrl.compile("/tb.sv", tb);
+    };
+
     auto hoverText = [&](unsigned line, unsigned col) {
         auto result = HoverProvider::getHover(makeParams("/tb.sv", line, col), f.sdb, tb);
         REQUIRE_FALSE(result.isNull());
@@ -392,7 +416,7 @@ TEST_CASE("HoverProvider: vip.set_config_int shows the VIP's own full signature,
         "void set_config_int(string field_name, int unsigned value, bit verbose = 0)";
     const std::string uvmSig =
         "void set_config_int(string inst_name, string field_name, uvm_bitstream_t value)";
-    auto checkBoth = [&] {
+    auto checkHover = [&] {
         const std::string v = hoverText(5, 8);
         INFO(v);
         CHECK(v.find(vipSig) != std::string::npos);
@@ -402,33 +426,87 @@ TEST_CASE("HoverProvider: vip.set_config_int shows the VIP's own full signature,
         INFO(u);
         CHECK(u.find(uvmSig) != std::string::npos);
         CHECK(u.find("uvm_pkg::uvm_component") != std::string::npos);
+        CHECK(u.find("verbose") == std::string::npos);
     };
-    auto checkSignatureHelp = [&] {
-        // Inside `vip.set_config_int(` -- signature help reads the same ports.
+    // Signature help inside the call's parentheses: three parameters, the
+    // right function's.
+    auto signatureAt = [&](unsigned line, unsigned col) {
         lsp::SignatureHelpParams p;
         p.textDocument.uri   = lsp::DocumentUri::fromPath("/tb.sv");
-        p.position.line      = 5;
-        p.position.character = 23;
+        p.position.line      = line;
+        p.position.character = col;
         auto help = SignatureHelpProvider::getSignatureHelp(p, f.sdb, tb);
         REQUIRE_FALSE(help.isNull());
         REQUIRE(help->signatures.size() == 1);
         REQUIRE(help->signatures[0].parameters.has_value());
         CHECK(help->signatures[0].parameters->size() == 3);
+        return help->signatures[0].label;
     };
-    SECTION("the VIP only in its library DB")
-    {
-        checkBoth();
+    auto checkSignatureHelp = [&] {
+        const std::string v = signatureAt(5, 23); // vip.set_config_int(|
+        INFO(v);
+        CHECK(v.find("verbose") != std::string::npos);
+        CHECK(v.find("uvm_bitstream_t") == std::string::npos);
+        const std::string u = signatureAt(6, 24); // comp.set_config_int(|
+        INFO(u);
+        CHECK(u.find("uvm_bitstream_t") != std::string::npos);
+        CHECK(u.find("verbose") == std::string::npos);
+    };
+    // Go-to-definition: the VIP's method in vip_pkg.sv; UVM's extern
+    // prototype in the class, as for any extern method (§6.30 step D).
+    auto definitionAt = [&](unsigned line, unsigned col) {
+        lsp::DefinitionParams p;
+        p.textDocument.uri   = lsp::DocumentUri::fromPath("/tb.sv");
+        p.position.line      = line;
+        p.position.character = col;
+        auto result = DefinitionProvider::getDefinition(p, f.sdb, tb);
+        REQUIRE_FALSE(result.isNull());
+        return std::get<lsp::Location>(result.get<lsp::Definition>());
+    };
+    auto checkDefinition = [&] {
+        const auto v = definitionAt(5, 8);
+        CHECK(std::string(v.uri.path()) == vipPath);
+        CHECK(v.range.start.line == 2);
+        CHECK(v.range.start.character == 18);
+        const auto u = definitionAt(6, 9);
+        CHECK(std::string(u.uri.path()) == uvmPath);
+        CHECK(u.range.start.line == 4);
+        CHECK(u.range.start.character == 33);
+    };
+    auto checkAll = [&] {
+        checkHover();
         checkSignatureHelp();
-    }
-    SECTION("the VIP in its library DB and opened in the project")
-    {
-        ctrl.compile(root + "/vip/vip_pkg.sv", vipSrc);
-        checkBoth();
-        checkSignatureHelp();
-        // The project's copy wins; the library's is not a second row.
+        checkDefinition();
+    };
+    // With the VIP compiled into the project too: the project's copy wins,
+    // and the library's is not a second row.
+    auto checkOneVipRow = [&] {
         const auto rows = f.sdb.findSymbolsInScope("vip_pkg::vip_env_cfg", "set_config_int");
         REQUIRE(rows.size() == 1);
-        CHECK(rows[0].filePath == root + "/vip/vip_pkg.sv");
+        CHECK(rows[0].filePath == vipPath);
+    };
+
+    SECTION("UVM in the project, the VIP only in its library DB")
+    {
+        setUp(false, false);
+        checkAll();
+    }
+    SECTION("UVM in the project, the VIP in its library DB and opened in the project")
+    {
+        setUp(false, true);
+        checkAll();
+        checkOneVipRow();
+    }
+    SECTION("UVM and the VIP each in a library DB")
+    {
+        setUp(true, false);
+        checkAll();
+    }
+    SECTION("UVM and the VIP each in a library DB, the VIP opened in the project")
+    {
+        setUp(true, true);
+        checkAll();
+        checkOneVipRow();
     }
 }
 
