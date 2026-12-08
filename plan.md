@@ -12701,7 +12701,26 @@ its includer's buffer.
 
 ### 6.67 Class-Scoped Static Variables as Assignment Targets
 
-**Status:** planned 2026-12-07. Test written, failing (`[!mayfail]`).
+**Status:** done 2026-12-07. S1: `variable_lvalue` and
+`nonrange_variable_lvalue` take `class_scope | '$unit' '::'` in place of
+`package_scope`. S2 needed no walker change: definition already resolved
+the qualified name once it parsed. Tests: the parser case (LL and SLL),
+`Definition: a class-scoped static variable as an assignment target`
+(`test_definition_scoped.cpp`: `=`, `<=`, `+=` on a select, through an
+import; the file compiles clean).
+
+**Batch verification (§6.67-§6.70, 2026-12-08).** Unit 1488 cases
+(debug and release), UVM corpus 4445 / 38 (the symbol count pinned in
+`test_hover_uvm.cpp` 18736 -> 18745, documented 965 -> 969: the 9
+Constraint rows), Emacs **421/421**, `make test-integration-uvm` 15/15
+(release, v29 DB). UVM `--build-db` at v29: 4.2 s / 327 MB, 0
+diagnostics, symbols as at v28 plus 9 Constraint rows, 29 `is_rand`;
+swapped in as the corpus `uvm.db` (previous `uvm.db.v28.bak`). `make
+perf-check`: small clean; uvm flags only "edit -> diagnostics" (server
+21.4 ms against the stale 15.2 ms baseline the §6.51-§6.66 batch
+already measured at 21.6-22.1 ms); the library shadowing costs nothing
+measurable (references on get_full_name 297.7 ms against 284.9 ms,
+"ok").
 
 **What a user sees.** `pkg_a::b::c = 1'b1;` (a static variable of class
 `b` in package `pkg_a`) is a syntax error: `mismatched input '1'b1'
@@ -12740,8 +12759,15 @@ new LL ambiguity in `variable_lvalue`.
 
 ### 6.68 Duplicate Port Rows Cut a Signature Short
 
-**Status:** planned 2026-12-07, D1 (b) chosen. Test written, failing
-(`[!mayfail]`).
+**Status:** done 2026-12-07, D1 (b). `unlessShadowed` in
+`symbol_database.cpp`: a library arm of `queryAcrossAttachedDbs`,
+`findSymbolsVisibleAt` (wildcard and specific-import parts) and the
+supertype scan drops a row whose file the main DB, or an earlier library
+DB, holds symbols for (a main file row kept only for diagnostics doesn't
+count). The "also found" non-ANSI arguments: `enterTf_port_declaration`
+records them as Port rows. Tests: the hover case, now with signature
+help and one row from `findSymbolsInScope`; `a function with non-ANSI
+argument declarations shows them all` (hover and signature help).
 
 **What a user sees.** A VIP class's `set_config_int(string field_name,
 int unsigned value, bit verbose = 0)`, called as `vip.set_config_int(`.
@@ -12788,11 +12814,31 @@ compiled into the project (fails). Add the same for signature help.
 **Performance.** (a) none; (b) one more condition per attached schema
 in each cross-DB query.
 
+*Measured (2026-12-08, A/B against d0a5597 on the uvm scenario,
+interleaved runs).* As first written, the clause cost every library row
+an index lookup: requests reading the UVM DB got 20-27% slower
+(references / incoming calls on `get_full_name` 237 -> 299 / 251 -> 317
+ms, over perf-check's threshold). `shadowClause` now adds it only for a
+library that does share a file with the main DB or an earlier library,
+cached per library and keyed on the connection's change count (a commit
+by another connection clears it through `clearCaches`). The same A/B
+found §6.70 S4's `isRandMember` querying every schema (plus a
+`pragma_table_info`) for each empty-detail signal resolved, 1269 of
+UVM's 4718: a library's rand members are now a set loaded once per
+attach. Result: every request within noise of d0a5597 except references
+/ incoming calls on `get_full_name`, ~+7 ms of ~240 (3%, under
+perf-check's 25% and 5 ms); switching off each new fallback (§6.70
+typedef chain, re-export lookups, shadowing, rand) didn't move it, and
+without a profiler on this machine it is not pinned down.
+
 ---
 
 ### 6.69 `--build-db --log-files` Logs Nothing
 
-**Status:** planned 2026-12-07. Test written, failing (`[!mayfail]`).
+**Status:** done 2026-12-07. `ProgressCounterBuf` takes the log as a
+tee: every line goes to it as well as to the counter; `buildDb()` and
+`lintProject()` pass `--log-files`'s stream. `docs/usage.md` says so.
+Test: the real binary, `--build-db` and `--lint`.
 
 **What a user sees.** `svlsp --build-db lib.f --output lib.db
 --log-files parsed.log` creates `parsed.log` but writes nothing to it.
@@ -12819,8 +12865,23 @@ for `--lint`.
 
 ### 6.70 Built-In Method Completion: Real Declarations
 
-**Status:** planned 2026-12-07. Tests written: one passing (the forms
-that work), five failing (`[!mayfail]`), one per step.
+**Status:** S1-S5 done 2026-12-07; S6 waits on a `--log-requests` log
+(D1). S1: a typedef's detail is a variable's layered tag (`typedef int
+q_t[$];` is `$queue`); `Resolver::builtinThroughType` follows a type
+name through typedefs (and a typedef's index layers, `q_t q; q[0].`).
+S2: `$enum` for an enum data type, typedef'd or inline (semantic tokens
+now read it for an enum typedef); `ENUM_METHODS`. S3: a struct member's
+detail is layered as a variable's. S4: schema **v29** `symbols.is_rand`
+(`rand`/`randc`, carried in the worker's flag byte with `isStatic`); a
+`Constraint` row kind for a class's constraint and prototype (not an
+extern body); `$rand_var` / `$constraint` (resolver-only tags) select
+`rand_mode` / `constraint_mode`; constraint names are left out of
+completion inside a constraint. S5: a Covergroup row is its embedded
+instance (`cg.`), a variable of a covergroup type too
+(`$covergroup`); `COVERGROUP_METHODS`. Tests: the six completion cases
+(the gap ones now with a typedef of a typedef, a typedef'd queue of a
+class indexed, an inline enum, `cgi.`, `this.cg.`), a listener case for
+the tags, `is_rand` and Constraint rows, the v29 migration.
 
 **What a user sees.** Built-in completion after `.` sometimes gives
 nothing, and sometimes starts working only after a while.

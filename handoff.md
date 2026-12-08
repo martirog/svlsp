@@ -1,6 +1,6 @@
 # svlsp — Handoff Document
 
-**Last updated:** 2026-12-07 (§6.51-§6.66 done: every LSP request in plan.md's "LSP Coverage Review"; 2026-12-05: §6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
+**Last updated:** 2026-12-08 (§6.67-§6.70 done: re-exports, class-scoped lvalues, library/project duplicate rows, `--build-db --log-files`, built-in completion; 2026-12-07: §6.51-§6.66 done: every LSP request in plan.md's "LSP Coverage Review"; 2026-12-05: §6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
 
 This file covers only **current state, what's next, and what you need to know
 to work in the repo**. The full design and implementation history of every
@@ -10,6 +10,27 @@ write-up) — read the relevant section there rather than looking for it here.
 ---
 
 ## Current state
+
+**§6.67-§6.70 are done** (2026-12-07/08; plan.md has each write-up and
+the batch numbers under §6.67), plus the re-export fix before them
+(bff2c4a: `import PB::a_t` / `PB::a_t` of a name PB re-exports).
+§6.67: `pkg::C::s = ...` parses (`variable_lvalue` takes `class_scope`).
+§6.68: a library DB's copy of a file the project DB holds symbols for
+is ignored (`unlessShadowed`, via `shadowClause`); non-ANSI subroutine arguments are Port
+rows. §6.69: `--build-db`/`--lint` honour `--log-files`. §6.70: built-in
+completion through typedefs, enum methods (`$enum`), struct members,
+`rand_mode`/`constraint_mode` (schema **v29** `symbols.is_rand`, a
+`Constraint` row kind), covergroups. **Open: §6.70 S6** (a declaration
+not compiled yet isn't seen by completion until the next compile): wants
+a `--log-requests` log from a session where it happened before choosing
+D1. Corpus `uvm.db` is v29 (previous `uvm.db.v28.bak`). Perf A/B
+against d0a5597 (interleaved): the first §6.68 cut cost library-reading
+requests 20-27%; `shadowClause` (the clause only for a library that
+shares a file, cached) and a per-attach set for library rand members
+bring all within noise but references / incoming calls (~+7 ms of ~240,
+3%; plan.md §6.68 "Measured"). Unit 1488 (debug, release), corpus 4445 /
+38 (`build/release/corpus_2026-12-08.log`). `make perf-check` still
+wants `make perf-baseline SCENARIO=uvm` (stale "edit -> diagnostics").
 
 **§6.51-§6.66 are done** (2026-12-06/07, a `feat(lsp)` and a
 `docs(plan,handoff)` commit each; plan.md "LSP Coverage Review", each
@@ -1314,7 +1335,7 @@ uses `SymbolDatabase::pickSameFilePreferred` (the simpler half of
 ### Database (`src/db/`, schema v25)
 
 Tables: `files` (identity since v17: `content_hash` SHA-256, `size`, `mtime_ns`, `stat_ns`, `inputs_fp`), `include_directives`, `symbols (kind, name, line, col, parent, detail, end_line,
-scope, access, end_col, is_static (v24), type_params, type_args (v25, §6.44))`, `diagnostics (… source, subject)`, `symbol_docs`, `imports (pkg_name, item, is_export, scope)`,
+scope, access, end_col, is_static (v24), type_params, type_args (v25, §6.44), implements (v28), is_rand (v29, §6.70))`, `diagnostics (… source, subject)`, `symbol_docs`, `imports (pkg_name, item, is_export, scope)`,
 `instantiations`, `library_include_dirs`, `library_build_info`,
 `file_includes`, `macros`, `macro_reads` (v23, §6.43); the external read-only `v_*` views (v22, docs/db-schema.md). Migrations run automatically in `database.cpp`.
 
@@ -1344,7 +1365,9 @@ instantiation queries) remain main-schema-only.
   DB lookup only; only module instantiations are resolved on demand
   (`LibraryResolver`, `-v`/`-y`).
 - Plain imports are never followed transitively; `export pkg::*`/`pkg::item`
-  are. `export *::*;` is not implemented.
+  are, for wildcard and specific imports and for `pkg::name`
+  (`reexportedMembers`). `export *::*;` is not followed (no simulator in
+  use supports it).
 - Every UVM class is scoped `uvm_pkg`, so it's invisible cross-file without an
   explicit `import uvm_pkg::*`.
 
