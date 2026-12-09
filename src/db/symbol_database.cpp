@@ -1079,14 +1079,23 @@ void SymbolDatabase::replaceInstantiations(int64_t fileId,
     m_db.execute("RELEASE sdb");
 }
 
+std::string SymbolDatabase::designUnitDeclaredSql(const std::string& nameExpr) const
+{
+    auto in = [&](const std::string& schema, const std::string& shadow) {
+        return "EXISTS (SELECT 1 FROM " + schema + ".symbols s JOIN " + schema +
+               ".files f ON f.id = s.file_id WHERE s.name = " + nameExpr +
+               " AND s.kind IN ('Module','Interface','Program')" + shadow + ")";
+    };
+    std::string sql = in("main", "");
+    for (size_t i = 0; i < m_attachedLibraryPaths.size(); ++i)
+        sql += " OR " + in("lib" + std::to_string(i), shadowClause(i));
+    return sql;
+}
+
 std::vector<std::string> SymbolDatabase::unresolvedInstantiatedTypeNames() const
 {
-    auto stmt = m_db.prepare(
-        "SELECT DISTINCT i.type_name FROM instantiations i "
-        "WHERE NOT EXISTS ("
-        "  SELECT 1 FROM symbols s "
-        "  WHERE s.name = i.type_name AND s.kind IN ('Module','Interface','Program')"
-        ")");
+    auto stmt = m_db.prepare("SELECT DISTINCT i.type_name FROM instantiations i WHERE NOT (" +
+                             designUnitDeclaredSql("i.type_name") + ")");
     std::vector<std::string> names;
     while (stmt.step()) names.push_back(stmt.columnText(0));
     return names;
@@ -1203,8 +1212,7 @@ std::vector<ParseError> SymbolDatabase::refreshLibraryDiagnostics(int64_t fileId
     del.step();
 
     std::vector<ParseError> kept;
-    auto declared = m_db.prepare(
-        "SELECT 1 FROM symbols WHERE name = ? AND kind IN ('Module','Interface','Program') LIMIT 1");
+    auto declared = m_db.prepare("SELECT 1 WHERE " + designUnitDeclaredSql("?1"));
     auto lines = m_db.prepare("SELECT line, conditional FROM instantiations "
                               "WHERE file_id = ? AND type_name = ? ORDER BY line");
     auto ins = m_db.prepare(

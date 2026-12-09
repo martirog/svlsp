@@ -3,6 +3,7 @@
 #include "db/symbol_database.h"
 #include "db/compilation_controller.h"
 #include "db/project_compiler.h"
+#include "db/library_resolver.h"
 #include "compiler/parse_record.h"
 #include "compiler/project_config.h"
 #include <algorithm>
@@ -284,4 +285,43 @@ TEST_CASE("attachLibraryDbs: a path with no file is skipped, never created empty
     REQUIRE_NOTHROW(sdb.attachLibraryDbs({path}));
     CHECK_FALSE(std::filesystem::exists(path));
     CHECK(sdb.findSymbolsByName("anything").empty());
+}
+
+TEST_CASE("attachLibraryDbs: a module only in an attached DB is not an unresolved instantiation",
+          "[db][symbol-db][library-attach][library-resolver]")
+{
+    std::string libPath = kRoot + "/inst/lib.db";
+    buildLibraryDb(libPath, "/lib/lib_mod.sv",
+        {{ParseRecordKind::Module, "lib_mod", 1, 8, "", "", 3, ""}});
+
+    ProjectFixture f;
+    f.sdb.attachLibraryDbs({libPath});
+    CompilationController ctrl(f.sdb);
+    ctrl.compile("/top.sv", "module top; lib_mod u0(); endmodule\n");
+
+    auto unresolved = f.sdb.unresolvedInstantiatedTypeNames();
+    CHECK(std::find(unresolved.begin(), unresolved.end(), "lib_mod") == unresolved.end());
+
+    LibraryResolver::resolve(ProjectConfig{}, ctrl, f.sdb);
+    for (const auto& d : f.sdb.diagnosticsForFile("/top.sv"))
+        CHECK(d.message.find("lib_mod") == std::string::npos);
+}
+
+TEST_CASE("attachLibraryDbs: a library module whose file the project shadows without it "
+          "stays unresolved",
+          "[db][symbol-db][library-attach][library-resolver]")
+{
+    std::string libPath = kRoot + "/inst_shadow/lib.db";
+    buildLibraryDb(libPath, "/lib/lib_mod.sv",
+        {{ParseRecordKind::Module, "lib_mod", 1, 8, "", "", 3, ""}});
+
+    ProjectFixture f;
+    f.sdb.attachLibraryDbs({libPath});
+    CompilationController ctrl(f.sdb);
+    // The project's own copy of the library file no longer declares lib_mod.
+    ctrl.compile("/lib/lib_mod.sv", "module renamed_mod; endmodule\n");
+    ctrl.compile("/top.sv", "module top; lib_mod u0(); endmodule\n");
+
+    auto unresolved = f.sdb.unresolvedInstantiatedTypeNames();
+    CHECK(std::find(unresolved.begin(), unresolved.end(), "lib_mod") != unresolved.end());
 }

@@ -771,6 +771,9 @@ private:
     // (clearIncludeCaches).
     std::string shadowClause(size_t libIndex) const;
     std::vector<std::string> shadowClauses() const; // one per attached library
+    // SQL true when a Module/Interface/Program named `nameExpr` is declared
+    // in the project or an attached library DB (a shadowed one skipped).
+    std::string designUnitDeclaredSql(const std::string& nameExpr) const;
     // isRandMember's library half: each attached library's rand members, as
     // randKey()s, loaded on first use. A library DB only changes through
     // attachLibraryDbs / reattachLibraryDb, which reset it.
