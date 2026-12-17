@@ -492,6 +492,60 @@ TEST_CASE("an include found through an include dir is named by its full, normali
     CHECK(sites[1].includer == (root / "src/base/a.svh").string());
 }
 
+// `+incdir+a` and `` `include "b/c.sv" ``: the name's directory part is kept,
+// so the file read is a/b/c.sv. A c.sv directly in the include dir, or one
+// beside the includer, is not it; a header c.sv includes by bare name is
+// found beside c.sv, in a/b/.
+TEST_CASE("an include name with a directory is joined to the include dir: +incdir+a, \"b/c.sv\" is a/b/c.sv",
+          "[compiler][preprocessor]") {
+    const auto root = freshIncludeDir("svlsp_test_inc_subdir");
+    std::filesystem::create_directories(root / "a/b");
+    std::filesystem::create_directories(root / "tb");
+    { std::ofstream f(root / "a/b/c.sv"); f << "`include \"d.svh\"\nwire from_a_b_c;\n"; }
+    { std::ofstream f(root / "a/b/d.svh"); f << "wire from_a_b_d;\n"; }
+    { std::ofstream f(root / "a/c.sv"); f << "wire from_a_c;\n"; }   // decoy: no b/
+    { std::ofstream f(root / "tb/c.sv"); f << "wire from_tb_c;\n"; } // decoy: beside the includer
+
+    SvPreprocessor pp({(root / "a").string()});
+    auto [out, errs, macros_, map_, sites, dirs, prot_] =
+        pp.process("`include \"b/c.sv\"\n", (root / "tb/top.sv").string());
+    REQUIRE(errs.empty());
+    CHECK(out.find("wire from_a_b_c;") != std::string::npos);
+    CHECK(out.find("wire from_a_b_d;") != std::string::npos);
+    CHECK(out.find("wire from_a_c;") == std::string::npos);
+    CHECK(out.find("wire from_tb_c;") == std::string::npos);
+
+    REQUIRE(dirs.size() == 2);
+    CHECK(dirs[0].name == "b/c.sv");
+    CHECK(dirs[0].resolved == (root / "a/b/c.sv").string());
+    CHECK(dirs[1].name == "d.svh");
+    CHECK(dirs[1].fromFile == (root / "a/b/c.sv").string());
+    CHECK(dirs[1].resolved == (root / "a/b/d.svh").string());
+    REQUIRE(sites.size() == 2);
+    CHECK(sites[0].file == (root / "a/b/c.sv").string());
+    CHECK(sites[1].includer == (root / "a/b/c.sv").string());
+
+    CHECK(resolveInclude("b/c.sv", (root / "tb/top.sv").string(), {(root / "a").string()}) ==
+          (root / "a/b/c.sv").string());
+}
+
+TEST_CASE("an include name with a directory is not found when only the bare file is in the include dir",
+          "[compiler][preprocessor]") {
+    const auto root = freshIncludeDir("svlsp_test_inc_subdir_missing");
+    std::filesystem::create_directories(root / "a");
+    std::filesystem::create_directories(root / "tb");
+    { std::ofstream f(root / "a/c.sv"); f << "wire from_a_c;\n"; }
+
+    SvPreprocessor pp({(root / "a").string()});
+    auto [out, errs, macros_, map_, sites, dirs, prot_] =
+        pp.process("`include \"b/c.sv\"\n", (root / "tb/top.sv").string());
+    REQUIRE(errs.size() == 1);
+    CHECK(errs[0].kind == PreprocessorError::Kind::IncludeNotFound);
+    CHECK(errs[0].message == "`include: cannot find \"b/c.sv\"");
+    CHECK(out.find("wire from_a_c;") == std::string::npos);
+    CHECK(sites.empty());
+}
+
 // ---------------------------------------------------------------------------
 // Include errors (plan.md §6.35): every kind the preprocessor reports, where
 // (the directive's file, line and range: P1), and that the rest of the unit

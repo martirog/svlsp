@@ -13,6 +13,7 @@
 #include "db/symbol_database.h"
 #include "lsp/symbol_resolution.h"
 #include "compiler/project_config.h"
+#include "compiler/filelist_parser.h"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -500,4 +501,48 @@ TEST_CASE("include note: one note per directive, none outside a project",
     g.write("p.sv", "package id_nt2;\n`include \"a.svh\"\nendpackage\n");
     g.compile("p.sv", false);
     CHECK(g.rows("p.sv").empty());
+}
+
+// A project from a real filelist: `+incdir+a` (relative to the .f) and
+// `include "b/c.sv"` read a/b/c.sv. No include diagnostic; c.sv's symbols
+// are stored as c.sv's own, and the stored directive names what it resolved to.
+TEST_CASE("include diagnostics: +incdir+a in a filelist and `include \"b/c.sv\" read a/b/c.sv",
+          "[db][include-diags]")
+{
+    ID f("incdir-subdir");
+    f.write("a/b/c.sv", "class id_sub_c; endclass\n");
+    f.write("a/c.sv", "class id_sub_decoy; endclass\n"); // not it: no b/
+    f.write("tb/p.sv", "package id_sub;\n`include \"b/c.sv\"\nendpackage\n");
+    f.write(".svlsp.f", "+incdir+a\ntb/p.sv\n");
+    f.config = FilelistParser::parse(f.file(".svlsp.f"), f.dir);
+    REQUIRE(f.config.includeDirs == std::vector<std::string>{f.file("a")});
+
+    CHECK(ID::includeErrors(f.compile("tb/p.sv")).empty());
+    CHECK(f.rows("tb/p.sv").empty());
+
+    const auto rows = f.sdb.findSymbolsByName("id_sub_c");
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0].filePath == f.file("a/b/c.sv"));
+    CHECK(f.sdb.findSymbolsByName("id_sub_decoy").empty());
+
+    const auto dirs = f.sdb.includeDirectivesOf(f.file("tb/p.sv"));
+    REQUIRE(dirs.size() == 1);
+    CHECK(dirs[0].name == "b/c.sv");
+    CHECK(dirs[0].resolved == f.file("a/b/c.sv"));
+}
+
+TEST_CASE("include diagnostics: +incdir+a and `include \"b/c.sv\" with no a/b/c.sv is an Error naming b/c.sv",
+          "[db][include-diags]")
+{
+    ID f("incdir-subdir-missing");
+    f.write("a/c.sv", "class id_subm_decoy; endclass\n");
+    f.write("tb/p.sv", "package id_subm;\n`include \"b/c.sv\"\nendpackage\n");
+    f.write(".svlsp.f", "+incdir+a\ntb/p.sv\n");
+    f.config = FilelistParser::parse(f.file(".svlsp.f"), f.dir);
+
+    const auto errs = ID::includeErrors(f.compile("tb/p.sv"));
+    REQUIRE(errs.size() == 1);
+    CHECK(errs[0].message == "`include: cannot find \"b/c.sv\"");
+    CHECK(errs[0].line == 2);
+    CHECK(f.sdb.findSymbolsByName("id_subm_decoy").empty());
 }

@@ -478,6 +478,11 @@ opened. The squiggle runs from the backtick to the end of the file name.
 | `` `include: macro `HDR is not defined `` | Error | `` `include `HDR `` with no `` `define HDR `` before it. |
 | `` `include: `HDR does not expand to a file name (...) `` | Error | `HDR`'s text is not exactly one `"name"` or `<name>`. |
 
+A name with a directory in it is looked up with that directory kept: with
+`+incdir+a`, `` `include "b/c.sv" `` first tries `b/c.sv` beside the
+including file, then `a/b/c.sv`. It never reads `a/c.sv`. Headers that `c.sv` includes by
+bare name are then found beside it, in `a/b/`.
+
 The file name may come from a macro (`` `define HDR "agent_cfg.svh" ``,
 then `` `include `HDR ``; function-like macros work too). The macro is
 expanded with the definitions in force at the directive, so redefining it
