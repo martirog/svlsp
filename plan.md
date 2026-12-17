@@ -12937,6 +12937,114 @@ class; an `lsp_perf` row for `q.` on a typedef'd queue.
 
 ---
 
+### 6.71 Several Projects Configured in One Directory (Future)
+
+**Status:** future improvement, not scheduled. Decisions D1-D5 are
+open; nothing below is built.
+
+**What a user wants.** A multi-project repo keeps every project's
+filelist in its root (`cpu.svlsp.f`, `soc.svlsp.f`, `tb.svlsp.f`), not
+one config per sub-directory. Opening any file should use the project
+that file belongs to.
+
+**What happens today.** `ProjectRegistry::discoverConfigPath`
+(`src/lsp/project_registry.cpp:31`) walks up from the file's directory.
+At each level it checks five fixed names (`.svlsp.json`, `svlsp.json`,
+`.svlsp.f`, `svlsp.f`, `files.f`) and the first one found is the project.
+So:
+- `cpu.svlsp.f` and similar names are never found.
+- A directory holds at most one project; if it has several of the fixed
+  names, the others are ignored.
+- A file is attributed to the nearest config above it, not to the
+  project whose filelist contains it.
+
+Several projects in one repo already work when each has its own
+directory. The registry keeps one `ProjectConfig` and one DB per config
+path (`m_loaded`, `defaultDatabasePath`). Workarounds documented to
+users:
+- A one-line `<subdir>/.svlsp.f` containing `-F ../cpu.f`.
+- `initializationOptions.svlsp.projectConfig` to pin one config for the
+  editor session.
+
+**Where discovery is used** (all need to agree on the new rule):
+- `ProjectRegistry::configPathFor` and its callers: `server.cpp:517`
+  (compile jobs), `:827`, `:836`.
+- `--socket` preload (`main.cpp:566`): it preloads the single config it
+  finds at the root.
+- The file watcher globs (`server.cpp:1080`): `**/*.f` already covers
+  `*.svlsp.f`, but a new manifest name would need adding.
+- `docs/usage.md` "Root" section and the editor root-marker lists, which
+  name the five files.
+
+**Decisions.**
+- **D1: which files count as configs.**
+  - (a) Glob `*.svlsp.f` and `*.svlsp.json` at each level, alongside
+    the five fixed names.
+  - (b) Only an explicit list: a root `.svlsp.json` with a `projects`
+    array naming each sub-config.
+  - (c) Both.
+
+  (a) needs no new manifest and is self-describing. (b) is explicit, and
+  it avoids picking up stray `*.f` files that aren't svlsp projects.
+  **Leaning (a)**, since the `.svlsp.f` suffix is already svlsp-specific.
+- **D2: which project a file belongs to when a level has several.**
+  - (a) The project whose resolved file set contains it (explicit files,
+    plus `-y`/`-v` resolution and `` `include ``s once compiled).
+  - (b) A per-project `owns`/directory glob in the config.
+  - (c) Ask the user once and remember the answer (per workspace state).
+
+  (a) requires parsing every candidate config before the first file can
+  be served, and include-only files are known only after a compile. It
+  needs a fallback for a file no project lists, see D3.
+- **D3: a file in several projects, or in none.** Shared RTL
+  (`common/`) is listed by every project.
+  - (a) First config in a fixed order (alphabetical, or the order in
+    D1(b)'s list).
+  - (b) Most recently active project: the one the user last opened a
+    file of.
+  - (c) Serve it from every project that contains it, merging hover and
+    definition results and de-duplicating diagnostics.
+  - (d) A user-pinned default (`initializationOptions.svlsp.defaultProject`).
+
+  (c) is the most correct, but every request path assumes one project
+  per file today. (b) is cheap, but results then depend on history. A
+  file in no project goes to the default (D3(d)) or to today's
+  single-file mode.
+- **D4: switching the active project explicitly.** Should there be an
+  `svlsp.selectProject` command (with a status/progress notice naming
+  the active project) for D3(b)/(d)? This is useful even if D2(a) is
+  chosen, for shared files.
+- **D5: `--socket` and preload.** One daemon per root today, preloading
+  one config. Either preload every config found at the root (memory: each
+  is a `--build-db` child, run sequentially), or preload none and load
+  lazily on the first file. **Leaning:** preload all, sequentially, since
+  the DBs are cached and the cost is paid once.
+
+**Steps** (sketch, to be fixed once D1-D5 are decided).
+- **S1.** Discovery returns all candidate configs at the nearest level
+  that has any, not the first match (`discoverConfigPaths`).
+- **S2.** When there is more than one candidate, `configPathFor` picks
+  among them per D2/D3. A file→project cache is invalidated when a
+  config, or a project's file set, changes.
+- **S3.** Each caller listed above goes through the new rule; the socket
+  preload follows D5.
+- **S4.** D4's command, if chosen.
+- **S5.** `docs/usage.md`: the new names, the ownership rule, and the
+  editor root markers (which then need a glob, or `.git`).
+
+**Tests.** Registry unit tests: two `*.svlsp.f` in one directory, a file
+in each, a file in both, a file in neither; precedence against a fixed
+`.svlsp.f` at the same level and against a config in a nearer
+sub-directory (nearer still wins). An LSP test: definition from
+`cpu/a.sv` and `soc/b.sv` resolves within each one's own project.
+
+**Performance.** D2(a) parses every candidate filelist at the level
+before the first answer. Filelists are cheap to parse, but `-y`
+resolution isn't. Measure on a repo with ~5 projects; the per-file
+ownership lookup must stay a map hit after the first call.
+
+---
+
 ## Appendix A — Technology Stack Summary
 
 | Concern | Choice | Rationale |
