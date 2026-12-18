@@ -13249,9 +13249,28 @@ Measure parse time on the UVM corpus before and after.
 
 ### 6.73 Functions Without a Return Type (LRM 13.4)
 
-**Status:** investigated 2026-12-18; the LRM settles it (below).
-Decisions D1, D2 and the S2 note taken 2026-12-18 (the
-recommendations). Steps not started.
+**Status:** S1-S4 done 2026-12-19 (decisions D1, D2 and the S2 note
+taken 2026-12-18: the recommendations; D2's warning stays off).
+- S1: `isImplicitReturnType` / `implicitReturnType` (`symbol_utils`);
+  `displayDetail` shows `logic`, `logic [7:0]`, `logic signed [3:0]` --
+  hover, completion details and document symbols read it; the resolver
+  types a call's value the same way. Stored details unchanged (D1(b)).
+  Signature help's label never shows a return type, so it has nothing
+  to change.
+- S2: hover adds " (implicit return type, LRM 13.4)".
+- S3: the walker's `return` check (source and code `return`, beside
+  §6.72's `coverage`): `return;` in a non-void function, a value in a
+  void function, a task or a constructor; a randsequence's `return` is
+  not checked. UVM `--lint`: 0 diagnostics; ibex: 0 errors.
+- S4: hover on the function's name inside its own body, not called,
+  adds "here: the function's return value variable (LRM 13.4.1)"; it
+  already resolved to the function.
+- Tests: listener (every message, the LRM's 13.4 / 13.4.1 examples
+  clean), `displayDetail`, hover (three implicit forms, a written type,
+  the return variable), the controller storing `return` through a
+  cached recompile, Emacs `test_88` (2). Unit 1509 cases (debug); UVM
+  corpus 4445 / 38; `make perf-check` small, uvm and uvm_src: no
+  regression.
 
 **The question.** Is `function f(int x); ... endfunction` (no return
 type) legal, and what does it return? The guess was that the return

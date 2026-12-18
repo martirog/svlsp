@@ -658,6 +658,21 @@ Coverpoints and crosses are symbols of their own: a labelled one, and an
 unlabelled coverpoint of a single variable (named after it), show in
 document symbols and resolve in `cg.cp.` and `cg_t::cp::`.
 
+## Functions without a return type; `return` checks
+
+A function written without a return type (`function f(...)`), or with
+only signing and packed dimensions (`function [7:0] f`, `function signed
+[3:0] f`), returns `logic` with them (IEEE 1800-2017 13.4) -- it is not
+`void`, and the `return` statement doesn't change it. Hover shows the
+type, `logic [7:0] f(...)`, marked "(implicit return type, LRM 13.4)".
+On the function's name inside its own body, hover says it is the
+variable holding the return value (13.4.1).
+
+These are errors, with the diagnostic code `return`: `return;` with no
+value in a non-void function, and `return` with a value in a `void`
+function, a task or a constructor. A `return` in a `randsequence`
+production is not checked.
+
 ## Protected (encrypted) code: `` `pragma protect ``
 
 Vendor IP often comes encrypted (IEEE 1800 §34):
@@ -787,7 +802,7 @@ run.
 
 **Overrides** change the severity of any diagnostic, svlsp's own
 included, or turn it `off`. Each matches on any of `source` (`syntax`,
-`call`, `reference`, `import`, `library`, `coverage`, `lint`), `rule` (a lint rule
+`call`, `reference`, `import`, `library`, `coverage`, `return`, `lint`), `rule` (a lint rule
 id), `message` (a regex) and `files` / `excludeFiles` (here, without
 `files`, every file). When several match, the last one wins.
 
