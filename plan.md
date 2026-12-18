@@ -13047,7 +13047,8 @@ ownership lookup must stay a map hit after the first call.
 
 ### 6.72 Covergroup `option` and `type_option` Members (LRM 19.7, Tables 19-1 to 19-4)
 
-**Status:** planned 2026-12-18, not started. Decisions D1-D3 open.
+**Status:** planned 2026-12-18, not started. Decisions D1-D3 taken
+2026-12-18 (the recommendations).
 
 **What a user wants.** `option.` and `type_option.` inside a
 covergroup, coverpoint or cross (and `cg_inst.option.`,
@@ -13170,16 +13171,16 @@ scratch file):
   Table 19-5's coverpoint/cross column -- plus `option`/`type_option`).
   See D3.
 
-**Decisions.**
+**Decisions** (taken 2026-12-18: the recommendations).
 - **D1: member table form.** (a) Static C++ table (like
   `COVERGROUP_METHODS`). (b) Parse a built-in SV stub declaring
   `option`/`type_option` as structs (what some simulators show). (a)
   carries levels and definition-only flags that a struct can't.
-  **Recommended: (a).**
+  **Decided: (a).**
 - **D2: the constant-expression check on `type_option`.** (a) Skip. (b)
   Flag a right-hand side that names a covergroup argument or a
-  non-parameter variable. (b) needs the resolver on the expression;
-  **recommended: (a)** first, (b) later if asked.
+  non-parameter variable. (b) needs the resolver on the expression.
+  **Decided: (a)**; (b) later if asked.
 - **D3: S6 scope.** An unlabelled coverpoint (`coverpoint a_var;`) is
   named after its variable (19.5: "If the label is omitted and the
   coverage point is associated with a single variable, then the
@@ -13187,7 +13188,7 @@ scratch file):
   name "cannot be used within the language"). An unlabelled cross has
   no name usable from outside. (a) Rows for labelled ones only. (b)
   Also an unlabelled coverpoint on a simple identifier, named after it.
-  **Recommended: (b)**, matching the LRM.
+  **Decided: (b)**, matching the LRM.
 
 **Tests.**
 - Parser (`test_sv_parser.cpp`): `option . x = 1;`, `gi.option.comment =
