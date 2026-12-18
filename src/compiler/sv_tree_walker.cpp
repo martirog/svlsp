@@ -535,7 +535,8 @@ public:
     const std::vector<InstantiationRecord>& instantiations() const { return m_instantiations; }
     const std::vector<CallRecord>&   calls() const { return m_calls; }
     const std::vector<TypeRefRecord>& typeRefs() const { return m_typeRefs; }
-    // plan.md §6.72 S5: the `coverage` check's errors, code "coverage".
+    // The walker's own checks' errors, each with its check's code:
+    // "coverage" (plan.md §6.72 S5), "return" (§6.73 S3).
     const std::vector<ParseError>& coverageErrors() const { return m_coverageErrors; }
     const std::unordered_map<std::string, std::string>& includeScopes() const {
         return m_includeScopes;
@@ -789,6 +790,12 @@ public:
 
     void enterFunction_body_declaration(
         SvParser::Function_body_declarationContext* ctx) override {
+        {
+            auto* fdt = ctx->function_data_type_or_implicit();
+            auto* dtv = fdt ? fdt->data_type_or_void() : nullptr;
+            m_returnFrames.push_back(dtv && !dtv->data_type() ? ReturnFrame::VoidFunction
+                                                              : ReturnFrame::Function);
+        }
         if (ctx->function_identifier().empty()) return;
         auto* id = ctx->function_identifier(0)->IDENTIFIER();
         std::string retType;
@@ -804,6 +811,7 @@ public:
     }
 
     void exitFunction_body_declaration(SvParser::Function_body_declarationContext* ctx) override {
+        m_returnFrames.pop_back();
         backpatchEnd(lastScopeSegment(currentScope()), translatedEnd(bodyStop(ctx, "endfunction")));
         popScope();
     }
@@ -823,6 +831,7 @@ public:
 
     void enterClass_constructor_declaration(
         SvParser::Class_constructor_declarationContext* ctx) override {
+        m_returnFrames.push_back(ReturnFrame::Constructor);
         auto* id = newKeyword(ctx);
         if (!id) return;
         if (auto* cs = ctx->class_scope())
@@ -833,6 +842,7 @@ public:
 
     void exitClass_constructor_declaration(
         SvParser::Class_constructor_declarationContext* ctx) override {
+        m_returnFrames.pop_back();
         if (!newKeyword(ctx)) return;
         backpatchEnd(lastScopeSegment(currentScope()), translatedEnd(bodyStop(ctx, "endfunction")));
         popScope();
@@ -846,6 +856,39 @@ public:
     void exitClass_constructor_prototype(
         SvParser::Class_constructor_prototypeContext* ctx) override {
         if (newKeyword(ctx)) popScope();
+    }
+
+    // ---- `return` (plan.md §6.73 S3, LRM 13.4.1) ----
+    // A non-void function's `return` has a value; a void function's, a
+    // constructor's and a task's has none. A randsequence's `return`
+    // (18.17.6) ends a production: not checked.
+    void enterRandsequence_statement(SvParser::Randsequence_statementContext*) override {
+        m_returnFrames.push_back(ReturnFrame::Randsequence);
+    }
+    void exitRandsequence_statement(SvParser::Randsequence_statementContext*) override {
+        m_returnFrames.pop_back();
+    }
+    void enterJump_statement(SvParser::Jump_statementContext* ctx) override {
+        if (m_returnFrames.empty() || !ctx->start || ctx->start->getText() != "return") return;
+        const bool value = ctx->expression() != nullptr;
+        const char* message = nullptr;
+        switch (m_returnFrames.back()) {
+        case ReturnFrame::Function:
+            if (!value) message = "a non-void function's return needs a value (LRM 13.4.1)";
+            break;
+        case ReturnFrame::VoidFunction:
+            if (value) message = "a void function's return has no value (LRM 13.4.1)";
+            break;
+        case ReturnFrame::Constructor:
+            if (value) message = "a constructor's return has no value (LRM 8.7)";
+            break;
+        case ReturnFrame::Task:
+            if (value) message = "a task's return has no value (LRM 13.3)";
+            break;
+        case ReturnFrame::Randsequence:
+            break;
+        }
+        if (message) walkerCheckError(ctx->start, 6, message, "return");
     }
 
     // ---- Function/task prototypes -- no body (plan.md §6.16) ----
@@ -882,6 +925,7 @@ public:
 
     void enterTask_body_declaration(
         SvParser::Task_body_declarationContext* ctx) override {
+        m_returnFrames.push_back(ReturnFrame::Task);
         if (ctx->task_identifier().empty()) return;
         auto* id = ctx->task_identifier(0)->IDENTIFIER();
         if (auto* cs = ctx->class_scope())
@@ -891,6 +935,7 @@ public:
     }
 
     void exitTask_body_declaration(SvParser::Task_body_declarationContext* ctx) override {
+        m_returnFrames.pop_back();
         backpatchEnd(lastScopeSegment(currentScope()), translatedEnd(bodyStop(ctx, "endtask")));
         popScope();
     }
@@ -1967,7 +2012,11 @@ private:
         std::map<std::tuple<antlr4::ParserRuleContext*, bool, std::string>, int> set;
     };
     CovergroupState           m_cov;
-    std::vector<ParseError>   m_coverageErrors;
+    std::vector<ParseError>   m_coverageErrors; // the walker's checks (coverage, return)
+    // The subroutine (or randsequence) each open `return` belongs to
+    // (plan.md §6.73 S3).
+    enum class ReturnFrame { Function, VoidFunction, Constructor, Task, Randsequence };
+    std::vector<ReturnFrame>  m_returnFrames;
 
     // One tf_port_item's name, direction and type after LRM 13.3's
     // inheritance rules. A default-constructed TfPort stands for "no
@@ -2302,13 +2351,18 @@ private:
 
     // An Error over `len` characters at `tok`, the `coverage` check's.
     void coverageError(antlr4::Token* tok, size_t len, std::string message) {
+        walkerCheckError(tok, len, std::move(message), "coverage");
+    }
+    // An Error of the walker's check `code` (coverage, return).
+    void walkerCheckError(antlr4::Token* tok, size_t len, std::string message,
+                          const char* code) {
         const int compiledLine = static_cast<int>(tok->getLine());
         auto [file, line] = translateLine(compiledLine, m_sourceMap);
         const int col = translateColumn(compiledLine,
                                         static_cast<int>(tok->getCharPositionInLine()),
                                         m_sourceMap);
         ParseError e{line, col, std::move(message), file, 1, col + static_cast<int>(len)};
-        e.code = "coverage";
+        e.code = code;
         m_coverageErrors.push_back(std::move(e));
     }
 
@@ -2542,8 +2596,8 @@ WalkResult SvTreeWalker::walk(const std::string& source,
     antlr4::tree::ParseTreeWalker::DEFAULT.walk(&listener, tree);
     listener.finishTokens();
 
-    // The `coverage` check's errors travel with the syntax errors, told
-    // apart by their code (plan.md §6.72 S5).
+    // The walker's checks' errors (coverage, return) travel with the
+    // syntax errors, told apart by their code (plan.md §6.72 S5, §6.73 S3).
     auto errors = errListener.errors();
     errors.insert(errors.end(), listener.coverageErrors().begin(),
                   listener.coverageErrors().end());

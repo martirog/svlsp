@@ -1730,3 +1730,26 @@ TEST_CASE("the external views show design units, instances, classes and members"
     REQUIRE(!diags.empty());
     CHECK(diags[0] == "/bad.sv|2|1");
 }
+
+TEST_CASE("the return check is stored and returned under its own source (§6.73 S3)",
+          "[db][ctrl][return]") {
+    Fixture f;
+    const std::string bad = "module rc_m;\n"
+                            "  function int rc_f(); return; endfunction\n"
+                            "endmodule\n";
+    auto codes = [](const std::vector<ParseError>& errs) {
+        std::vector<std::string> out;
+        for (const auto& e : errs) out.push_back(e.code);
+        return out;
+    };
+    CHECK(codes(f.ctrl.compile("/rc.sv", bad)) == std::vector<std::string>{"return"});
+    const auto rows = f.sdb.diagnosticsForFile("/rc.sv");
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0].source == "return");
+    CHECK(rows[0].line == 2);
+    CHECK(codes(f.ctrl.compile("/rc.sv", bad)) == std::vector<std::string>{"return"}); // cached
+    CHECK(f.ctrl.compile("/rc.sv", "module rc_m;\n"
+                                   "  function int rc_f(); return 1; endfunction\n"
+                                   "endmodule\n").empty());
+    CHECK(f.sdb.diagnosticsForFile("/rc.sv").empty());
+}

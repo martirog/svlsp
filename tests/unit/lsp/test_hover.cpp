@@ -544,3 +544,37 @@ TEST_CASE("HoverProvider: a function with non-ANSI argument declarations shows t
     REQUIRE(help->signatures[0].parameters.has_value());
     CHECK(help->signatures[0].parameters->size() == 4);
 }
+
+TEST_CASE("Hover: an implicit return type shows as logic, marked implicit (plan.md §6.73)",
+          "[hover][return_type]")
+{
+    Fixture f;
+    CompilationController ctrl{f.sdb};
+    const std::string text = "module rt_m;\n"
+                             "  function rt_f1(int x); return x; endfunction\n"
+                             "  function [7:0] rt_f2(int x);\n"
+                             "    rt_f2 = x;\n"
+                             "  endfunction\n"
+                             "  function signed [3:0] rt_f3(); endfunction\n"
+                             "  function int rt_f4(); endfunction\n"
+                             "  initial begin rt_f1(1); rt_f2(2); rt_f3(); rt_f4(); end\n"
+                             "endmodule\n";
+    ctrl.compile("/rt.sv", text);
+    auto hoverText = [&](unsigned line, unsigned col) {
+        auto r = HoverProvider::getHover(makeParams("/rt.sv", line, col), f.sdb, text);
+        REQUIRE_FALSE(r.isNull());
+        return std::string(std::get<lsp::MarkupContent>(r->contents).value);
+    };
+    CHECK(hoverText(7, 16).rfind("**Function** `logic rt_f1(int x)` "
+                                 "(implicit return type, LRM 13.4)", 0) == 0);
+    CHECK(hoverText(7, 26).rfind("**Function** `logic [7:0] rt_f2(int x)` (implicit", 0) == 0);
+    CHECK(hoverText(7, 36).rfind("**Function** `logic signed [3:0] rt_f3()` (implicit", 0) == 0);
+    const std::string written = hoverText(7, 45);
+    CHECK(written.rfind("**Function** `int rt_f4()`", 0) == 0);
+    CHECK(written.find("implicit") == std::string::npos);
+    // The name inside its own body is the return value variable (13.4.1).
+    const std::string var = hoverText(3, 5);
+    CHECK(var.find("**Function** `logic [7:0] rt_f2") == 0);
+    CHECK(var.find("return value variable (LRM 13.4.1)") != std::string::npos);
+    CHECK(hoverText(7, 26).find("return value variable") == std::string::npos);
+}

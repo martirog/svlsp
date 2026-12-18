@@ -960,11 +960,15 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
     std::unordered_map<std::string, std::vector<InstantiationRecord>> instsByFile;
 
     for (const auto& rec : walked.records)     recsByFile[rec.file].push_back(rec);
-    // The walker's `coverage` check (plan.md §6.72 S5) is stored under its
-    // own source, next to the preprocessor's below.
-    std::unordered_map<std::string, std::vector<ParseError>> coverageErrsByFile;
+    // The walker's own checks, `coverage` (plan.md §6.72 S5) and `return`
+    // (§6.73 S3), are stored each under its own source, next to the
+    // preprocessor's below.
+    std::unordered_map<std::string, std::vector<ParseError>> coverageErrsByFile,
+        returnErrsByFile;
     for (const auto& err : walked.parseErrors)
-        (err.code == "coverage" ? coverageErrsByFile : errsByFile)[err.file].push_back(err);
+        (err.code == "coverage" ? coverageErrsByFile
+         : err.code == "return" ? returnErrsByFile
+                                : errsByFile)[err.file].push_back(err);
     for (const auto& imp : walked.imports)     importsByFile[imp.file].push_back(imp);
     for (const auto& inst : walked.instantiations) instsByFile[inst.file].push_back(inst);
     std::unordered_map<std::string, std::vector<MacroRecord>> macrosByFile;
@@ -1056,7 +1060,7 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
             includeErrsByFile[""].push_back(std::move(note));
     const std::pair<const char*, decltype(includeErrsByFile)*> ppSources[] = {
         {"include", &includeErrsByFile}, {"preprocess", &ppErrsByFile},
-        {"coverage", &coverageErrsByFile}};
+        {"coverage", &coverageErrsByFile}, {"return", &returnErrsByFile}};
     for (const auto& [source, byFile] : ppSources)
         m_sdb.replaceDiagnostics(fid, (*byFile)[""], source);
     for (const auto& s : preprocessed.includeSites) {
@@ -1333,6 +1337,7 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
     add(includeErrsByFile[""], "include");
     add(ppErrsByFile[""], "preprocess");
     add(coverageErrsByFile[""], "coverage");
+    add(returnErrsByFile[""], "return");
     add(primaryContextDiags, "context");
     add(primaryCallDiags, "call");
     add(primaryTypeDiags, "reference");

@@ -183,6 +183,15 @@ std::string portValueType(const std::string& detail);
 // row's detail unchanged.
 std::string displayDetail(const SymbolRow& row);
 
+// plan.md §6.73: a function declared without a return type, or with only
+// signing and packed dimensions (`function f`, `function [7:0] f`,
+// `function signed [3:0] f`), returns `logic` with them (LRM 13.4). Its
+// stored detail is what was written ("", "[7:0]", "signed[3:0]");
+// displayDetail shows the type. Never a constructor.
+bool isImplicitReturnType(const SymbolRow& row);
+// "logic", "logic [7:0]", "logic signed [3:0]" for such a detail.
+std::string implicitReturnType(const std::string& detail);
+
 // A function/task argument's (Port row's) label: "<direction> <type>
 // <name>[<unpacked dims>][ = <default>]" ("int width = 8", "ref C q[$]"),
 // from the detail's PARAM_DEFAULT_VALUE_SEP split (see enterTf_port_item,

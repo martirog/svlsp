@@ -125,9 +125,31 @@ std::string callableHeader(SymbolDatabase& db, const SymbolRow& row, const TypeB
     sig.ret = substituteFormals(sig.ret, bindings, &used);
     for (auto& p : sig.params) p = substituteFormals(p, bindings, &used);
     const std::string line = signatureLine(sig, /*taskKeyword=*/false);
-    if (line.size() <= kMaxInlineSignature) return "**" + row.kind + "** `" + line + "`";
-    return "**" + row.kind + "** `" + row.name + "`\n\n```systemverilog\n" +
-           signatureBlock(sig) + "\n```";
+    // The return type wasn't written (plan.md §6.73 S2).
+    const std::string implicit =
+        isImplicitReturnType(row) ? " (implicit return type, LRM 13.4)" : "";
+    if (line.size() <= kMaxInlineSignature)
+        return "**" + row.kind + "** `" + line + "`" + implicit;
+    return "**" + row.kind + "** `" + row.name + "`" + implicit +
+           "\n\n```systemverilog\n" + signatureBlock(sig) + "\n```";
+}
+
+// plan.md §6.73 S4: the function's name used inside its own body, not
+// called -- the implicit variable holding its return value (LRM 13.4.1).
+bool isReturnVariableUse(const SymbolRow& fn, const std::string& path, const std::string& text,
+                         const lsp::Position& pos)
+{
+    const int line = static_cast<int>(pos.line) + 1;
+    if (fn.filePath != path || fn.endLine == 0 || line <= fn.line || line >= fn.endLine)
+        return false;
+    const auto offset = offsetForPosition(text, pos.line, pos.character);
+    if (!offset) return false;
+    size_t end = *offset;
+    while (end < text.size() && (std::isalnum(static_cast<unsigned char>(text[end])) ||
+                                 text[end] == '_'))
+        ++end;
+    while (end < text.size() && std::isspace(static_cast<unsigned char>(text[end]))) ++end;
+    return end >= text.size() || text[end] != '(';
 }
 
 } // namespace
@@ -160,6 +182,9 @@ lsp::TextDocument_HoverResult HoverProvider::getHover(
                                                           &used);
              !detail.empty())
         content += " → `" + detail + "`";  // →
+    if (best.kind == "Function" && best.name != "new" &&
+        isReturnVariableUse(best, curPath, docText, params.position))
+        content += "\n\nhere: the function's return value variable (LRM 13.4.1)";
     if (const std::string doc = symbolDoc(db, best); !doc.empty())
         content += "\n\n" + docMarkdown(doc);
     if (const std::string scope = displayScope(best.scope); !scope.empty())

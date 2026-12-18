@@ -3354,3 +3354,64 @@ TEST_CASE("the coverage check: head, member, level, set twice, definition only (
     CHECK(errs[0].endColumn == 16);
     CHECK(errs[0].severity == 1);
 }
+
+// ---------------------------------------------------------------------------
+// plan.md §6.73 S3: the `return` check
+// ---------------------------------------------------------------------------
+
+TEST_CASE("the return check: a value where none goes, none where one must (§6.73 S3)",
+          "[compiler][listener][return]") {
+    auto w = walkSource(
+        "module m;\n"
+        "  function f1(int x); if (x) return; return x; endfunction\n"      // 2: f1 bare return
+        "  function [7:0] f2(int x); f2 = x; endfunction\n"                  // ok: name assigned
+        "  function void f3(); return 1; endfunction\n"                      // 4
+        "  function void f4(); return; endfunction\n"                        // ok
+        "  function int f5(); return 5; endfunction\n"                       // ok
+        "  task t1(); return 2; endtask\n"                                   // 7
+        "  task t2(); return; endtask\n"                                     // ok
+        "  function int f6();\n"
+        "    randsequence(main) main : { return; } ; endsequence\n"          // ok: a production's
+        "    return 1;\n"
+        "  endfunction\n"
+        "endmodule\n"
+        "class C;\n"
+        "  function new(); return; endfunction\n"                            // ok
+        "  function int m(); return; endfunction\n"                          // 16
+        "endclass\n"
+        "class D; function new(); return 1; endfunction endclass\n");        // 18
+    std::vector<std::pair<int, std::string>> got;
+    for (const auto& e : w.parseErrors) {
+        UNSCOPED_INFO(e.line << ": " << e.message << " [" << e.code << "]");
+        if (e.code == "return") got.emplace_back(e.line, e.message);
+    }
+    REQUIRE(got.size() == 5);
+    CHECK(got[0] == std::pair<int, std::string>{2, "a non-void function's return needs a value (LRM 13.4.1)"});
+    CHECK(got[1] == std::pair<int, std::string>{4, "a void function's return has no value (LRM 13.4.1)"});
+    CHECK(got[2] == std::pair<int, std::string>{7, "a task's return has no value (LRM 13.3)"});
+    CHECK(got[3] == std::pair<int, std::string>{16, "a non-void function's return needs a value (LRM 13.4.1)"});
+    CHECK(got[4] == std::pair<int, std::string>{18, "a constructor's return has no value (LRM 8.7)"});
+    // Over the `return` keyword.
+    const auto it = std::find_if(w.parseErrors.begin(), w.parseErrors.end(),
+                                 [](const ParseError& e) { return e.code == "return"; });
+    CHECK(it->column == 29);
+    CHECK(it->endColumn == 35);
+}
+
+TEST_CASE("the LRM's 13.4 and 13.4.1 function examples have no return errors",
+          "[compiler][listener][return]") {
+    auto w = walkSource(
+        "module m;\n"
+        "  function logic [15:0] myfunc1(int x, int y); return x; endfunction\n"
+        "  function logic [15:0] myfunc2; input int x; input int y; myfunc2 = x; endfunction\n"
+        "  function logic [15:0] myfunc3(int a, int b, output logic [15:0] u, v); endfunction\n"
+        "  function [3:0][7:0] myfunc4(input [3:0][7:0] a, b[3:0]); endfunction\n"
+        "  function [15:0] myfunc5 (input [7:0] x,y); myfunc5 = x * y - 1; endfunction\n"
+        "  function [15:0] myfunc6 (input [7:0] x,y); return x * y - 1; endfunction\n"
+        "  function automatic integer factorial (input [31:0] operand);\n"
+        "    if (operand >= 2) factorial = factorial (operand - 1) * operand;\n"
+        "    else factorial = 1;\n"
+        "  endfunction\n"
+        "endmodule\n");
+    CHECK(w.parseErrors.empty());
+}

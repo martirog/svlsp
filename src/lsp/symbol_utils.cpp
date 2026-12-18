@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstring>
 #include <filesystem>
+#include <string_view>
 #include <unordered_set>
 
 namespace {
@@ -637,8 +638,37 @@ std::string displayScope(const std::string& scope)
     return out;
 }
 
+namespace {
+// `detail` without a leading `signed`/`unsigned` keyword, "" if it has none.
+std::string_view signingOf(std::string_view detail)
+{
+    for (std::string_view kw : {"signed", "unsigned"})
+        if (detail.substr(0, kw.size()) == kw &&
+            (detail.size() == kw.size() || detail[kw.size()] == '['))
+            return kw;
+    return {};
+}
+} // namespace
+
+bool isImplicitReturnType(const SymbolRow& row)
+{
+    if (row.kind != "Function" || row.name == "new") return false;
+    return row.detail.empty() || row.detail[0] == '[' || !signingOf(row.detail).empty();
+}
+
+std::string implicitReturnType(const std::string& detail)
+{
+    const std::string_view signing = signingOf(detail);
+    const std::string dims = detail.substr(signing.size());
+    std::string out = "logic";
+    if (!signing.empty()) out += " " + std::string(signing);
+    if (!dims.empty()) out += " " + dims;
+    return out;
+}
+
 std::string displayDetail(const SymbolRow& row)
 {
+    if (isImplicitReturnType(row)) return implicitReturnType(row.detail); // §6.73 S1
     if (row.kind != "Port") return row.detail;
     std::string d = row.detail;
     d.erase(std::remove(d.begin(), d.end(), PARAM_DEFAULT_VALUE_SEP), d.end());

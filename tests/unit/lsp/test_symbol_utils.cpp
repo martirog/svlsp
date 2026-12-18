@@ -664,3 +664,34 @@ TEST_CASE("signatureBlock puts one argument per line", "[symbol_utils][phase6.46
     CHECK(signatureBlock(f) == "int add(\n    int a,\n    int b)");
     CHECK(signatureBlock(callableSignature(sigRow("Function", "g", "void"), {})) == "void g()");
 }
+
+TEST_CASE("displayDetail: an implicit return type is logic (LRM 13.4, plan.md §6.73 S1)",
+          "[symbol_utils][return_type]")
+{
+    SymbolRow fn{};
+    fn.kind = "Function";
+    fn.name = "f";
+    auto shown = [&](const std::string& detail) {
+        fn.detail = detail;
+        return displayDetail(fn);
+    };
+    CHECK(shown("") == "logic");
+    CHECK(shown("[7:0]") == "logic [7:0]");
+    CHECK(shown("[3:0][7:0]") == "logic [3:0][7:0]");
+    CHECK(shown("signed[3:0]") == "logic signed [3:0]");
+    CHECK(shown("unsigned") == "logic unsigned");
+    // Written types stay as written, a type named like a keyword too.
+    CHECK(shown("void") == "void");
+    CHECK(shown("int") == "int");
+    CHECK(shown("logic[7:0]") == "logic[7:0]");
+    CHECK(shown("signed_t") == "signed_t");
+    CHECK(shown("intf.mp") == "intf.mp");
+    fn.detail = "";
+    CHECK(isImplicitReturnType(fn));
+    fn.name = "new"; // a constructor has no return type at all
+    CHECK_FALSE(isImplicitReturnType(fn));
+    CHECK(displayDetail(fn) == "");
+    SymbolRow task{};
+    task.kind = "Task";
+    CHECK_FALSE(isImplicitReturnType(task));
+}

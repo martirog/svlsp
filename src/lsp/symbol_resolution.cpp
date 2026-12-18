@@ -1045,7 +1045,8 @@ ReceiverType Resolver::typeOfRow(const SymbolRow& row, int indexDepth,
     else if (row.kind == "Port")
         detail = portValueType(row.detail);
     else if (isCallable(row) && indexDepth == 0)
-        detail = row.detail; // return type
+        detail = isImplicitReturnType(row) ? implicitReturnType(row.detail)
+                                           : row.detail; // return type (§6.73)
     else
         return {};
     std::string type = peelDimensionLayers(detail, indexDepth);
