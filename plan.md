@@ -13045,6 +13045,376 @@ ownership lookup must stay a map hit after the first call.
 
 ---
 
+### 6.72 Covergroup `option` and `type_option` Members (LRM 19.7, Tables 19-1 to 19-4)
+
+**Status:** planned 2026-12-18, not started. Decisions D1-D3 open.
+
+**What a user wants.** `option.` and `type_option.` inside a
+covergroup, coverpoint or cross (and `cg_inst.option.`,
+`cg_inst.cp.option.`, `cg_t::type_option.` in procedural code) behave
+like any other member: they parse, complete, hover, take signature/doc
+text from the LRM, and a wrong member or a member at the wrong level is
+reported.
+
+**The LRM's members.**
+
+*Instance options* (Table 19-1, `option.<m> = expression`), with the
+levels each is allowed at (Table 19-2):
+
+| Member | Type | Default | covergroup | coverpoint | cross |
+|---|---|---|---|---|---|
+| `name` | string | unique name | yes | no | no |
+| `weight` | int (non-negative) | 1 | yes | yes | yes |
+| `goal` | int | 100 | yes | yes | yes |
+| `comment` | string | `""` | yes | yes | yes |
+| `at_least` | int | 1 | yes (default for coverpoints and crosses) | yes | yes |
+| `auto_bin_max` | int | 64 | yes (default for coverpoints) | yes | no |
+| `cross_num_print_missing` | int | 0 | yes (default for crosses) | no | yes |
+| `detect_overlap` | bit | 0 | yes (default for coverpoints) | yes | no |
+| `per_instance` | bit | 0 | yes | no | no |
+| `get_inst_coverage` | bit | 0 | yes | no | no |
+
+*Type options* (Table 19-3, `type_option.<m> = constant_expression`),
+levels from Table 19-4:
+
+| Member | Type | Default | covergroup | coverpoint | cross |
+|---|---|---|---|---|---|
+| `weight` | int (constant) | 1 | yes | yes | yes |
+| `goal` | int (constant) | 100 | yes | yes | yes |
+| `comment` | string literal | `""` | yes | yes | yes |
+| `strobe` | bit | 0 | yes | no | no |
+| `merge_instances` | bit | 0 | yes | no | no |
+| `distribute_first` | bit | 0 | yes | no | no |
+
+*Where each may be set* (19.7, 19.7.1):
+- Setting the same option twice in one covergroup definition is an
+  error.
+- `per_instance` and `get_inst_coverage` only in the definition;
+  `auto_bin_max` and `detect_overlap` only in the covergroup or
+  coverpoint definition. Other instance options may also be assigned
+  procedurally (`g1.option.comment = ...;`, `g1.a.option.weight = 3;`).
+- `strobe` only in the definition. Other type options may be assigned
+  procedurally, through the type: `gc::type_option.comment = ...;`,
+  `gc::a::type_option.weight = 3;`.
+- A type option's right-hand side in the definition is a constant
+  expression (`type_option.weight = w;` with `w` a covergroup argument
+  is an error).
+
+**What happens today** (checked 2026-12-18 with `svlsp --lint` on a
+scratch file):
+- The grammar has `'option.'` and `'type_option.'` as single literal
+  tokens (`grammar/Sv.g4:1533`). So:
+  - `option . comment = "x";` (spaces around the dot) is a syntax
+    error.
+  - `gi.option.comment = "c";`, `gi.a.option.weight = 3;` and
+    `g1::type_option.comment = "t";` in procedural code are syntax
+    errors.
+  - A user variable named `option` breaks: `s_t option; initial
+    option.x = 1;` is a syntax error, since `option.` lexes as the
+    covergroup token.
+  - A `type_option.` line at covergroup level makes the following
+    `a : coverpoint ... { option.auto_bin_max = 8; }` fail to parse too
+    (cascade).
+- No `option`/`type_option` knowledge anywhere else: no completion
+  after `option.`, no hover, and `option.bogus = 1;` is accepted.
+- Coverpoints and crosses aren't recorded (a Covergroup row is a leaf,
+  `parse_record.h:49`), so `cg.cp.` and `cg.cp.option.` have nothing to
+  resolve against. `COVERGROUP_METHODS` (§6.70 S5) only covers the
+  covergroup level.
+
+**Steps** (each ships alone, in this order).
+- **S1. Grammar.** Drop the `'option.'`/`'type_option.'` tokens:
+  `coverage_option : 'option' '.' member_identifier '=' expression |
+  'type_option' '.' member_identifier '=' constant_expression`, with
+  `option`/`type_option` as plain identifiers (they are not LRM
+  keywords). Procedural access then parses as an ordinary hierarchical
+  or class-scoped reference. Check the SLL/ambiguity profile
+  (`build/grammar_profile`) on the UVM corpus, since a covergroup item
+  starting with an identifier now overlaps `cover_point`'s optional
+  `data_type_or_implicit`.
+- **S2. A built-in member table.** `COVERAGE_OPTION_MEMBERS` and
+  `COVERAGE_TYPE_OPTION_MEMBERS` in `sv_builtin_methods.h` (or a new
+  `sv_coverage_options.h`): name, type, default, allowed levels
+  (covergroup/coverpoint/cross bitmask), "definition only" flag, and
+  the LRM description text for hover. One table drives S3-S5.
+- **S3. Completion.**
+  - `option.` / `type_option.` inside a covergroup body, a coverpoint's
+    `{ }` or a cross body: the members allowed at that level (block
+    scanner gives the level).
+  - `cg_inst.option.` / `cg_inst.cp.option.` / `cg_t::type_option.`
+    procedurally: the members allowed at that level, minus the
+    definition-only ones.
+  - `option` and `type_option` themselves after `cg_inst.` (alongside
+    `COVERGROUP_METHODS`) and as identifiers inside a covergroup body.
+  - The value of a `bit` option completes `0`/`1`.
+- **S4. Hover.** On the member: `**Coverage option** `option.weight`
+  → `int`, default 1, allowed at covergroup/coverpoint/cross`, then the
+  LRM description. On `option`/`type_option`: what the member is
+  (19.7 / 19.7.1). Signature help isn't needed (assignments, not calls).
+- **S5. Diagnostics** (cross-file check pass, not lint rules; error
+  unless noted):
+  - Unknown member: `option.bogus` -- "'bogus' is not a coverage
+    option".
+  - Wrong level: `option.auto_bin_max` in a cross, `option.name` in a
+    coverpoint, `type_option.strobe` in a coverpoint.
+  - The same option set twice in one covergroup definition (same level
+    and same coverpoint/cross).
+  - A definition-only option assigned procedurally (`gi.option.per_instance
+    = 1;`).
+  - See D2 for the `type_option` constant-expression check.
+- **S6. Coverpoints and crosses as rows** (needed for `cg.cp.` and
+  `cg.cp.option.`). A labelled coverpoint/cross becomes a row under the
+  covergroup (new kinds `Coverpoint`, `Cross`; a schema bump). They
+  then get document symbols, hover, definition and `cg.cp.`
+  completion (`get_coverage`, `get_inst_coverage`, `start`, `stop` --
+  Table 19-5's coverpoint/cross column -- plus `option`/`type_option`).
+  See D3.
+
+**Decisions.**
+- **D1: member table form.** (a) Static C++ table (like
+  `COVERGROUP_METHODS`). (b) Parse a built-in SV stub declaring
+  `option`/`type_option` as structs (what some simulators show). (a)
+  carries levels and definition-only flags that a struct can't.
+  **Recommended: (a).**
+- **D2: the constant-expression check on `type_option`.** (a) Skip. (b)
+  Flag a right-hand side that names a covergroup argument or a
+  non-parameter variable. (b) needs the resolver on the expression;
+  **recommended: (a)** first, (b) later if asked.
+- **D3: S6 scope.** An unlabelled coverpoint (`coverpoint a_var;`) is
+  named after its variable (19.5: "If the label is omitted and the
+  coverage point is associated with a single variable, then the
+  variable name becomes the name of the coverage point"; a generated
+  name "cannot be used within the language"). An unlabelled cross has
+  no name usable from outside. (a) Rows for labelled ones only. (b)
+  Also an unlabelled coverpoint on a simple identifier, named after it.
+  **Recommended: (b)**, matching the LRM.
+
+**Tests.**
+- Parser (`test_sv_parser.cpp`): `option . x = 1;`, `gi.option.comment =
+  "c";`, `gi.a.option.weight = 3;`, `g1::type_option.comment = "t";`,
+  `g1::a::type_option.weight = 3;`, a struct variable named `option`.
+  All parse with no diagnostics.
+- Completion (`test_completion_scope.cpp`): at each of the three levels,
+  for `option.` and `type_option.`, the exact member set of Tables 19-2
+  and 19-4; procedural `gi.option.` without `per_instance`/
+  `get_inst_coverage`.
+- Hover on `option.at_least`, `type_option.merge_instances`.
+- Diagnostics: one case per S5 bullet, and the LRM's own 19.7 and 19.7.1
+  examples give none.
+- UVM corpus: no new syntax errors, ambiguity count no worse.
+
+**Performance.** Table lookups only; S1's grammar change is the risk.
+Measure parse time on the UVM corpus before and after.
+
+---
+
+### 6.73 Functions Without a Return Type (LRM 13.4)
+
+**Status:** investigated 2026-12-18; the LRM settles it (below).
+Steps not started.
+
+**The question.** Is `function f(int x); ... endfunction` (no return
+type) legal, and what does it return? The guess was that the return
+type follows the `return` statement's expression, or `void` if there is
+no `return`.
+
+**What the LRM says.** Legal, but the type is not inferred.
+- Syntax 13-2: `function_data_type_or_implicit ::= data_type_or_void |
+  implicit_data_type`. The implicit form is only signing and packed
+  dimensions (`function signed [7:0] f`, `function [15:0] f`), and it
+  may be empty.
+- 13.4: "When the implicit syntax is used, the return type is the same
+  as if the implicit syntax had been immediately preceded by the
+  `logic` keyword. In particular, the implicit syntax can be empty, in
+  which case the return type is a logic scalar."
+- So `function f(...)` returns `logic` (1 bit), `function [15:0] f`
+  returns `logic [15:0]`, `function signed [3:0] f` returns `logic
+  signed [3:0]`. It is never `void` unless written `void`, and the
+  `return` expression doesn't change it (the value is converted to the
+  return type, as in an assignment).
+- 13.4.1: a non-void function has an implicit variable named after the
+  function, of the return type; assigning to it sets the return value.
+  A `return` in a non-void function shall have an expression. With no
+  statements at all, the function returns the implicit variable's
+  current value. Calling a non-void function as a statement is legal
+  but warns (cast to `void` to silence it).
+- Class methods use the same rule (`class_method` → `function_declaration`),
+  except `new`, which has no return type at all (8.7).
+
+**What happens today.**
+- It parses (checked with `svlsp --lint`: no diagnostic for
+  `function f1(int x); return x; endfunction` or `function [7:0] f2`).
+- The tree walker stores the written text as the return type
+  (`sv_tree_walker.cpp:756`): `""` for an empty implicit type,
+  `"[7:0]"` for `function [7:0] f2`, `"signed[3:0]"` (getText drops the
+  space).
+- Hover, signature help and completion show what was written: `f1(int
+  x)` with no type, `[7:0] f2(int x)`. Receiver typing through
+  a call (`f().`, `symbol_resolution.cpp`) sees `""` and gives up, where
+  `logic` would at least say "not a class".
+- No checks on `return` (a bare `return;` in a non-void function, or
+  `return expr;` in a `void` one, is accepted).
+
+**Steps.**
+- **S1. Normalise the stored return type.** For an implicit type, store
+  `logic` + signing + packed dimensions, spaced like other details
+  (`logic`, `logic [7:0]`, `logic signed [3:0]`). Hover/signature then
+  show the real type. Keep `new` untouched. This changes stored details,
+  so a schema/content bump for existing DBs (or a migration that leaves
+  old rows alone until recompiled; see D1).
+- **S2. Hover note.** For an implicit type, hover adds "(implicit)" so
+  the user can tell it wasn't written: `**Function** `logic f1(int x)`
+  (implicit return type, 13.4)`.
+- **S3. Diagnostics** (cross-file/semantic pass; error unless noted):
+  - `return;` with no expression in a non-void function (13.4.1).
+  - `return expr;` in a `void` function or a task.
+  - (warning, D2) A non-void function with no `return` and no assignment
+    to its name: it returns the implicit variable's initial value, which
+    is legal but almost always a mistake.
+- **S4. Implicit variable.** Definition/hover on `f2` inside `f2`'s
+  body (`f2 = x;`) resolves to the function and says it is the return
+  variable; it currently resolves to the function row by name, check
+  that it isn't flagged or mis-resolved in a class method.
+
+**Decisions.**
+- **D1: old DBs.** (a) Bump the schema so every DB recompiles. (b) Apply
+  the rule at read time (`displayDetail`) for a Function whose detail is
+  empty or starts with `[`/`signed`/`unsigned`, no stored change. (b) is
+  cheaper and needs no rebuild; **recommended: (b)**, then (a) at the
+  next schema bump anyway.
+- **D2: the "no return value" warning.** (a) Off. (b) A warning. (c) A
+  hint. It needs statement-level analysis the DB doesn't have (§6.50
+  "Later"). **Recommended: (a)** until that linter exists.
+
+**Tests.** Listener: `function f`, `function [7:0] f`, `function
+signed [3:0] f`, `function void f`, `function int f`, a class method
+`function m();`, `function new();`. Hover and signature help text for
+each. Diagnostics: `return;` in `function f`, `return 1;` in `function
+void f` and in a task; none for the LRM's 13.4/13.4.1 examples.
+
+**Performance.** None measurable (string rewrite per function row).
+
+---
+
+### 6.74 `bind`: Names in the Bound Instance Resolve in the Target Scope (LRM 23.11)
+
+**Status:** planned 2026-12-18, not started. Decisions D1-D3 open.
+
+**What the LRM says** (23.11).
+- `bind target_module inst_type inst_name (ports);` inserts the
+  instance into every instance of `target_module` (or only the listed
+  ones with `bind m : u1, u2 ...`, or one instance with
+  `bind top.u1 ...`).
+- "All actual ports and parameters in the bind_instantiation refer to
+  objects from the viewpoint of the bind_target_instance": `.a(sig)`
+  means `sig` in the target module, not in the scope the `bind` is
+  written in ("completely distinct from any objects named a, b, and c
+  that are visible in the scope that contains the bind directive").
+- The effect is as if the instance were written at the very end of the
+  target scope: its declarations and its imports (including wildcard
+  import candidates already imported there) are visible; `$unit`
+  declarations are not; a `bind` can't cause a wildcard import.
+- `.*` connects by name from the target scope.
+- Type names used to override type parameters must be visible in both
+  the bind's scope and the target scope.
+- The bound instance name must not clash with names in the target's
+  module namespace (including names added by other binds).
+- `bind` may appear in a module, an interface, or the compilation unit.
+- Binding an interface target allows only an interface or checker
+  instantiation.
+
+**What happens today.**
+- The tree walker has no `bind_directive` handling. The nested
+  `module_instantiation` goes through `recordInstantiations`
+  (`sv_tree_walker.cpp:2284`), so the Instance row is put in the scope
+  the `bind` is written in (often `$unit` or a `*_bind` module), not in
+  the target module.
+- Identifiers in the port and parameter connections are resolved from
+  the cursor's position, i.e. the bind's own scope. So definition,
+  hover, references and completion on `.a(sig)` look for `sig` in the
+  bind file's scope and miss the target's `sig` (or find an unrelated
+  one of the same name).
+- References to a target signal don't include its uses in a bind.
+- `bind` was listed out of scope in §6.30; §6.39 G3 fixed its parsing.
+
+**Steps** (each ships alone, in this order).
+- **S1. Record the bind.** In `enterBind_directive`, record the target
+  (scope name, or the hierarchical instance path, plus the instance
+  list) with the instantiation. Either a new `binds` table (bind file
+  and line, target module, target instances, instance name, type), or a
+  `bind_target` column on the Instance row (see D1). The Instance row's
+  scope becomes the target module, so `u_tgt.inst_name` and document
+  symbols of the target know it; the bind file keeps a reference to it.
+- **S2. Resolution scope for connections.** When the cursor is inside a
+  bind's port or parameter list, the resolver uses the target module's
+  scope (its declarations, its imports, then the normal fallbacks other
+  than `$unit`) instead of the bind's scope. Covers definition, hover,
+  references, completion, signature help (a function call in a
+  connection: `f1({v1, 1'b0}, v2)` in the LRM's example) and document
+  highlight.
+- **S3. Instance targets.** `bind top.u_cpu ...` and `bind cpu : cpu1,
+  cpu2 ...`: resolve the instance path to its module type (instances
+  are recorded with their type), then as S2. With several listed
+  instances they share one module type, so one scope.
+- **S4. `.*`.** Hover/definition on the bound type's ports that `.*`
+  connects show the target signal of the same name, if one exists
+  (implicit connections are otherwise not navigable; skip if no
+  existing `.*` support is there to reuse).
+- **S5. References and rename.** A target signal's references include
+  the connections in every bind into its module, and rename edits them.
+- **S6. Diagnostics.**
+  - A bind target that names no known module, interface or instance
+    (warning, like an unresolved instantiation; library-aware as in
+    a7b2f6f).
+  - A connection name that isn't declared in the target scope (only if
+    the general "undeclared identifier" check exists by then; otherwise
+    skip).
+  - An instance name clashing with a name in the target module (error,
+    23.11).
+  - Interface target with a module/program instantiation (error,
+    footnote 4 of Syntax 23-9).
+- **S7. Design hierarchy views.** Bind targets as edges (noted as
+  missing in the hierarchy page section): the bound instance shows under
+  the target module.
+
+**Decisions.**
+- **D1: storage.** (a) A `binds` table. (b) Columns on the Instance row
+  (`bind_target`, `bind_instances`). (a) keeps the bind's own location
+  and the target separate, and one bind with several target instances
+  is one row. **Recommended: (a)**, with the Instance row placed under
+  the target module and pointing back to its bind.
+- **D2: target in another unit or a library DB.** The target is usually
+  in RTL, the bind in the testbench. Resolution has to search the whole
+  project and attached library DBs for the target module, the same way
+  instantiation resolution does. A target found in no DB: fall back to
+  today's behaviour (bind scope) and report S6's warning.
+- **D3: parameterized targets / generate blocks.** A target with
+  several specializations or a signal declared inside a generate block
+  of the target: (a) use the module's declarations ignoring generate
+  conditions (as elsewhere), (b) only the top level. **Recommended:
+  (a)**, matching how other module-scope lookups treat generate blocks.
+
+**Tests.**
+- Listener: `bind m chk u(.a(x));` at `$unit`, inside a module, with an
+  instance list, and with a hierarchical target; the recorded target and
+  scope.
+- LSP: target module `m` with `logic sig;`, a bind file whose own scope
+  also has a `sig`: definition on `sig` in `.a(sig)` goes to `m`'s;
+  hover shows `m`'s type; completion in the connection lists `m`'s
+  signals, not the bind scope's; references on `m.sig` include the bind
+  connection; a target-package wildcard import is visible, a `$unit`
+  declaration is not.
+- Diagnostics: unknown target, name clash, interface target with a
+  module instantiation.
+- ibex corpus: `core_ibex_fcov_bind.sv`'s connections resolve into
+  `ibex_core`.
+
+**Performance.** One extra scope lookup when the cursor is inside a
+bind; a bind lookup on references for a module-scope signal. Measure
+references on a signal of a module with binds in the ibex corpus.
+
+---
+
 ## Appendix A — Technology Stack Summary
 
 | Concern | Choice | Rationale |
