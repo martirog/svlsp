@@ -13302,7 +13302,8 @@ void f` and in a task; none for the LRM's 13.4/13.4.1 examples.
 
 ### 6.74 `bind`: Names in the Bound Instance Resolve in the Target Scope (LRM 23.11)
 
-**Status:** planned 2026-12-18, not started. Decisions D1-D3 open.
+**Status:** planned 2026-12-18, not started. Decisions D1-D3 taken
+2026-12-18 (the recommendations).
 
 **What the LRM says** (23.11).
 - `bind target_module inst_type inst_name (ports);` inserts the
@@ -13381,22 +13382,23 @@ void f` and in a task; none for the LRM's 13.4/13.4.1 examples.
   missing in the hierarchy page section): the bound instance shows under
   the target module.
 
-**Decisions.**
+**Decisions** (taken 2026-12-18: the recommendations).
 - **D1: storage.** (a) A `binds` table. (b) Columns on the Instance row
   (`bind_target`, `bind_instances`). (a) keeps the bind's own location
   and the target separate, and one bind with several target instances
-  is one row. **Recommended: (a)**, with the Instance row placed under
+  is one row. **Decided: (a)**, with the Instance row placed under
   the target module and pointing back to its bind.
 - **D2: target in another unit or a library DB.** The target is usually
   in RTL, the bind in the testbench. Resolution has to search the whole
   project and attached library DBs for the target module, the same way
-  instantiation resolution does. A target found in no DB: fall back to
-  today's behaviour (bind scope) and report S6's warning.
+  instantiation resolution does. **Decided:** a target found in no DB
+  falls back to today's behaviour (bind scope) and S6 reports the
+  warning.
 - **D3: parameterized targets / generate blocks.** A target with
   several specializations or a signal declared inside a generate block
   of the target: (a) use the module's declarations ignoring generate
-  conditions (as elsewhere), (b) only the top level. **Recommended:
-  (a)**, matching how other module-scope lookups treat generate blocks.
+  conditions (as elsewhere), (b) only the top level. **Decided: (a)**,
+  matching how other module-scope lookups treat generate blocks.
 
 **Tests.**
 - Listener: `bind m chk u(.a(x));` at `$unit`, inside a module, with an
