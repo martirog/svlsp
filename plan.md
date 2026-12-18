@@ -13047,8 +13047,46 @@ ownership lookup must stay a map hit after the first call.
 
 ### 6.72 Covergroup `option` and `type_option` Members (LRM 19.7, Tables 19-1 to 19-4)
 
-**Status:** planned 2026-12-18, not started. Decisions D1-D3 taken
-2026-12-18 (the recommendations).
+**Status:** S1-S6 done 2026-12-18 (decisions D1-D3 taken the same day:
+the recommendations). Not done: S3's last bullet (completing `0`/`1` as
+a `bit` option's value), and completion after a spaced dot
+(`option . m`) -- `dotCompletionContext` reads no spaced dot for any
+receiver; the spaced form parses and is checked.
+- S1: `coverage_option : IDENTIFIER '.' member_identifier '=' expression`;
+  the head is checked by S5. sv-tests: 0 regressions under LL and SLL
+  (1007 / 1004 files pass both). `walk_dump` identical on all of UVM
+  and ibex (0 errors). Parse time (`grammar_profile --sll --repeat 3`,
+  cold / warm): UVM 1.67 / 0.26 s before, 1.68 / 0.26 s after; ibex
+  (113 units, 1.5 M tokens, 21 more) 3.95-3.98 / 0.44-0.45 s before,
+  3.99-4.03 / 0.44-0.46 s after.
+- S2: `src/compiler/sv_coverage_options.h` -- the tables (name, type,
+  default, levels, definition-only, description) and the resolver-only
+  receiver tag `$cov_option/<level>/<d|p>` / `$cov_type_option/...`.
+- S3: completion by level in a definition (`coverageLevelAt`, text
+  only, in `block_context`), and through `inst.`, `inst.cp.`,
+  `inst[0].`, `T::`, `T::cp::` without the definition-only members;
+  `option`/`type_option` among a covergroup's bare names and after
+  `inst.` / `inst.cp.` (with Table 19-5's coverpoint methods). A
+  variable of a covergroup type now resolves to the Covergroup row
+  (owner), not the bare `$covergroup` tag.
+- S4: hover on a member (type, default, levels, definition-only, the
+  LRM text) and on `option`/`type_option`; definition and hover give
+  nothing for a member (no name-only fallback to an unrelated
+  `weight`).
+- S5: the walker's `coverage` check (code and diagnostics source
+  `coverage`, carried through the parse worker in `ParseError::code`):
+  bad head, unknown member, wrong level, set twice in one covergroup /
+  coverpoint / cross, a definition-only member assigned procedurally
+  (`x.option.per_instance = ...`, by the name alone).
+- S6: `Coverpoint` / `Cross` rows (no schema change: a new build resets
+  every file); ibex has 158 of them.
+- Tests: parser (LL and SLL), listener (rows, the LRM's own examples
+  clean, every S5 message), `test_coverage_options.cpp` (level scan,
+  completion at each level and procedurally, hover, definition, the
+  check's source through a cached recompile), Emacs `test_87` (4).
+  Unit 1504 cases (debug); UVM corpus 4445 / 38; `make perf-check`
+  small, uvm and uvm_src: no regression (uvm_src first diagnostics
+  4469 -> 4511 ms, within noise).
 
 **What a user wants.** `option.` and `type_option.` inside a
 covergroup, coverpoint or cross (and `cg_inst.option.`,

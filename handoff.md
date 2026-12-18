@@ -1,6 +1,6 @@
 # svlsp — Handoff Document
 
-**Last updated:** 2026-12-08 (§6.67-§6.70 done: re-exports, class-scoped lvalues, library/project duplicate rows, `--build-db --log-files`, built-in completion; 2026-12-07: §6.51-§6.66 done: every LSP request in plan.md's "LSP Coverage Review"; 2026-12-05: §6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
+**Last updated:** 2026-12-18 (§6.72 done: covergroup `option`/`type_option` -- grammar, completion, hover, the `coverage` check, Coverpoint/Cross rows; 2026-12-08: §6.67-§6.70 done: re-exports, class-scoped lvalues, library/project duplicate rows, `--build-db --log-files`, built-in completion; 2026-12-07: §6.51-§6.66 done: every LSP request in plan.md's "LSP Coverage Review"; 2026-12-05: §6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
 
 This file covers only **current state, what's next, and what you need to know
 to work in the repo**. The full design and implementation history of every
@@ -10,6 +10,20 @@ write-up) — read the relevant section there rather than looking for it here.
 ---
 
 ## Current state
+
+**§6.72 is done** (2026-12-18; plan.md §6.72 **Status:** has the
+write-up and numbers). `option`/`type_option` are identifiers in the
+grammar now (the `'option.'` tokens broke `x.option.m`, `T::type_option.m`
+and any variable named `option`); one table,
+`src/compiler/sv_coverage_options.h`, drives completion (by level,
+`coverageLevelAt` in `block_context`), hover and the walker's `coverage`
+check (diagnostics source and code `coverage`; the walker's
+`ParseError::code` now crosses the parse worker). New row kinds
+`Coverpoint` / `Cross`, scoped `<covergroup scope>::<covergroup>`; a
+covergroup-typed variable's receiver is now the Covergroup row. Unit
+1504 (debug), Emacs `test_87`, corpus 4445 / 38, `make perf-check`
+small / uvm / uvm_src clean. **Next: §6.73, then §6.74** (decisions
+taken).
 
 **§6.67-§6.70 are done** (2026-12-07/08; plan.md has each write-up and
 the batch numbers under §6.67), plus the re-export fix before them

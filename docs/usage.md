@@ -633,6 +633,31 @@ it on the next refresh
 ([Branch switches](#branch-switches-file-watching-and-svlsprefresh)) or
 when they are recompiled.
 
+## Covergroup options
+
+`option.` and `type_option.` complete the members the LRM allows where
+they are written (IEEE 1800-2017 Tables 19-1 to 19-4): in a covergroup,
+a coverpoint or a cross, or procedurally through an instance
+(`cg.option.`, `cg.cp.option.`) or the type (`cg_t::type_option.`),
+where the members only a covergroup definition may set are left out.
+Hover on a member shows its type, default, the levels it may be set at
+and the LRM's description.
+
+These are reported as errors, with the diagnostic code `coverage`:
+
+- a member that isn't an option (`option.bogus`), or isn't one of this
+  kind (`type_option.at_least`);
+- a member set where its level doesn't allow it (`option.auto_bin_max`
+  in a cross);
+- the same option set twice in one covergroup, coverpoint or cross;
+- `per_instance`, `get_inst_coverage`, `auto_bin_max`,
+  `detect_overlap` or `type_option.strobe` assigned outside the
+  covergroup definition.
+
+Coverpoints and crosses are symbols of their own: a labelled one, and an
+unlabelled coverpoint of a single variable (named after it), show in
+document symbols and resolve in `cg.cp.` and `cg_t::cp::`.
+
 ## Protected (encrypted) code: `` `pragma protect ``
 
 Vendor IP often comes encrypted (IEEE 1800 §34):
@@ -762,7 +787,7 @@ run.
 
 **Overrides** change the severity of any diagnostic, svlsp's own
 included, or turn it `off`. Each matches on any of `source` (`syntax`,
-`call`, `reference`, `import`, `library`, `lint`), `rule` (a lint rule
+`call`, `reference`, `import`, `library`, `coverage`, `lint`), `rule` (a lint rule
 id), `message` (a regex) and `files` / `excludeFiles` (here, without
 `files`, every file). When several match, the last one wins.
 
