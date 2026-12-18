@@ -13212,7 +13212,8 @@ Measure parse time on the UVM corpus before and after.
 ### 6.73 Functions Without a Return Type (LRM 13.4)
 
 **Status:** investigated 2026-12-18; the LRM settles it (below).
-Steps not started.
+Decisions D1, D2 and the S2 note taken 2026-12-18 (the
+recommendations). Steps not started.
 
 **The question.** Is `function f(int x); ... endfunction` (no return
 type) legal, and what does it return? The guess was that the return
@@ -13257,15 +13258,17 @@ no `return`.
   `return expr;` in a `void` one, is accepted).
 
 **Steps.**
-- **S1. Normalise the stored return type.** For an implicit type, store
+- **S1. Show the implicit return type** (per D1(b), at read time).
+  `displayDetail` (and whatever hover, signature help, completion and
+  call-receiver typing read) turns a Function's implicit detail into
   `logic` + signing + packed dimensions, spaced like other details
-  (`logic`, `logic [7:0]`, `logic signed [3:0]`). Hover/signature then
-  show the real type. Keep `new` untouched. This changes stored details,
-  so a schema/content bump for existing DBs (or a migration that leaves
-  old rows alone until recompiled; see D1).
-- **S2. Hover note.** For an implicit type, hover adds "(implicit)" so
-  the user can tell it wasn't written: `**Function** `logic f1(int x)`
-  (implicit return type, 13.4)`.
+  (`logic`, `logic [7:0]`, `logic signed [3:0]`). Implicit means the
+  stored detail is empty or starts with `[`, `signed` or `unsigned`.
+  Leave `new` untouched. No stored change and no schema bump; at the
+  next schema bump the walker stores the normalised type instead.
+- **S2. Hover note** (decided 2026-12-18: yes). For an implicit type,
+  hover adds "(implicit)" so the user can tell it wasn't written:
+  `**Function** `logic f1(int x)` (implicit return type, 13.4)`.
 - **S3. Diagnostics** (cross-file/semantic pass; error unless noted):
   - `return;` with no expression in a non-void function (13.4.1).
   - `return expr;` in a `void` function or a task.
@@ -13277,15 +13280,15 @@ no `return`.
   variable; it currently resolves to the function row by name, check
   that it isn't flagged or mis-resolved in a class method.
 
-**Decisions.**
+**Decisions** (taken 2026-12-18: the recommendations).
 - **D1: old DBs.** (a) Bump the schema so every DB recompiles. (b) Apply
   the rule at read time (`displayDetail`) for a Function whose detail is
   empty or starts with `[`/`signed`/`unsigned`, no stored change. (b) is
-  cheaper and needs no rebuild; **recommended: (b)**, then (a) at the
-  next schema bump anyway.
+  cheaper and needs no rebuild. **Decided: (b)**, then (a) at the next
+  schema bump anyway.
 - **D2: the "no return value" warning.** (a) Off. (b) A warning. (c) A
   hint. It needs statement-level analysis the DB doesn't have (§6.50
-  "Later"). **Recommended: (a)** until that linter exists.
+  "Later"). **Decided: (a)** until that linter exists.
 
 **Tests.** Listener: `function f`, `function [7:0] f`, `function
 signed [3:0] f`, `function void f`, `function int f`, a class method
