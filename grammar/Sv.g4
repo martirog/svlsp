@@ -1529,9 +1529,14 @@ coverage_spec_or_option :
     | attribute_instance* coverage_option ';'
 ;
 
+// IEEE writes `'option.'` and `'type_option.'` as single tokens; as
+// literals they turned every `x.option.` / `C::type_option.` /
+// `option . m` -- and any variable named `option` -- into a syntax error.
+// Neither is a keyword: the head is an identifier, checked to be `option`
+// or `type_option` after the parse, and a type option's constant
+// expression is an expression here (plan.md §6.72 S1).
 coverage_option :
-      'option.' member_identifier '=' expression
-    | 'type_option.' member_identifier '=' constant_expression
+      IDENTIFIER '.' member_identifier '=' expression
 ;
 
 coverage_spec :

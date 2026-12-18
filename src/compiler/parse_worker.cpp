@@ -154,6 +154,7 @@ void put(Writer& w, const ParseError& e)
     w.str(e.file);
     w.i32(e.severity);
     w.i32(e.endColumn);
+    w.str(e.code); // "coverage" for the walker's check (plan.md §6.72 S5)
 }
 
 void get(Reader& r, ParseError& e)
@@ -164,6 +165,7 @@ void get(Reader& r, ParseError& e)
     e.file     = r.str();
     e.severity  = r.i32();
     e.endColumn = r.i32();
+    e.code      = r.str();
 }
 
 void put(Writer& w, const ImportRecord& i)

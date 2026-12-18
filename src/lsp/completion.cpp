@@ -6,6 +6,7 @@
 #include "lsp/fuzzy_match.h"
 #include "lsp/sv_keywords.h"
 #include "lsp/sv_builtin_methods.h"
+#include "compiler/sv_coverage_options.h"
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -84,6 +85,34 @@ std::vector<Candidate> candidatesFromMethods(std::span<const BuiltinMethod> meth
     for (auto& m : methods)
         out.push_back({std::string(m.name), m.kind, std::string(m.detail)});
     return out;
+}
+
+// plan.md §6.72 S3: an `option` / `type_option` value's members, those
+// allowed at its level (Tables 19-2, 19-4), less the definition-only ones
+// outside the definition. Each documented from the table.
+std::vector<Candidate> coverageOptionCandidates(const CoverageOptionTag& tag)
+{
+    std::vector<Candidate> out;
+    for (const auto& o : coverageOptions(tag.typeOption)) {
+        if (!(o.levels & tag.level) || (tag.procedural && o.definitionOnly)) continue;
+        Candidate c{std::string(o.name), lsp::CompletionItemKind::Property,
+                    std::string(o.type) + " (default " + std::string(o.defaultValue) + ")"};
+        c.doc = std::string(o.description);
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
+// `option` and `type_option` themselves (19.7, 19.7.1).
+std::vector<Candidate> coverageOptionHeads()
+{
+    Candidate option{"option", lsp::CompletionItemKind::Property, "instance options"};
+    option.doc = "This covergroup, coverpoint or cross instance's options (LRM 19.7, "
+                 "Table 19-1).";
+    Candidate type{"type_option", lsp::CompletionItemKind::Property, "type options"};
+    type.doc = "The covergroup type's options, shared by every instance (LRM 19.7.1, "
+               "Table 19-3).";
+    return {std::move(option), std::move(type)};
 }
 
 // Filters and (when `fuzzyEnabled`) ranks `candidates` against `prefix`,
@@ -638,7 +667,27 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
             return buildCompletionItems(db, candidates, prefix, fuzzyEnabled, labelDetails);
         }
         Binder binder;
-        if (recv->builtin == "$root") {
+        const auto optionTag = parseCoverageOptionTag(recv->builtin);
+        const std::string ownerKind = recv->owner ? recv->owner->kind : "";
+        if (optionTag) {
+            candidates = coverageOptionCandidates(*optionTag);
+        } else if (ownerKind == "Covergroup" || ownerKind == "Coverpoint" ||
+                   ownerKind == "Cross") {
+            // A covergroup instance: its coverpoints and crosses, its
+            // methods (Table 19-5) and its options (plan.md §6.72 S3, S6).
+            const auto& o = *recv->owner;
+            if (ownerKind == "Covergroup")
+                candidates = candidatesFromRows(
+                    db.findSymbolsInScope(o.scope.empty() ? o.name : o.scope + "::" + o.name));
+            auto methods = candidatesFromMethods(ownerKind == "Covergroup"
+                                                     ? std::span<const BuiltinMethod>(
+                                                           COVERGROUP_METHODS)
+                                                     : std::span<const BuiltinMethod>(
+                                                           COVERPOINT_METHODS));
+            candidates.insert(candidates.end(), methods.begin(), methods.end());
+            auto heads = coverageOptionHeads();
+            candidates.insert(candidates.end(), heads.begin(), heads.end());
+        } else if (recv->builtin == "$root") {
             candidates = candidatesFromRows(topLevelDesignUnits(db));
         } else if (recv->owner && recv->owner->kind != "Class") {
             // A struct, interface, module or named block: its own rows; a
@@ -663,6 +712,10 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
                 };
             candidates =
                 candidatesForResolvedType(db, type, path, db.enclosingClassScopesAt(path, at));
+            if (type == CONTAINER_COVERGROUP) { // an element of a covergroup array
+                auto heads = coverageOptionHeads();
+                candidates.insert(candidates.end(), heads.begin(), heads.end());
+            }
             if (isSuperInConstructor(db, path, at, dot->segments))
                 candidates.push_back(superNewCandidate(db, type, path));
         }
@@ -749,6 +802,12 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
     }
     if (inConstraint)
         std::erase_if(rows, [](const SymbolRow& r) { return r.kind == "Constraint"; });
+    // In a covergroup definition, its `option` and `type_option` (§6.72 S3).
+    if (offset && !inConstraint && coverageLevelAt(docText, *offset)) {
+        auto heads = coverageOptionHeads();
+        for (auto& h : heads) h.rank = -1;
+        candidates.insert(candidates.end(), heads.begin(), heads.end());
+    }
     auto local = candidatesFromRows(rows);
     candidates.insert(candidates.end(), std::make_move_iterator(local.begin()),
                       std::make_move_iterator(local.end()));

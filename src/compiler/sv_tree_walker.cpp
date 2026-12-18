@@ -1,12 +1,15 @@
 #include "compiler/sv_tree_walker.h"
 #include "compiler/doc_comment.h"
+#include "compiler/sv_coverage_options.h"
 #include "SvBaseListener.h"
 #include "SvLexer.h"
 #include "SvParser.h"
 #include <antlr4-runtime.h>
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <optional>
+#include <tuple>
 
 // ---------------------------------------------------------------------------
 // Source map translation helper
@@ -449,6 +452,40 @@ static std::string extractCalleeScope(const std::string& idText)
     return scope;
 }
 
+// A simple identifier's text (no select, dot or scope).
+static bool isIdentifierText(const std::string& t)
+{
+    if (t.empty() || !(std::isalpha(static_cast<unsigned char>(t[0])) || t[0] == '_'))
+        return false;
+    return std::all_of(t.begin(), t.end(), [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$';
+    });
+}
+
+// The terminals under `tree`, in order.
+static void collectTerminals(antlr4::tree::ParseTree* tree,
+                             std::vector<antlr4::tree::TerminalNode*>& out)
+{
+    if (auto* t = dynamic_cast<antlr4::tree::TerminalNode*>(tree)) {
+        out.push_back(t);
+        return;
+    }
+    for (auto* child : tree->children) collectTerminals(child, out);
+}
+static std::vector<antlr4::tree::TerminalNode*> terminals(antlr4::tree::ParseTree* tree)
+{
+    std::vector<antlr4::tree::TerminalNode*> out;
+    collectTerminals(tree, out);
+    return out;
+}
+static antlr4::tree::TerminalNode* firstTerminal(antlr4::tree::ParseTree* tree)
+{
+    if (auto* t = dynamic_cast<antlr4::tree::TerminalNode*>(tree)) return t;
+    for (auto* child : tree->children)
+        if (auto* t = firstTerminal(child)) return t;
+    return nullptr;
+}
+
 // ---------------------------------------------------------------------------
 // SvErrorListener — collects ANTLR4 syntax errors into ParseError[]
 // ---------------------------------------------------------------------------
@@ -498,6 +535,8 @@ public:
     const std::vector<InstantiationRecord>& instantiations() const { return m_instantiations; }
     const std::vector<CallRecord>&   calls() const { return m_calls; }
     const std::vector<TypeRefRecord>& typeRefs() const { return m_typeRefs; }
+    // plan.md §6.72 S5: the `coverage` check's errors, code "coverage".
+    const std::vector<ParseError>& coverageErrors() const { return m_coverageErrors; }
     const std::unordered_map<std::string, std::string>& includeScopes() const {
         return m_includeScopes;
     }
@@ -1196,9 +1235,123 @@ public:
     }
 
     void enterCovergroup_declaration(SvParser::Covergroup_declarationContext* ctx) override {
+        m_cov = CovergroupState{};
+        m_cov.inside = true;
         if (ctx->covergroup_identifier().empty()) return;
-        pushId(ParseRecordKind::Covergroup, ctx->covergroup_identifier(0)->IDENTIFIER(), ctx,
-               currentScope());
+        auto* id = ctx->covergroup_identifier(0)->IDENTIFIER();
+        pushId(ParseRecordKind::Covergroup, id, ctx, currentScope());
+        if (!id) return;
+        const std::string chain = currentScopeChain();
+        m_cov.scope = chain.empty() ? id->getText() : chain + "::" + id->getText();
+    }
+    void exitCovergroup_declaration(SvParser::Covergroup_declarationContext*) override {
+        m_cov = CovergroupState{};
+    }
+
+    // plan.md §6.72 S6: coverpoints and crosses, scoped by their covergroup.
+    // An unlabelled coverpoint on one variable is named after it (LRM 19.5).
+    void enterCover_point(SvParser::Cover_pointContext* ctx) override {
+        m_cov.level = COV_COVERPOINT;
+        m_cov.target = ctx;
+        if (m_cov.scope.empty()) return;
+        if (auto* label = ctx->cover_point_identifier()) {
+            pushIdInScope(ParseRecordKind::Coverpoint, label->IDENTIFIER(), ctx, m_cov.scope);
+        } else if (auto* e = ctx->expression(0); e && isIdentifierText(e->getText())) {
+            if (auto* id = dynamic_cast<antlr4::tree::TerminalNode*>(
+                    e->getToken(SvParser::IDENTIFIER, 0)))
+                pushIdInScope(ParseRecordKind::Coverpoint, id, ctx, m_cov.scope);
+            else if (auto* t = firstTerminal(e); t && t->getText() == e->getText())
+                pushIdInScope(ParseRecordKind::Coverpoint, t, ctx, m_cov.scope);
+        }
+    }
+    void exitCover_point(SvParser::Cover_pointContext*) override {
+        m_cov.level = COV_COVERGROUP;
+        m_cov.target = nullptr;
+    }
+    void enterCover_cross(SvParser::Cover_crossContext* ctx) override {
+        m_cov.level = COV_CROSS;
+        m_cov.target = ctx;
+        if (auto* label = ctx->cross_identifier(); label && !m_cov.scope.empty())
+            pushIdInScope(ParseRecordKind::Cross, label->IDENTIFIER(), ctx, m_cov.scope);
+    }
+    void exitCover_cross(SvParser::Cover_crossContext*) override {
+        m_cov.level = COV_COVERGROUP;
+        m_cov.target = nullptr;
+    }
+
+    // plan.md §6.72 S5: `option.m = ...;` / `type_option.m = ...;` in a
+    // covergroup definition -- the head, the member, the level it is set at
+    // (Tables 19-2, 19-4), and each option set once per covergroup,
+    // coverpoint or cross (19.7).
+    void enterCoverage_option(SvParser::Coverage_optionContext* ctx) override {
+        auto* head = ctx->IDENTIFIER();
+        if (!head) return;
+        const std::string headText = head->getText();
+        if (headText != "option" && headText != "type_option") {
+            coverageError(head->getSymbol(), headText.size(),
+                          "expected 'option' or 'type_option', not '" + headText + "'");
+            return;
+        }
+        auto* mid = ctx->member_identifier();
+        auto* memberTok = mid ? firstTerminal(mid) : nullptr;
+        if (!memberTok) return;
+        const bool typeOption = headText == "type_option";
+        const std::string member = memberTok->getText();
+        const char* table = typeOption ? "LRM Table 19-3" : "LRM Table 19-1";
+        const auto* opt = findCoverageOption(typeOption, member);
+        if (!opt) {
+            coverageError(memberTok->getSymbol(), member.size(),
+                          "'" + member + "' is not a coverage " +
+                              (typeOption ? "type option" : "option") + " (" + table + ")");
+            return;
+        }
+        const auto level = static_cast<CoverageLevel>(m_cov.level);
+        if (!(opt->levels & level)) {
+            coverageError(memberTok->getSymbol(), member.size(),
+                          headText + "." + member + " can't be set in a " +
+                              std::string(coverageLevelName(level)) + " (" +
+                              (typeOption ? "LRM Table 19-4" : "LRM Table 19-2") + ")");
+            return;
+        }
+        const auto key = std::make_tuple(m_cov.target, typeOption, member);
+        const int line = static_cast<int>(memberTok->getSymbol()->getLine());
+        if (auto [it, fresh] = m_cov.set.try_emplace(key, line); !fresh) {
+            coverageError(memberTok->getSymbol(), member.size(),
+                          headText + "." + member + " is already set on line " +
+                              std::to_string(translateLine(it->second, m_sourceMap).second) +
+                              " (LRM 19.7)");
+        }
+    }
+
+    // A definition-only option assigned procedurally: `cg.option.per_instance
+    // = 1;`, `cg_t::type_option.strobe = 1;` (19.7, 19.7.1; plan.md §6.72
+    // S5). By the name alone: `.option.<one of those>` is no struct path
+    // anyone writes.
+    void enterVariable_lvalue(SvParser::Variable_lvalueContext* ctx) override {
+        if (m_cov.inside || !ctx->hierarchical_variable_identifier()) return;
+        auto* hvi = ctx->hierarchical_variable_identifier();
+        const std::string text = hvi->getText();
+        const size_t lastDot = text.rfind('.');
+        if (lastDot == std::string::npos) return;
+        const std::string member = text.substr(lastDot + 1);
+        size_t headStart = text.find_last_of(".:", lastDot - 1);
+        headStart = headStart == std::string::npos ? 0 : headStart + 1;
+        std::string head = text.substr(headStart, lastDot - headStart);
+        if (headStart == 0 && ctx->class_scope()) {
+            // `g1::type_option.strobe`: the head follows the class scope.
+        } else if (headStart == 0) {
+            return; // a bare `option.x`: no covergroup in front
+        }
+        if (head != "option" && head != "type_option") return;
+        const auto* opt = findCoverageOption(head == "type_option", member);
+        if (!opt || !opt->definitionOnly) return;
+        antlr4::tree::TerminalNode* last = nullptr;
+        for (auto* t : terminals(hvi))
+            if (t->getText() == member) last = t;
+        if (!last) return;
+        coverageError(last->getSymbol(), member.size(),
+                      head + "." + member +
+                          " can only be set in the covergroup definition (LRM 19.7)");
     }
 
     // ---- Leaf declarations a package can export (plan.md §6.37) ----
@@ -1803,6 +1956,18 @@ private:
     std::string               m_itemAccessScope; // the class scope chain it applies in
     bool                      m_itemStatic = false; // current class item is `static`
     bool                      m_itemRand = false;   // current class item is `rand`/`randc`
+    // The covergroup being walked (plan.md §6.72): its rows' scope, the
+    // level an option is set at, and the options set so far per coverpoint
+    // / cross (nullptr: the covergroup itself).
+    struct CovergroupState {
+        bool        inside = false;
+        std::string scope;
+        uint8_t     level = COV_COVERGROUP;
+        antlr4::ParserRuleContext* target = nullptr;
+        std::map<std::tuple<antlr4::ParserRuleContext*, bool, std::string>, int> set;
+    };
+    CovergroupState           m_cov;
+    std::vector<ParseError>   m_coverageErrors;
 
     // One tf_port_item's name, direction and type after LRM 13.3's
     // inheritance rules. A default-constructed TfPort stands for "no
@@ -2135,6 +2300,18 @@ private:
         m_records.back().isRand   = inItem && m_itemRand;
     }
 
+    // An Error over `len` characters at `tok`, the `coverage` check's.
+    void coverageError(antlr4::Token* tok, size_t len, std::string message) {
+        const int compiledLine = static_cast<int>(tok->getLine());
+        auto [file, line] = translateLine(compiledLine, m_sourceMap);
+        const int col = translateColumn(compiledLine,
+                                        static_cast<int>(tok->getCharPositionInLine()),
+                                        m_sourceMap);
+        ParseError e{line, col, std::move(message), file, 1, col + static_cast<int>(len)};
+        e.code = "coverage";
+        m_coverageErrors.push_back(std::move(e));
+    }
+
     // ---- Doc comments (plan.md §6.31) ----
 
     static bool isComment(const antlr4::Token* t) {
@@ -2365,6 +2542,12 @@ WalkResult SvTreeWalker::walk(const std::string& source,
     antlr4::tree::ParseTreeWalker::DEFAULT.walk(&listener, tree);
     listener.finishTokens();
 
-    return {listener.records(), errListener.errors(), listener.imports(), listener.instantiations(),
-            listener.calls(), listener.includeScopes(), listener.typeRefs()};
+    // The `coverage` check's errors travel with the syntax errors, told
+    // apart by their code (plan.md §6.72 S5).
+    auto errors = errListener.errors();
+    errors.insert(errors.end(), listener.coverageErrors().begin(),
+                  listener.coverageErrors().end());
+    return {listener.records(), std::move(errors), listener.imports(),
+            listener.instantiations(), listener.calls(), listener.includeScopes(),
+            listener.typeRefs()};
 }

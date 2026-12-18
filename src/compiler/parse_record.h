@@ -47,7 +47,7 @@ enum class ParseRecordKind {
     TypeParameter, // `parameter type T = int` / `localparam type` / `#(type T)`; detail
                    // is the default type ("" for none; plan.md §6.21 step 1)
     Covergroup,    // `covergroup name ...`: a leaf row, so the type is declared
-                   // (plan.md §6.21 step 3); coverpoints aren't recorded
+                   // (plan.md §6.21 step 3)
     // Leaf rows, so a package's `import p::name` of one finds it (plan.md
     // §6.37); their ports and bodies aren't recorded.
     Sequence,      // `sequence name ...`
@@ -56,6 +56,12 @@ enum class ParseRecordKind {
     Checker,       // `checker name ...`
     Constraint,    // a class's `constraint name ...` (or its prototype), scoped by
                    // the class (plan.md §6.70 S4)
+    // plan.md §6.72 S6: a covergroup's coverpoint / cross, scoped
+    // `<covergroup's scope>::<covergroup>`. A coverpoint is named by its
+    // label, else by its variable when it covers just one (LRM 19.5); an
+    // unlabelled cross has no row.
+    Coverpoint,
+    Cross,
 };
 
 // Reserved ParseRecord::detail values for built-in container/data types with
@@ -154,8 +160,10 @@ struct ParseError {
     int         endColumn{0};
     // The id it is published and suppressed by (plan.md §6.55 S0): a lint
     // rule's id, else its check's public name (`syntax`, `call`, ...).
-    // Set where diagnostics are published; never stored or sent by the
-    // parse worker.
+    // Set where diagnostics are published, except the walker's own
+    // "coverage" errors (plan.md §6.72 S5), which carry it from the walk --
+    // through the parse worker too -- so the controller can store them
+    // under their own source. Never stored as a column.
     std::string code{};
 };
 

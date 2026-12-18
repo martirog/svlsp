@@ -1,4 +1,6 @@
 #include "lsp/symbol_resolution.h"
+#include "compiler/sv_coverage_options.h"
+#include "lsp/block_context.h"
 #include "lsp/symbol_utils.h"
 #include <algorithm>
 #include <cctype>
@@ -324,7 +326,14 @@ private:
     std::optional<SymbolRow> resolveTypeName(const std::string& type, const std::string& ctxPath,
                                              SrcPos ctxAt, bool valueType = false,
                                              TypeBindings* bindings = nullptr) const;
-    std::string builtinThroughType(std::string type, std::string ctxPath, SrcPos ctxAt) const;
+    std::string builtinThroughType(std::string type, std::string ctxPath, SrcPos ctxAt,
+                                   std::optional<SymbolRow>* covergroup = nullptr) const;
+    // plan.md §6.72: the Covergroup a `C::cp::` qualifier names, then its
+    // Coverpoint / Cross; nullopt unless every segment is one.
+    std::optional<SymbolRow> coverageRowForQualifier(const std::vector<std::string>& q,
+                                                     SrcPos at) const;
+    // The covergroup level the cursor at `at` is in, from the text.
+    std::optional<CoverageLevel> coverageLevelAtPos(SrcPos at) const;
     std::optional<SymbolRow> followTypedef(const SymbolRow& td, bool valueType,
                                            TypeBindings* bindings = nullptr,
                                            const TypeBindings& outer = {}) const;
@@ -950,6 +959,28 @@ std::optional<SymbolRow> Resolver::memberOf(const SymbolRow& owner, const std::s
     return memberInScope(owner.scope, name, prefer);
 }
 
+std::optional<SymbolRow> Resolver::coverageRowForQualifier(const std::vector<std::string>& q,
+                                                           SrcPos at) const
+{
+    if (q.empty()) return std::nullopt;
+    auto row = lookupBare(m_path, at, q[0], KindFilter::TypeLike);
+    if (!row || row->kind != "Covergroup") return std::nullopt;
+    for (size_t i = 1; i < q.size(); ++i) {
+        auto m = memberInScope(qualifiedScopeOf(*row), q[i], KindFilter::Any);
+        if (!m || (m->kind != "Coverpoint" && m->kind != "Cross")) return std::nullopt;
+        row = std::move(m);
+    }
+    return row;
+}
+
+std::optional<CoverageLevel> Resolver::coverageLevelAtPos(SrcPos at) const
+{
+    const auto offset = offsetForPosition(m_text, static_cast<unsigned>(at.line - 1),
+                                          static_cast<unsigned>(at.col));
+    if (!offset) return std::nullopt;
+    return coverageLevelAt(m_text, *offset);
+}
+
 std::optional<SymbolRow> Resolver::rootMember(const std::string& name) const
 {
     std::vector<SymbolRow> units;
@@ -969,7 +1000,8 @@ std::optional<SymbolRow> Resolver::rootMember(const std::string& name) const
 // typedef of a container or built-in (`typedef int q_t[$];` is "$queue",
 // plan.md §6.70 S1), followed through typedefs of typedefs, or a
 // covergroup ("$covergroup", S5). "" for anything else.
-std::string Resolver::builtinThroughType(std::string type, std::string ctxPath, SrcPos ctxAt) const
+std::string Resolver::builtinThroughType(std::string type, std::string ctxPath, SrcPos ctxAt,
+                                         std::optional<SymbolRow>* covergroup) const
 {
     for (int depth = 0; depth < 8 && !type.empty(); ++depth) {
         std::optional<SymbolRow> r;
@@ -978,7 +1010,10 @@ std::string Resolver::builtinThroughType(std::string type, std::string ctxPath, 
         else
             r = lookupBare(ctxPath, ctxAt, type, KindFilter::TypeLike);
         if (!r) return "";
-        if (r->kind == "Covergroup") return CONTAINER_COVERGROUP;
+        if (r->kind == "Covergroup") {
+            if (covergroup) *covergroup = r;
+            return CONTAINER_COVERGROUP;
+        }
         if (r->kind != "Typedef" || isForwardTypedef(*r) || r->detail.empty()) return "";
         const std::string first = firstTypeLayer(r->detail);
         if (first != r->detail || (first[0] == '$' && first.rfind("$unit::", 0) != 0) ||
@@ -996,8 +1031,12 @@ ReceiverType Resolver::typeOfRow(const SymbolRow& row, int indexDepth,
 {
     if (row.kind == "Block" || isView(row) || (isDesignUnit(row) && indexDepth == 0))
         return {row, ""};
-    // An embedded covergroup is also its instance (`cg.sample()`, §6.70 S5).
-    if (row.kind == "Covergroup" && indexDepth == 0) return {std::nullopt, CONTAINER_COVERGROUP};
+    // An embedded covergroup is also its instance (`cg.sample()`, §6.70 S5);
+    // it owns its coverpoints and crosses (§6.72 S6), which own their
+    // `option`s.
+    if ((row.kind == "Covergroup" || row.kind == "Coverpoint" || row.kind == "Cross") &&
+        indexDepth == 0)
+        return {row, ""};
     if (row.kind == "Constraint" && indexDepth == 0) return {std::nullopt, CONTAINER_CONSTRAINT};
     std::string detail;
     if (row.kind == "Signal" || row.kind == "Parameter" || row.kind == "Member" ||
@@ -1060,8 +1099,12 @@ ReceiverType Resolver::typeOfRow(const SymbolRow& row, int indexDepth,
                                         ownerBindings);
     }
     if (out.owner) return out;
-    if (std::string builtin = builtinThroughType(type, row.filePath, posOf(row)); !builtin.empty())
+    std::optional<SymbolRow> covergroup;
+    if (std::string builtin = builtinThroughType(type, row.filePath, posOf(row), &covergroup);
+        !builtin.empty()) {
+        if (covergroup) return {covergroup, ""}; // `g1 gi;`: gi's members are g1's (§6.72)
         return {std::nullopt, std::move(builtin)};
+    }
     return {std::nullopt, type};
 }
 
@@ -1090,7 +1133,22 @@ std::optional<ReceiverType> Resolver::receiverType(const std::vector<ChainSegmen
     if (segs.empty()) return std::nullopt;
     const auto& first = segs[0];
     ReceiverType type;
-    if (!first.qualifier.empty()) {
+    const bool optionHead = !first.isCall && first.indexDepth == 0 &&
+                            isCoverageOptionHead(first.name);
+    std::optional<CoverageLevel> definitionLevel;
+    if (optionHead && first.qualifier.empty()) definitionLevel = coverageLevelAtPos(at);
+    if (optionHead && !first.qualifier.empty()) {
+        // `g1::type_option.`, `g1::cp::type_option.` (plan.md §6.72 S3).
+        auto row = coverageRowForQualifier(first.qualifier, at);
+        if (!row) return std::nullopt;
+        CoverageOptionTag tag{first.name == "type_option", COV_COVERGROUP, true};
+        if (row->kind == "Coverpoint") tag.level = COV_COVERPOINT;
+        if (row->kind == "Cross") tag.level = COV_CROSS;
+        type.builtin = coverageOptionTag(tag);
+    } else if (definitionLevel) {
+        // `option.` in a covergroup definition: the level it is written at.
+        type.builtin = coverageOptionTag({first.name == "type_option", *definitionLevel, false});
+    } else if (!first.qualifier.empty()) {
         // `uvm_factory::get().`, `pkg::cfg.` (plan.md §6.44 S4): the member
         // of the scope the qualifier names, as `A::B::name` resolves. With
         // the qualifier's specialization (`C::type_id::`, S6).
@@ -1128,6 +1186,19 @@ std::optional<ReceiverType> Resolver::receiverType(const std::vector<ChainSegmen
 
     for (size_t i = 1; i < segs.size(); ++i) {
         std::optional<SymbolRow> m;
+        // `cg.option`, `cg.cp.type_option` (plan.md §6.72 S3).
+        if (!segs[i].isCall && segs[i].indexDepth == 0 && isCoverageOptionHead(segs[i].name)) {
+            std::optional<CoverageLevel> level;
+            if (type.builtin == CONTAINER_COVERGROUP) level = COV_COVERGROUP;
+            if (type.owner && type.owner->kind == "Covergroup") level = COV_COVERGROUP;
+            if (type.owner && type.owner->kind == "Coverpoint") level = COV_COVERPOINT;
+            if (type.owner && type.owner->kind == "Cross") level = COV_CROSS;
+            if (level) {
+                type = {std::nullopt,
+                        coverageOptionTag({segs[i].name == "type_option", *level, true})};
+                continue;
+            }
+        }
         if (type.builtin == "$root" && !segs[i].isCall) {
             m = rootMember(segs[i].name);
         } else {
@@ -1412,6 +1483,14 @@ std::optional<ResolvedSymbol> Resolver::resolveAt(size_t offset, int depth)
             i = k - 2;
         }
         std::reverse(segs.begin(), segs.end());
+        // `g1::a`, `g1::type_option` (plan.md §6.72): a covergroup's
+        // coverpoint or cross; its options are no row.
+        if (auto cov = coverageRowForQualifier(segs, at)) {
+            if (isCoverageOptionHead(word)) return std::nullopt;
+            if (auto m = memberInScope(qualifiedScopeOf(*cov), word, KindFilter::Any))
+                return ResolvedSymbol{*m, true};
+            return std::nullopt;
+        }
         TypeBindings qb;
         auto scope = resolveQualifierScope(segs, m_path, at, &qb);
         if (!scope) return fallback(word);
@@ -1455,6 +1534,8 @@ std::optional<ResolvedSymbol> Resolver::resolveAt(size_t offset, int depth)
             return std::nullopt;
         }
         auto type = receiverType(dotCtx->segments, at);
+        // An option's member is no row, and no other `weight` (§6.72).
+        if (type && parseCoverageOptionTag(type->builtin)) return std::nullopt;
         if (!type || !type->owner) return fallback(word);
         const SymbolRow& owner = *type->owner;
         const KindFilter prefer = followedByParen ? KindFilter::Callable : KindFilter::Value;
@@ -1467,6 +1548,8 @@ std::optional<ResolvedSymbol> Resolver::resolveAt(size_t offset, int depth)
     }
 
     // 4. bare `word`
+    // A covergroup's own `option` is built in (plan.md §6.72).
+    if (isCoverageOptionHead(word) && coverageLevelAt(m_text, start)) return std::nullopt;
     const KindFilter filter = followedByScope ? KindFilter::ScopeLike : KindFilter::Any;
     if (auto r = lookupBare(m_path, at, word, filter)) {
         // An inherited member (`req` in a `uvm_driver #(my_item)` subclass)

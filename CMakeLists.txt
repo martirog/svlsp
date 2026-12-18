@@ -333,6 +333,7 @@ add_executable(unit_tests
     tests/unit/lsp/test_symbol_resolution.cpp
     tests/unit/lsp/test_completion_visibility.cpp
     tests/unit/lsp/test_completion_scope.cpp
+    tests/unit/lsp/test_coverage_options.cpp
     tests/unit/lsp/test_completion_with.cpp
     tests/unit/lint/test_lint_rules.cpp
     tests/unit/lsp/test_completion_specialization.cpp

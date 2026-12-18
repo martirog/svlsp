@@ -4,6 +4,7 @@
 // array method's or a covergroup bin's `with ( ... )`, or a macro call's
 // argument. Text only -- what the names resolve to is completion's job.
 
+#include "compiler/sv_coverage_options.h"
 #include "lsp/symbol_utils.h"
 
 #include <functional>
@@ -66,3 +67,10 @@ using MacroLookup = std::function<std::optional<MacroText>(const std::string&)>;
 // `` `uvm_rand_send `` -> `SEQ_OR_ITEM.randomize() with CONSTRAINTS`: 0.
 std::optional<size_t> randomizedArgument(const MacroLookup& lookup, const std::string& macro,
                                          size_t argIndex);
+
+// The covergroup level of `offset` in `text` (plan.md §6.72 S3): inside a
+// covergroup's body, COV_COVERGROUP; inside a coverpoint's or cross's
+// `{ }` (not a bins value list in it), COV_COVERPOINT / COV_CROSS. nullopt
+// outside a covergroup, in its header (up to its first `;`) and in any
+// other brace. Text only; reads back to the nearest `covergroup`.
+std::optional<CoverageLevel> coverageLevelAt(const std::string& text, size_t offset);

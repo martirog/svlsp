@@ -66,6 +66,8 @@ static std::string kindStr(ParseRecordKind k)
     case ParseRecordKind::Let:           return "Let";
     case ParseRecordKind::Checker:       return "Checker";
     case ParseRecordKind::Constraint:    return "Constraint";
+    case ParseRecordKind::Coverpoint:    return "Coverpoint";
+    case ParseRecordKind::Cross:         return "Cross";
     }
     return "Unknown";
 }

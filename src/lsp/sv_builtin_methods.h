@@ -246,6 +246,16 @@ inline constexpr BuiltinMethod COVERGROUP_METHODS[] = {
     {"stop",              "stop()",                            lsp::CompletionItemKind::Method},
 };
 
+// A coverpoint's or cross's methods (LRM Table 19-5; plan.md §6.72 S6).
+inline constexpr BuiltinMethod COVERPOINT_METHODS[] = {
+    {"get_coverage",      "get_coverage(ref int covered, ref int total)",
+                                                               lsp::CompletionItemKind::Method},
+    {"get_inst_coverage", "get_inst_coverage(ref int covered, ref int total)",
+                                                               lsp::CompletionItemKind::Method},
+    {"start",             "start()",                           lsp::CompletionItemKind::Method},
+    {"stop",              "stop()",                            lsp::CompletionItemKind::Method},
+};
+
 // A rand/randc class property's method (LRM 18.8; plan.md §6.70 S4).
 inline constexpr BuiltinMethod RAND_VARIABLE_METHODS[] = {
     {"rand_mode", "rand_mode(on_off)", lsp::CompletionItemKind::Method},

@@ -361,3 +361,65 @@ std::optional<size_t> randomizedArgument(const MacroLookup& lookup, const std::s
 {
     return randomizedArgumentAt(lookup, macro, argIndex, 0);
 }
+
+namespace {
+// The last whole word `word` starting before `end` in `t`, npos if none.
+size_t lastWordBefore(const std::string& t, std::string_view word, size_t end)
+{
+    for (size_t pos = end; pos > 0;) {
+        const size_t at = t.rfind(word, pos - 1);
+        if (at == std::string::npos) return std::string::npos;
+        const bool startOk = at == 0 || !idChar(t[at - 1]);
+        const bool endOk = at + word.size() >= t.size() || !idChar(t[at + word.size()]);
+        if (startOk && endOk && at + word.size() <= end) return at;
+        if (at == 0) return std::string::npos;
+        pos = at;
+    }
+    return std::string::npos;
+}
+} // namespace
+
+std::optional<CoverageLevel> coverageLevelAt(const std::string& text, size_t offset)
+{
+    offset = std::min(offset, text.size());
+    const size_t open = lastWordBefore(text, "covergroup", offset);
+    if (open == std::string::npos) return std::nullopt;
+    const size_t close = lastWordBefore(text, "endgroup", offset);
+    if (close != std::string::npos && close > open) return std::nullopt;
+    const size_t from = open + std::string_view("covergroup").size();
+    const std::string body = blankCommentsAndStrings(text.substr(from, offset - from));
+
+    bool headerDone = false;
+    int braces = 0, parens = 0;
+    uint8_t statement = COV_COVERGROUP; // what the current top-level item is
+    uint8_t opened = COV_COVERGROUP;    // what the open top-level `{` belongs to
+    for (size_t i = 0; i < body.size();) {
+        const char c = body[i];
+        if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
+            size_t j = i;
+            while (j < body.size() && idChar(body[j])) ++j;
+            if (headerDone && braces == 0 && parens == 0) {
+                const std::string_view w(body.data() + i, j - i);
+                if (w == "coverpoint") statement = COV_COVERPOINT;
+                else if (w == "cross") statement = COV_CROSS;
+            }
+            i = j;
+            continue;
+        }
+        if (c == '(') ++parens;
+        else if (c == ')' && parens > 0) --parens;
+        else if (c == '{' && parens == 0) {
+            if (braces++ == 0) opened = statement;
+        } else if (c == '}' && parens == 0 && braces > 0) {
+            if (--braces == 0) statement = COV_COVERGROUP;
+        } else if (c == ';' && braces == 0 && parens == 0) {
+            headerDone = true;
+            statement = COV_COVERGROUP;
+        }
+        ++i;
+    }
+    if (!headerDone || parens > 0) return std::nullopt;
+    if (braces == 0) return COV_COVERGROUP;
+    if (braces == 1 && opened != COV_COVERGROUP) return static_cast<CoverageLevel>(opened);
+    return std::nullopt; // inside a bins value list, or a brace of no coverpoint/cross
+}

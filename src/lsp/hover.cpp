@@ -1,4 +1,5 @@
 #include "lsp/hover.h"
+#include "compiler/sv_coverage_options.h"
 #include "lsp/macro_resolution.h"
 #include "lsp/symbol_resolution.h"
 #include "lsp/symbol_utils.h"
@@ -27,6 +28,85 @@ lsp::TextDocument_HoverResult macroHover(const MacroNameAt& at, SymbolDatabase& 
     hover.contents = lsp::MarkupContent{lsp::MarkupKind::Markdown, std::move(content)};
     hover.range    = makeRange(static_cast<int>(at.line) + 1, static_cast<int>(at.character),
                                static_cast<int>(at.name.size()));
+    return hover;
+}
+
+// plan.md §6.72 S4: `option` / `type_option` and their members, which have
+// no rows. The word at the cursor is a member when what is before its '.'
+// resolves to an option (resolveReceiverType's tag), and a head when it,
+// with what is before it, does.
+lsp::TextDocument_HoverResult coverageOptionHover(SymbolDatabase& db, const std::string& path,
+                                                  const std::string& text, unsigned line,
+                                                  unsigned character)
+{
+    const auto offset = offsetForPosition(text, line, character);
+    if (!offset) return nullptr;
+    auto idChar = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+    size_t start = *offset, end = *offset;
+    while (start > 0 && idChar(text[start - 1])) --start;
+    while (end < text.size() && idChar(text[end])) ++end;
+    if (start == end) return nullptr;
+    const std::string word = text.substr(start, end - start);
+    const lsp::Position wordPos = positionForOffset(text, start);
+    const SrcPos at{static_cast<int>(wordPos.line) + 1, static_cast<int>(wordPos.character)};
+
+    size_t before = start;
+    while (before > 0 && std::isspace(static_cast<unsigned char>(text[before - 1]))) --before;
+    std::vector<ChainSegment> chain; // what is before the word, the word not included
+    if (before > 0 && text[before - 1] == '.') {
+        auto dot = dotCompletionContext(text, wordPos.line, wordPos.character);
+        if (!dot) return nullptr;
+        chain = dot->segments;
+        if (auto recv = resolveReceiverType(db, path, text, chain, at))
+            if (auto tag = parseCoverageOptionTag(recv->builtin)) {
+                const auto* o = findCoverageOption(tag->typeOption, word);
+                if (!o) return nullptr;
+                std::string levels;
+                for (auto l : {COV_COVERGROUP, COV_COVERPOINT, COV_CROSS})
+                    if (o->levels & l)
+                        levels += (levels.empty() ? "" : ", ") + std::string(coverageLevelName(l));
+                std::string content = "**Coverage " +
+                                      std::string(tag->typeOption ? "type option" : "option") +
+                                      "** `" + (tag->typeOption ? "type_option." : "option.") +
+                                      word + "` → `" + std::string(o->type) + "`";
+                content += "\n\ndefault `" + std::string(o->defaultValue) + "`; set at " +
+                           levels;
+                if (o->definitionOnly) content += "; only in the covergroup definition";
+                content += "\n\n" + std::string(o->description);
+                content += tag->typeOption ? "\n\n*LRM 19.7.1, Table 19-3*"
+                                           : "\n\n*LRM 19.7, Table 19-1*";
+                lsp::Hover hover;
+                hover.contents = lsp::MarkupContent{lsp::MarkupKind::Markdown, std::move(content)};
+                hover.range = makeRange(at.line, at.col, static_cast<int>(word.size()));
+                return hover;
+            }
+    }
+    if (!isCoverageOptionHead(word)) return nullptr;
+    if (chain.empty()) {
+        // A bare or `C::`-qualified head.
+        ChainSegment head{word, false};
+        if (auto sc = scopeCompletionContext(text, wordPos.line, wordPos.character))
+            head.qualifier = sc->qualifier;
+        chain.push_back(std::move(head));
+    } else {
+        chain.push_back({word, false});
+    }
+    auto recv = resolveReceiverType(db, path, text, chain, at);
+    if (!recv) return nullptr;
+    auto tag = parseCoverageOptionTag(recv->builtin);
+    if (!tag) return nullptr;
+    std::string content = tag->typeOption
+        ? "**Coverage type options** `type_option` of a " +
+              std::string(coverageLevelName(tag->level)) +
+              "\n\nThe covergroup type's options, shared by every instance: weight, goal, "
+              "comment, strobe, merge_instances, distribute_first.\n\n*LRM 19.7.1, Table 19-3*"
+        : "**Coverage options** `option` of a " + std::string(coverageLevelName(tag->level)) +
+              "\n\nThis instance's options: name, weight, goal, comment, at_least, "
+              "auto_bin_max, cross_num_print_missing, detect_overlap, per_instance, "
+              "get_inst_coverage.\n\n*LRM 19.7, Table 19-1*";
+    lsp::Hover hover;
+    hover.contents = lsp::MarkupContent{lsp::MarkupKind::Markdown, std::move(content)};
+    hover.range = makeRange(at.line, at.col, static_cast<int>(word.size()));
     return hover;
 }
 
@@ -62,7 +142,9 @@ lsp::TextDocument_HoverResult HoverProvider::getHover(
 
     const auto resolved = resolveSymbolAt(db, curPath, docText,
                                           params.position.line, params.position.character);
-    if (!resolved) return nullptr;
+    if (!resolved)
+        return coverageOptionHover(db, curPath, docText, params.position.line,
+                                   params.position.character);
     const SymbolRow& best = resolved->row;
 
     // A formal the specialization binds shows as its actual, and a last

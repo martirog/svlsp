@@ -3232,3 +3232,125 @@ TEST_CASE("typedefs, struct members and enums carry their built-in tags; rand pr
     REQUIRE(findRecord(recs, ParseRecordKind::Constraint, "c1"));
     CHECK(findRecord(recs, ParseRecordKind::Constraint, "c1")->scope == "C");
 }
+
+// ---------------------------------------------------------------------------
+// plan.md §6.72: coverpoint / cross rows and the `coverage` check
+// ---------------------------------------------------------------------------
+
+static std::vector<ParseError> coverageErrors(const WalkResult& w) {
+    std::vector<ParseError> out;
+    for (const auto& e : w.parseErrors)
+        if (e.code == "coverage") out.push_back(e);
+    return out;
+}
+
+TEST_CASE("Coverpoint and Cross rows, scoped by their covergroup (§6.72 S6)",
+          "[compiler][listener][covergroup]") {
+    auto w = walkSource(
+        "module m(input logic clk); int a_var, b_var; logic [3:0] s;\n"
+        "  covergroup g1 @(posedge clk);\n"
+        "    a : coverpoint a_var;\n"
+        "    coverpoint b_var;\n"     // named b_var (LRM 19.5)
+        "    coverpoint s[1:0];\n"    // no name usable in the language
+        "    ab : cross a, b_var;\n"
+        "    cross a, b_var;\n"       // unlabelled cross: no row
+        "  endgroup\n"
+        "endmodule\n"
+        "class C; int x;\n"
+        "  covergroup cg; cx : coverpoint x; endgroup\n"
+        "endclass\n");
+    CHECK(w.parseErrors.empty());
+    CHECK(countKind(w.records, ParseRecordKind::Coverpoint) == 3);
+    CHECK(countKind(w.records, ParseRecordKind::Cross) == 1);
+    auto* a = findRecord(w.records, ParseRecordKind::Coverpoint, "a");
+    REQUIRE(a);
+    CHECK(a->scope == "m::g1");
+    CHECK(a->line == 3);
+    auto* b = findRecord(w.records, ParseRecordKind::Coverpoint, "b_var");
+    REQUIRE(b);
+    CHECK(b->scope == "m::g1");
+    CHECK(b->line == 4);
+    CHECK(b->column == 15);
+    auto* ab = findRecord(w.records, ParseRecordKind::Cross, "ab");
+    REQUIRE(ab);
+    CHECK(ab->scope == "m::g1");
+    auto* cx = findRecord(w.records, ParseRecordKind::Coverpoint, "cx");
+    REQUIRE(cx);
+    CHECK(cx->scope == "C::cg");
+}
+
+TEST_CASE("the LRM's own 19.7 and 19.7.1 option examples have no coverage errors",
+          "[compiler][listener][covergroup]") {
+    auto w = walkSource(
+        "module m(input logic clk); int a_var, b_var;\n"
+        "  covergroup g1 (int w, string instComment) @(posedge clk);\n"
+        "    option.per_instance = 1;\n"
+        "    type_option.comment = \"Coverage model for features x and y\";\n"
+        "    type_option.strobe = 1;\n"
+        "    type_option.merge_instances = 1;\n"
+        "    option.comment = instComment;\n"
+        "    a : coverpoint a_var { option.auto_bin_max = 128; option.weight = 2;\n"
+        "                           type_option.weight = 3; }\n"
+        "    b : coverpoint b_var { option.weight = w; type_option.weight = 5; }\n"
+        "    c1 : cross a_var, b_var { option.cross_num_print_missing = 4; }\n"
+        "  endgroup\n"
+        "  covergroup gc (int maxA, int maxB) @(posedge clk);\n"
+        "    a : coverpoint a_var; b : coverpoint b_var;\n"
+        "  endgroup\n"
+        "  gc g1 = new (10,20);\n"
+        "  initial begin\n"
+        "    g1.option.comment = \"Here is a comment set for the instance g1\";\n"
+        "    g1.a.option.weight = 3;\n"
+        "    gc::type_option.comment = \"Here is a comment for covergroup g1\";\n"
+        "    gc::a::type_option.weight = 3;\n"
+        "  end\n"
+        "endmodule\n");
+    CHECK(w.parseErrors.empty());
+}
+
+TEST_CASE("the coverage check: head, member, level, set twice, definition only (§6.72 S5)",
+          "[compiler][listener][covergroup]") {
+    auto w = walkSource(
+        "module m(input logic clk); int a_var, b_var;\n"
+        "  covergroup g1 @(posedge clk);\n"
+        "    option.bogus = 1;\n"                    // 3: unknown member
+        "    type_option.at_least = 1;\n"            // 4: an instance option only
+        "    opt.weight = 1;\n"                      // 5: bad head
+        "    option.weight = 1;\n"
+        "    option.weight = 2;\n"                   // 7: set twice
+        "    type_option.weight = 2;\n"              // a different option: fine
+        "    a : coverpoint a_var { option.name = \"x\"; option.weight = 1; }\n" // 9: level
+        "    b : coverpoint b_var { option.weight = 1; type_option.strobe = 1; }\n" // 10: level
+        "    c : cross a, b { option.auto_bin_max = 4; option.detect_overlap = 1; }\n" // 11: 2x
+        "  endgroup\n"
+        "  g1 gi = new;\n"
+        "  initial begin\n"
+        "    gi.option.per_instance = 1;\n"          // 15: definition only
+        "    g1::type_option.strobe = 1;\n"          // 16: definition only
+        "    gi.a.option.auto_bin_max = 2;\n"        // 17: definition only
+        "    gi.option.comment = \"ok\";\n"
+        "    g1::type_option.goal = 90;\n"
+        "  end\n"
+        "endmodule\n");
+    const auto errs = coverageErrors(w);
+    std::vector<std::pair<int, std::string>> got;
+    for (const auto& e : errs) got.emplace_back(e.line, e.message);
+    for (const auto& [l, m] : got) UNSCOPED_INFO(l << ": " << m);
+    REQUIRE(errs.size() == 11);
+    CHECK(got[0] == std::pair<int, std::string>{3, "'bogus' is not a coverage option (LRM Table 19-1)"});
+    CHECK(got[1] == std::pair<int, std::string>{4, "'at_least' is not a coverage type option (LRM Table 19-3)"});
+    CHECK(got[2] == std::pair<int, std::string>{5, "expected 'option' or 'type_option', not 'opt'"});
+    CHECK(got[3] == std::pair<int, std::string>{7, "option.weight is already set on line 6 (LRM 19.7)"});
+    CHECK(got[4] == std::pair<int, std::string>{9, "option.name can't be set in a coverpoint (LRM Table 19-2)"});
+    CHECK(got[5] == std::pair<int, std::string>{10, "type_option.strobe can't be set in a coverpoint (LRM Table 19-4)"});
+    CHECK(got[6] == std::pair<int, std::string>{11, "option.auto_bin_max can't be set in a cross (LRM Table 19-2)"});
+    CHECK(got[7] == std::pair<int, std::string>{11, "option.detect_overlap can't be set in a cross (LRM Table 19-2)"});
+    CHECK(got[8].first == 15);
+    CHECK(got[8].second == "option.per_instance can only be set in the covergroup definition (LRM 19.7)");
+    CHECK(got[9].first == 16);
+    CHECK(got[10].first == 17);
+    // The member is underlined.
+    CHECK(errs[0].column == 11);
+    CHECK(errs[0].endColumn == 16);
+    CHECK(errs[0].severity == 1);
+}

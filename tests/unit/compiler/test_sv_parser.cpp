@@ -975,3 +975,37 @@ TEST_CASE("class-scoped static variables parse as assignment targets under LL an
     CHECK(parseErrors(src) == 0);
     CHECK(parseErrors(src, true) == 0);
 }
+
+// plan.md §6.72 S1: `option`/`type_option` are ordinary identifiers, not
+// the single tokens `option.`/`type_option.` -- so spaced dots, procedural
+// access through an instance or the type, and a user variable named
+// `option` all parse.
+TEST_CASE("covergroup option and type_option as identifiers", "[compiler][parser][covergroup]") {
+    const std::string src =
+        "module m(input logic clk); int a_var, b_var;\n"
+        "  typedef struct { int x; } s_t;\n"
+        "  s_t option;\n"
+        "  covergroup g1 (int w) @(posedge clk);\n"
+        "    option.per_instance = 1;\n"
+        "    option . comment = \"x\";\n"
+        "    type_option.strobe = 1;\n"
+        "    type_option . merge_instances = 1;\n"
+        "    a : coverpoint a_var { option.auto_bin_max = 8; type_option.weight = 3; }\n"
+        "    b : coverpoint b_var { option.weight = w; bins lo = {[0:3]}; }\n"
+        "    c : cross a, b { option.weight = 2; type_option.goal = 90; }\n"
+        "    int cp_t : coverpoint a_var;\n"
+        "    t2 : cross a_var, b_var;\n"
+        "  endgroup\n"
+        "  g1 gi = new(1);\n"
+        "  initial begin\n"
+        "    option.x = 1;\n"
+        "    gi.option.comment = \"c\";\n"
+        "    gi.a.option.weight = 3;\n"
+        "    g1::type_option.comment = \"t\";\n"
+        "    g1::a::type_option.weight = 3;\n"
+        "    $display(gi.option.goal, g1::type_option.strobe);\n"
+        "  end\n"
+        "endmodule\n";
+    CHECK(parseErrors(src) == 0);
+    CHECK(parseErrors(src, true) == 0);
+}
