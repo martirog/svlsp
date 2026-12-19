@@ -1,6 +1,6 @@
 # svlsp — Handoff Document
 
-**Last updated:** 2026-12-19 (perf fix 80d4bf3 for a §6.72 lookup on every `A::B`, baselines `gen_tb`/`uvm_src_db`/`refresh_gen`/`refresh_uvm` refreshed; §6.74 done: `bind` -- connections resolve in the target, the `bind` checks, schema v30 `binds`; §6.73 done: implicit return types shown as `logic`, the `return` check; 2026-12-18: §6.72 done: covergroup `option`/`type_option` -- grammar, completion, hover, the `coverage` check, Coverpoint/Cross rows; 2026-12-08: §6.67-§6.70 done: re-exports, class-scoped lvalues, library/project duplicate rows, `--build-db --log-files`, built-in completion; 2026-12-07: §6.51-§6.66 done: every LSP request in plan.md's "LSP Coverage Review"; 2026-12-05: §6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
+**Last updated:** 2026-12-19 (§6.47 S0-S2 done: the parse apart from the walk; perf fix 80d4bf3 for a §6.72 lookup on every `A::B`, baselines `gen_tb`/`uvm_src_db`/`refresh_gen`/`refresh_uvm` refreshed; §6.74 done: `bind` -- connections resolve in the target, the `bind` checks, schema v30 `binds`; §6.73 done: implicit return types shown as `logic`, the `return` check; 2026-12-18: §6.72 done: covergroup `option`/`type_option` -- grammar, completion, hover, the `coverage` check, Coverpoint/Cross rows; 2026-12-08: §6.67-§6.70 done: re-exports, class-scoped lvalues, library/project duplicate rows, `--build-db --log-files`, built-in completion; 2026-12-07: §6.51-§6.66 done: every LSP request in plan.md's "LSP Coverage Review"; 2026-12-05: §6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
 
 This file covers only **current state, what's next, and what you need to know
 to work in the repo**. The full design and implementation history of every
@@ -1149,7 +1149,11 @@ What §6.29 changed that other work must know about:
   measured the same day, but the committed `uvm` baseline (a72cc17) flags
   typing completion -- refresh it on the commit this lands on.
 - **§6.47** preprocessor + parser as their own repo (`svfront`, a
-  submodule) -- planned 2026-12-03, re-read 2026-12-19, not started;
+  submodule) -- planned 2026-12-03, re-read 2026-12-19; **S0-S2 done
+  2026-12-19** (`ParseCache` gone, one antlr4 version, SQLite >= 3.35,
+  `compiler/source_map.h`, `compiler/sv_parse.{h,cpp}`: `parseSource` /
+  `ParsedSource` apart from the walk; plan.md "S0-S2 outcome"), S3-S7 not
+  started;
   D1-D4/D6 taken (walker stays, `svfront`, keep history, S0-S2 next,
   svfront owns antlr4), D5 license open (S5 needs it). S0 clean-up
   (dead `ParseCache`, a compiler test using `lsp/`, one antlr4 version,

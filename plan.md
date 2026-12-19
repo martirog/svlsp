@@ -10581,7 +10581,8 @@ SCENARIO=uvm`) on the commit this lands on.
 ### 6.47 The Preprocessor and Parser as Their Own Repo (a Submodule)
 
 **Status:** planned 2026-12-03, re-read against the code 2026-12-19
-(see "Re-read 2026-12-19" below; S0 added), not started. Decisions
+(see "Re-read 2026-12-19" below; S0 added); **S0-S2 done 2026-12-19**
+(see "S0-S2 outcome" below), S3-S7 not started. Decisions
 taken 2026-12-19: D1 walker stays in svlsp, D2 `svfront`, D3 keep
 history, D4 S0-S2 now and S3-S6 later (§6.39's rewrites then go into
 svfront), D6 svfront owns the antlr4 version; S0 keeps the SQLite fix.
@@ -10689,6 +10690,40 @@ The library is called `svfront` below (D2 decides the name).
   machine has none and fetches 3.47.0). `svlsp_lint` links lsp-framework
   only for `lsp::json` (`lint_rules.cpp` reads `.svlsp-lint.json`).
 
+**S0-S2 outcome (2026-12-19).**
+- S0: 6231b2a `ParseCache` deleted (and its 10 cases); 4a8aaeb the 3
+  `buildDiagnostic` cases in `tests/unit/lsp/test_diagnostics.cpp`;
+  74aeb5b runtime `GIT_TAG ${ANTLR4_TOOL_VERSION}`; 1293131
+  `find_package(SQLite3 3.35 QUIET)` (fake 3.31.1 headers refused, 3.40.0
+  taken); 0c66eab `takeResult() &&` moves the walk's vectors out (UVM
+  `--build-db` 4.85-4.91 s before and after: the parse dominates; DB
+  rows identical but the build info).
+- S1 2fbf32a: `compiler/source_map.h` (`ColShift`, `SourceLine`,
+  `ParseError`); `sv_preprocessor.h` includes it, not `parse_record.h`.
+  No svfront-side file includes `parse_record.h`, the walker, or a
+  `db/` / `lsp/` / `lint/` header (grep).
+- S2 3df2367: `compiler/sv_parse.{h,cpp}` -- `ParsePrediction`,
+  `ParsedSource` (input, lexer, tokens, parser in `unique_ptr`s;
+  hand-written move-assignment drops the old objects in reverse first,
+  a moved-from object is empty), `parseSource`, the error listener
+  (removed from lexer and parser once the parse reaches EOF);
+  `translateLine` / `translateColumn` inline in `source_map.h`.
+  `walk_dump` identical to S1's on UVM (two-stage, LL, SLL) and all 113
+  ibex files (two-stage, LL; 14 with syntax errors).
+- Checks: unit 1513 cases (debug, ASan + UBSan); UVM corpus 4445 / 38;
+  Emacs 429/429; `make perf-check` small / uvm / uvm_src / gen_tb /
+  uvm_src_db no regression.
+- A read-only review after S2 (a separate agent) found no correctness
+  bug in S0-S2 except the defaulted move-assignment, fixed before the
+  commit. Its S3/S4 corrections are folded into those steps above. Left
+  for later (not needed by S3): `svlsp_compiler` can link
+  `svlsp_antlr4` PRIVATE now (no public compiler header includes antlr
+  after S2); `svlsp_lint` can link `lsp` PRIVATE (only `lint_rules.cpp`
+  uses `lsp::json`); `unit_tests` / `uvm_corpus_tests` relink what
+  `svlsp_lib` already gives PUBLIC; the SQLite amalgamation download has
+  no `URL_HASH`; `translateLine` / `translateColumn` sit in the global
+  namespace until S3's `svfront`.
+
 **What goes where** (D1):
 - **svfront:** `grammar/Sv.g4` and the generated parser; the parse
   (S2); `sv_preprocessor`, `compiler_directive_stripper`, `doc_comment`,
@@ -10746,7 +10781,7 @@ after any step leaves a working svlsp.
   start) moves unchanged.
 - `SvTreeWalker::walk` keeps its signature: `parseSource`, then the
   `SvRecordListener` walk over `ParsedSource::tree`, with
-  `parseErrors` copied into `WalkResult`. No caller changes.
+  `parseErrors` moved into `WalkResult`. No caller changes.
 - `ParsedSource::parseErrors` holds the lexer's and parser's errors
   only. `walk()` appends the walker's own check errors (`coverage`,
   `return`, with their `code`) after them, as today; a library user
@@ -10768,8 +10803,9 @@ repo.**
   `tests/examples/` (today's `examples/`), `tools/`, `docs/`.
   `git mv`, so history follows.
 - Namespace `svfront` for everything moved (D2); headers included as
-  `<svfront/sv_preprocessor.h>`. svlsp's ~80 include sites and the
-  unqualified uses change in the same commit (mechanical; the build
+  `<svfront/sv_preprocessor.h>`. svlsp's include sites (44 after S2:
+  the re-read's 42 plus `sv_parse.h`'s 2) and the unqualified uses
+  change in the same commit (mechanical; the build
   finds every miss). The generated classes (`SvLexer`, `SvParser`) keep
   their names: ANTLR names them after the grammar.
 - `svfront_generate_parser(<target> GRAMMAR <file>)`: the
@@ -10782,23 +10818,37 @@ repo.**
   `-w`, system includes) and `svfront::svfront`, as ALIASes; its own
   `svfront_options` (Debug `-Werror`, sanitizers -- the same flags as
   `svlsp_options`, so one build never mixes sanitized and unsanitized
-  code); the C++20 probe and the FetchContent of the antlr4 runtime and
+  code), linked PRIVATE for the compile flags: an outside project must
+  not inherit svfront's `-Werror` (the sanitizer link flags still have
+  to reach the final executable -- decide how in S3); `svfront::parser`
+  stays PUBLIC on `svfront::svfront` (anyone walking the tree needs
+  `SvParser.h`); the antlr4 FetchContent keeps its name `antlr4_runtime`
+  (the tools find the runtime at `_deps/antlr4_runtime-src`); the C++20 probe and the FetchContent of the antlr4 runtime and
   Catch2 move here. svlsp's FetchContent of Catch2 stays and is declared
   first, so the two never disagree (FetchContent: the first declaration
   wins); D6 pins both to one version anyway.
 - svlsp's top CMakeLists: `add_subdirectory(lib/svfront)` replaces the
   antlr and grammar sections and the moved sources;
-  `svlsp_compiler` keeps the walker, `parse_record`, `parse_worker`,
-  `parse_cache`, `filelist_parser` and links `svfront::svfront`.
+  `svlsp_compiler` keeps the walker, `parse_record`,
+  `sv_coverage_options`, `parse_worker`, `filelist_parser` and links
+  `svfront::svfront`.
 - Tests: the 6 existing files that need only svfront move to
   `lib/svfront/tests/` (`test_sv_parser`, `test_sv_preprocessor`,
   `test_compiler_directive_stripper`, `test_content_hash`,
-  `test_path_names`, `test_doc_comments` -- its walker cases stay in
-  svlsp's `test_doc_comments_walker.cpp`), plus S2's `test_sv_parse`,
+  `test_path_names`, `test_doc_comments` -- 16 of its 20 cases use
+  `SvTreeWalker` / `ParseRecord`: split them into a new svlsp
+  `test_doc_comments_walker.cpp` first, so only the 4 `doc_comment`
+  cases move), plus S2's `test_sv_parse`,
   in an `svfront_tests` binary, registered with CTest when built.
-  `test_sv_listener`, `test_sv_error_recovery`, `test_parse_cache`,
-  `test_parse_worker`, `test_filelist_parser` stay; svlsp's tests read
-  the examples from `${svfront_SOURCE_DIR}/tests/examples`.
+  `test_sv_listener`, `test_sv_error_recovery`, `test_parse_worker`,
+  `test_filelist_parser` stay; svlsp's tests read the examples from
+  `${svfront_SOURCE_DIR}/tests/examples` (`test_sv_listener` has 16
+  `SV_EXAMPLES_DIR` uses).
+- `tools/grammar_profile/CMakeLists.txt` reads `${SVLSP_ROOT}/cmake`
+  and `${SVLSP_ROOT}/src/compiler/*.cpp`: S3's `git mv` breaks it, so
+  S3 repoints those paths in the same commit (or S3 and S4 ship as
+  one), else "a stop after any step leaves a working svlsp" fails for
+  the tools.
 - Check (the standalone build, before a repo exists):
   `cmake -S lib/svfront -B <scratch>` + build + `ctest`, with no
   svlsp checkout around it (copy `lib/svfront` alone to the scratch
@@ -10815,7 +10865,12 @@ repo.**
   library's own `build/release`) -- no path into svlsp.
 - `walk_dump` stays in svlsp (`tools/walk_dump/`): it builds the
   library's `svfront_generate_parser` for the chosen grammar plus
-  svlsp's walker. `tools/grammar_profile.sh --walk-dump` becomes
+  svlsp's walker. `sv_parse.cpp` includes `SvLexer.h` / `SvParser.h`,
+  so it too must be compiled against the chosen grammar: `walk_dump`
+  cannot link `svfront::svfront` (built against the default grammar --
+  two `SvParser`s). Either `svfront_generate_parser` also offers "the
+  svfront core for this grammar", or `walk_dump` compiles `sv_parse.cpp`
+  and `doc_comment.cpp` itself (as it does today). `tools/grammar_profile.sh --walk-dump` becomes
   `tools/walk_dump.sh --grammar FILE`, so "diff two grammars' walker
   dumps" keeps working for a grammar edit that needs a walker edit.
 - UVM and ibex paths (`SVLSP_UVM_CORPUS_DIR`, `SVLSP_SV_TESTS_DIR`)
