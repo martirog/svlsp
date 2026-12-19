@@ -13087,6 +13087,13 @@ receiver; the spaced form parses and is checked.
   Unit 1504 cases (debug); UVM corpus 4445 / 38; `make perf-check`
   small, uvm and uvm_src: no regression (uvm_src first diagnostics
   4469 -> 4511 ms, within noise).
+- Perf fix (80d4bf3), found by the full suite after §6.74: S3's
+  `coverageRowForQualifier` ran a scope-chain lookup of every `A::B`
+  qualifier to ask whether `A` is a covergroup. gen_tb (same machine,
+  960f5a2 vs 89f1552): documentHighlight 0.6 -> 8.3 ms, signatureHelp on
+  `type_id::create(` 5.4 -> 10.9 ms; uvm, small and uvm_src didn't show
+  it. An indexed `findSymbolsByName` check now gates the lookup: back to
+  0.6 / 5.4 ms. Bisected: §6.73 and §6.74 add nothing measurable.
 
 **What a user wants.** `option.` and `type_option.` inside a
 covergroup, coverpoint or cross (and `cg_inst.option.`,
@@ -13407,6 +13414,28 @@ to build on yet). Decisions D1-D3 taken 2026-12-18 (the recommendations).
   among them, vs 6); `instr_valid_id` 17.9 / 18.1 ms; hover, completion
   and edit -> diagnostics unchanged. `make perf-check` small, uvm and
   uvm_src: no regression.
+- Full suite after the §6.72 perf fix (80d4bf3, release, AC): small,
+  uvm, uvm_src, gen_tb and uvm_src_db no regression; refresh gen / uvm
+  every step "same as a fresh build". Baselines refreshed at 80d4bf3:
+  `gen_tb`, `uvm_src_db`, `refresh_gen`, `refresh_uvm` (the old ones
+  were from 43832fa, §6.34 S5, and flagged unrelated drift). New numbers:
+
+  | Measure | Old baseline | 80d4bf3 |
+  |---|---|---|
+  | gen_tb open -> first diagnostics | 1.8 s | 0.39 s |
+  | gen_tb open -> indexed | 10.9 s | 5.1 s |
+  | gen_tb signatureHelp p90 | 7.5 ms | 5.4 ms |
+  | gen_tb documentHighlight p90 | (no row) | 0.6 ms |
+  | gen_tb references (across units) p90 | 48.0 ms | 31.1 ms |
+  | gen_tb edit -> diagnostics p90 | 433 ms | 441 ms |
+  | uvm_src_db open -> first diagnostics | 100 s | 4.7 s |
+  | uvm_src_db references get_name p90 | 382 ms | 291 ms |
+  | uvm_src_db edit -> diagnostics p90 | 622 ms | 583 ms |
+  | uvm_src_db peak / end RSS | 2956 / 57 MB | 395 / 395 MB |
+  | refresh gen: full / edit / switch | 8.4 / 1.9 / 5.0 s | 4.6 / 0.5 / 2.5 s |
+  | refresh uvm: full / edit / switch | 98.6 / 98.4 / 96.3 s | 4.7 / 5.0 / 5.4 s |
+
+  Timings on battery run about 3x slower on this machine: measure on AC.
 
 **What the LRM says** (23.11).
 - `bind target_module inst_type inst_name (ports);` inserts the

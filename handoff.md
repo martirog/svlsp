@@ -1,6 +1,6 @@
 # svlsp — Handoff Document
 
-**Last updated:** 2026-12-19 (§6.74 done: `bind` -- connections resolve in the target, the `bind` checks, schema v30 `binds`; §6.73 done: implicit return types shown as `logic`, the `return` check; 2026-12-18: §6.72 done: covergroup `option`/`type_option` -- grammar, completion, hover, the `coverage` check, Coverpoint/Cross rows; 2026-12-08: §6.67-§6.70 done: re-exports, class-scoped lvalues, library/project duplicate rows, `--build-db --log-files`, built-in completion; 2026-12-07: §6.51-§6.66 done: every LSP request in plan.md's "LSP Coverage Review"; 2026-12-05: §6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
+**Last updated:** 2026-12-19 (perf fix 80d4bf3 for a §6.72 lookup on every `A::B`, baselines `gen_tb`/`uvm_src_db`/`refresh_gen`/`refresh_uvm` refreshed; §6.74 done: `bind` -- connections resolve in the target, the `bind` checks, schema v30 `binds`; §6.73 done: implicit return types shown as `logic`, the `return` check; 2026-12-18: §6.72 done: covergroup `option`/`type_option` -- grammar, completion, hover, the `coverage` check, Coverpoint/Cross rows; 2026-12-08: §6.67-§6.70 done: re-exports, class-scoped lvalues, library/project duplicate rows, `--build-db --log-files`, built-in completion; 2026-12-07: §6.51-§6.66 done: every LSP request in plan.md's "LSP Coverage Review"; 2026-12-05: §6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
 
 This file covers only **current state, what's next, and what you need to know
 to work in the repo**. The full design and implementation history of every
@@ -42,6 +42,15 @@ check looks a bind's parameter up in the target. The checks
 (`refreshBindDiagnostics`, source/code `bind`) rerun over all binds at
 each commit and after a load; held back while indexing. Unit 1518,
 Emacs `test_89`, ibex lint 9 -> 6 warnings, perf-check clean.
+
+**Perf after §6.72-§6.74** (2026-12-19): the full suite (not just
+small/uvm/uvm_src) found a §6.72 cost: every `A::B` qualifier got a
+scope-chain lookup to ask whether `A` is a covergroup (gen_tb
+documentHighlight 0.6 -> 8.3 ms, signatureHelp 5.4 -> 10.9 ms). Fixed in
+80d4bf3 with an indexed name check first. Every scenario and both
+refresh workloads are clean; the four stale baselines are refreshed at
+80d4bf3 (numbers in plan.md §6.74 Status). Measure on AC: on battery
+this laptop runs ~3x slower and every row looks regressed.
 
 **§6.67-§6.70 are done** (2026-12-07/08; plan.md has each write-up and
 the batch numbers under §6.67), plus the re-export fix before them
@@ -712,7 +721,10 @@ C2 (done 2026-10-25) cut the compile time ~8x and the peak to 2.9 GB.
 
 For code reviews: `make perf-check` (small + uvm against
 `tests/perf/baselines/`, same machine for timings); refresh a baseline
-on the base commit with `make perf-baseline SCENARIO=...`.
+on the base commit with `make perf-baseline SCENARIO=...`. Before a
+resolver or completion change lands, also run
+`PERF_SCENARIOS="small uvm uvm_src gen_tb uvm_src_db"` (gen_tb's many
+packages and classes show qualifier costs the others don't), and on AC.
 
 What the receivers change (2026-10-21) needs other work to know:
 - New kind **`Instance`** (module/interface/program instance; scope = the
