@@ -25,7 +25,7 @@
 //     SvTreeWalker, persist symbols + diagnostics, and record each file's
 //     identity and the new fingerprint.
 //
-// This replaces the in-memory ParseCache from Phase 4.6 with a DB-backed
+// This replaced Phase 4.6's in-memory ParseCache (deleted, plan.md §6.47 S0) with a DB-backed
 // equivalent that will survive server restarts once the Database is opened
 // against a file path instead of ":memory:".
 class CompilationController {

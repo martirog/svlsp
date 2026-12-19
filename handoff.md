@@ -1233,7 +1233,7 @@ src/lsp/           server, server_state, document_store, diagnostics, change_deb
                    sv_keyword_signatures.h, project_manifest_parser,
                    project_registry, library_db_builder
 src/compiler/      compiler_directive_stripper, sv_preprocessor, sv_tree_walker,
-                   parse_record, parse_cache, filelist_parser, project_config, file_utils
+                   parse_record, filelist_parser, project_config, file_utils
 src/db/            database, symbol_database, compilation_controller,
                    library_resolver, project_compiler, schema (v14)
 src/main.cpp       entry point (--version, --log-files, --build-db/--output)
