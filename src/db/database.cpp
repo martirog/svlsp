@@ -225,6 +225,7 @@ void Database::initSchema()
         execute(col.step() ? "UPDATE schema_version SET version = 29;"
                            : db::MIGRATION_V28_TO_V29);
     }
+    if (v < 30) execute(db::MIGRATION_V29_TO_V30);
     // v22: the external read-only views (plan.md §6.20), re-created on
     // every migration.
     // (Also when the v16 repair set back a current database.)

@@ -4,7 +4,7 @@ namespace db {
 
 // Current schema version.  Increment and add a migration in Database::initSchema
 // whenever the schema changes.
-inline constexpr int SCHEMA_VERSION = 29;
+inline constexpr int SCHEMA_VERSION = 30;
 
 // DDL executed on a fresh (version-0) database — always reflects the latest schema.
 inline constexpr const char* SCHEMA_DDL = R"sql(
@@ -129,6 +129,32 @@ CREATE TABLE instantiations (
 
 CREATE INDEX idx_instantiations_file_id   ON instantiations(file_id);
 CREATE INDEX idx_instantiations_type_name ON instantiations(type_name);
+
+-- `bind` directives (schema v30, plan.md §6.74 S1): target is a module /
+-- interface name, or with instance_form an instance's hierarchical path;
+-- target_instances the `: u1, u2` list, '\x1F'-joined. Lines 1-based,
+-- columns 0-based; (end_line, end_col) is just past the closing ';'.
+CREATE TABLE binds (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_id          INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    line             INTEGER NOT NULL,
+    col              INTEGER NOT NULL,
+    end_line         INTEGER NOT NULL,
+    end_col          INTEGER NOT NULL,
+    scope            TEXT    NOT NULL DEFAULT '',
+    target           TEXT    NOT NULL,
+    target_line      INTEGER NOT NULL,
+    target_col       INTEGER NOT NULL,
+    instance_form    INTEGER NOT NULL DEFAULT 0,
+    target_instances TEXT    NOT NULL DEFAULT '',
+    inst_type        TEXT    NOT NULL DEFAULT '',
+    inst_name        TEXT    NOT NULL DEFAULT '',
+    inst_line        INTEGER NOT NULL DEFAULT 0,
+    inst_col         INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX idx_binds_file_id ON binds(file_id);
+CREATE INDEX idx_binds_target  ON binds(target);
 
 -- Populated only by LibraryDbBuilder::build (plan.md §6.19 piece 4), never
 -- by the live server's own :memory: DB: the includeDirs a library DB was
@@ -454,6 +480,33 @@ UPDATE schema_version SET version = 27;
 // SQL applied when migrating an existing v27 database to v28: a class's
 // `implements` list (plan.md §6.52 S3). Existing rows read '' until their
 // file is recompiled (a new svlsp build resets every file anyway).
+// SQL applied when migrating an existing v29 database to v30: the `bind`
+// directives (plan.md §6.74 S1). Empty until each file is recompiled (a new
+// svlsp build resets every file anyway).
+inline constexpr const char* MIGRATION_V29_TO_V30 = R"sql(
+CREATE TABLE IF NOT EXISTS binds (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_id          INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    line             INTEGER NOT NULL,
+    col              INTEGER NOT NULL,
+    end_line         INTEGER NOT NULL,
+    end_col          INTEGER NOT NULL,
+    scope            TEXT    NOT NULL DEFAULT '',
+    target           TEXT    NOT NULL,
+    target_line      INTEGER NOT NULL,
+    target_col       INTEGER NOT NULL,
+    instance_form    INTEGER NOT NULL DEFAULT 0,
+    target_instances TEXT    NOT NULL DEFAULT '',
+    inst_type        TEXT    NOT NULL DEFAULT '',
+    inst_name        TEXT    NOT NULL DEFAULT '',
+    inst_line        INTEGER NOT NULL DEFAULT 0,
+    inst_col         INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_binds_file_id ON binds(file_id);
+CREATE INDEX IF NOT EXISTS idx_binds_target  ON binds(target);
+UPDATE schema_version SET version = 30;
+)sql";
+
 // SQL applied when migrating an existing v28 database to v29: whether a
 // class property is `rand`/`randc` (plan.md §6.70 S4). Existing rows read 0
 // until their file is recompiled (a new svlsp build resets every file).

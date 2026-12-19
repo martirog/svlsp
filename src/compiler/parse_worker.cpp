@@ -259,6 +259,36 @@ void get(Reader& r, TypeRefRecord& t)
     t.maybeValue = r.u8() != 0;
 }
 
+void put(Writer& w, const BindRecord& b)
+{
+    w.str(b.target);
+    w.u8(b.instanceForm ? 1 : 0);
+    w.u32(static_cast<uint32_t>(b.targetInstances.size()));
+    for (const auto& i : b.targetInstances) w.str(i);
+    w.str(b.instType);
+    w.str(b.instName);
+    w.str(b.scope);
+    w.str(b.file);
+    for (int v : {b.line, b.column, b.endLine, b.endColumn, b.targetLine, b.targetColumn,
+                  b.instLine, b.instColumn})
+        w.i32(v);
+}
+
+void get(Reader& r, BindRecord& b)
+{
+    b.target       = r.str();
+    b.instanceForm = r.u8() != 0;
+    b.targetInstances.clear();
+    for (uint32_t n = r.count(4); n > 0 && r.ok(); --n) b.targetInstances.push_back(r.str());
+    b.instType = r.str();
+    b.instName = r.str();
+    b.scope    = r.str();
+    b.file     = r.str();
+    for (int* v : {&b.line, &b.column, &b.endLine, &b.endColumn, &b.targetLine,
+                   &b.targetColumn, &b.instLine, &b.instColumn})
+        *v = r.i32();
+}
+
 template <class T>
 void putAll(Writer& w, const std::vector<T>& v)
 {
@@ -364,6 +394,7 @@ std::string encodeWalkResult(const WalkResult& result)
     w.u32(static_cast<uint32_t>(result.includeScopes.size()));
     for (const auto& [file, scope] : result.includeScopes) { w.str(file); w.str(scope); }
     putAll(w, result.typeRefs);
+    putAll(w, result.binds);
     return w.take();
 }
 
@@ -381,6 +412,7 @@ bool decodeWalkResult(const std::string& buf, WalkResult& out)
         out.includeScopes[std::move(file)] = r.str();
     }
     getAll(r, out.typeRefs);
+    getAll(r, out.binds);
     return r.ok() && r.atEnd();
 }
 

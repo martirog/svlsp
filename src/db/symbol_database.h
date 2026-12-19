@@ -81,6 +81,13 @@ struct ImportRow {
     std::string scope;     // where it is written ("" = compilation unit)
 };
 
+// A stored `bind` directive (plan.md §6.74; schema v30's binds table).
+struct BindRow {
+    int64_t     fileId{0};
+    std::string filePath;
+    BindRecord  bind; // file empty; positions in filePath
+};
+
 struct InstantiationRow {
     int64_t     fileId;
     std::string filePath;
@@ -434,6 +441,26 @@ public:
     // Delete all instantiations for `fileId` then insert `insts`.
     void replaceInstantiations(int64_t fileId, const std::vector<InstantiationRecord>& insts);
 
+    // plan.md §6.74: the file's `bind` directives, replaced; the one whose
+    // text spans `at` in `path` (main schema only, like instantiations);
+    // every stored one (a project has few).
+    void replaceBinds(int64_t fileId, const std::vector<BindRecord>& binds);
+    std::optional<BindRow> bindAt(const std::string& path, SrcPos at) const;
+    std::vector<BindRow> allBinds() const;
+    // Whether any bind is stored: lets a request skip bindAt.
+    bool hasBinds() const;
+    // The design unit `bind`'s target names (plan.md §6.74 S3): a module /
+    // interface / program of that name, else -- and always for an instance
+    // path, `top.u_cpu.u_alu` (selects dropped) -- the type of the instance
+    // it names, from a top-level unit or the bind's own scope. One in
+    // `preferPath` wins over another of the same name. nullopt: unknown.
+    std::optional<SymbolRow> bindTargetUnit(const BindRow& bind,
+                                            const std::string& preferPath = "") const;
+    // A top-level Module / Interface / Program named `name` (one in
+    // `preferPath` first), in this DB or an attached one.
+    std::optional<SymbolRow> designUnitNamed(const std::string& name,
+                                             const std::string& preferPath = "") const;
+
     // Distinct type names instantiated somewhere with no matching Module/
     // Interface/Program declaration anywhere in the DB. Drives library resolution.
     std::vector<std::string> unresolvedInstantiatedTypeNames() const;
@@ -451,6 +478,8 @@ public:
 
     // Deletes every diagnostic from `source`, in every file.
     void clearDiagnostics(const std::string& source);
+    // Whether any file has a diagnostic from `source`.
+    bool hasDiagnosticsFrom(const std::string& source) const;
 
     // Every diagnostic from `source` in this DB (not attached ones), with
     // its subject, ordered by (file, line, col).
@@ -748,6 +777,10 @@ public:
 private:
     Database& m_db;
     std::vector<std::string> m_attachedLibraryPaths; // dedup guard for attachLibraryDbs
+    // The files with a `bind` (plan.md §6.74), read on first use, until
+    // replaceBinds: a lookup outside them skips bindAt's query.
+    mutable std::optional<std::unordered_set<std::string>> m_bindFiles;
+    const std::unordered_set<std::string>& bindFiles() const;
     bool m_protectedNotes{true}; // plan.md §6.41
 
     // includeSitesOf / includeSitesOfUnit results, by path. Every visible-

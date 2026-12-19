@@ -140,6 +140,19 @@ std::optional<ReceiverType> resolveReceiverType(SymbolDatabase& db, const std::s
                                                 const std::vector<ChainSegment>& segments,
                                                 SrcPos at);
 
+// plan.md §6.74 S2: where the names at `at` in `path` resolve when it is
+// inside a `bind`'s instantiation -- the end of the target module or
+// interface (`target`), as if the instance were written there (LRM
+// 23.11). nullopt outside a bind, on its target or bound type, or when
+// the target is known nowhere.
+struct BindTarget {
+    std::string path;
+    SrcPos      at;
+    SymbolRow   target;
+};
+std::optional<BindTarget> bindTargetAt(SymbolDatabase& db, const std::string& path,
+                                       const std::string& text, SrcPos at);
+
 // The scope a `A::B::` qualifier (scopeCompletionContext's) names at `at`
 // (1-based line) in `path`, whose source is `text`, as hover/definition
 // resolve it (plan.md §6.44 S1): a package's name, a class's qualified

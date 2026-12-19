@@ -535,6 +535,7 @@ public:
     const std::vector<InstantiationRecord>& instantiations() const { return m_instantiations; }
     const std::vector<CallRecord>&   calls() const { return m_calls; }
     const std::vector<TypeRefRecord>& typeRefs() const { return m_typeRefs; }
+    const std::vector<BindRecord>& binds() const { return m_binds; }
     // The walker's own checks' errors, each with its check's code:
     // "coverage" (plan.md §6.72 S5), "return" (§6.73 S3).
     const std::vector<ParseError>& coverageErrors() const { return m_coverageErrors; }
@@ -856,6 +857,81 @@ public:
     void exitClass_constructor_prototype(
         SvParser::Class_constructor_prototypeContext* ctx) override {
         if (newKeyword(ctx)) popScope();
+    }
+
+    // ---- `bind` (plan.md §6.74 S1, LRM 23.11) ----
+    // The directive's target and instantiation, and -- for a module or
+    // interface target -- its Instance row in the target's scope: the
+    // instance is as if written at the end of the target (23.11).
+    void enterBind_directive(SvParser::Bind_directiveContext* ctx) override {
+        BindRecord b;
+        b.scope = currentScopeChain();
+        const auto [file, line, col] = tokenPos(ctx->start);
+        b.file = file;
+        b.line = line;
+        b.column = col;
+        if (ctx->stop) {
+            const auto [efile, eline, ecol] = tokenPos(ctx->stop);
+            b.endLine = eline;
+            b.endColumn = ecol + static_cast<int>(ctx->stop->getText().size());
+        }
+        antlr4::ParserRuleContext* target = nullptr;
+        if (auto* ts = ctx->bind_target_scope()) {
+            target = ts;
+        } else if (auto* ti = ctx->bind_target_instance()) {
+            target = ti->hierarchical_identifier();
+            b.instanceForm = true;
+        }
+        if (target) {
+            b.target = target->getText();
+            const auto [tf, tl, tc] = tokenPos(target->start);
+            b.targetLine = tl;
+            b.targetColumn = tc;
+        }
+        if (auto* list = ctx->bind_target_instance_list())
+            for (auto* ti : list->bind_target_instance()) b.targetInstances.push_back(ti->getText());
+        if (auto* bi = ctx->bind_instantiation()) {
+            antlr4::tree::TerminalNode* typeId = nullptr;
+            SvParser::Name_of_instanceContext* noi = nullptr;
+            auto firstName = [](const std::vector<SvParser::Hierarchical_instanceContext*>& v) {
+                return v.empty() ? nullptr : v[0]->name_of_instance();
+            };
+            if (auto* mi = bi->module_instantiation()) {
+                typeId = mi->module_identifier() ? mi->module_identifier()->IDENTIFIER() : nullptr;
+                noi = firstName(mi->hierarchical_instance());
+            } else if (auto* ii = bi->interface_instantiation()) {
+                typeId = ii->interface_identifier() ? ii->interface_identifier()->IDENTIFIER()
+                                                    : nullptr;
+                noi = firstName(ii->hierarchical_instance());
+            } else if (auto* pi = bi->program_instantiation()) {
+                typeId = pi->program_identifier() ? pi->program_identifier()->IDENTIFIER() : nullptr;
+                noi = firstName(pi->hierarchical_instance());
+            } else if (auto* ci = bi->checker_instantiation()) {
+                if (auto* pc = ci->ps_checker_identifier()) b.instType = pc->getText();
+                noi = ci->name_of_instance();
+            }
+            if (typeId) b.instType = typeId->getText();
+            if (noi && noi->instance_identifier() && noi->instance_identifier()->IDENTIFIER()) {
+                auto* id = noi->instance_identifier()->IDENTIFIER();
+                b.instName = id->getText();
+                const auto [nf, nl, nc] = tokenPos(id->getSymbol());
+                b.instLine = nl;
+                b.instColumn = nc;
+            }
+        }
+        if (!b.instanceForm) m_bindTarget = b.target;
+        m_binds.push_back(std::move(b));
+    }
+    void exitBind_directive(SvParser::Bind_directiveContext*) override { m_bindTarget.clear(); }
+
+    // A token's original {file, line, column}.
+    std::tuple<std::string, int, int> tokenPos(antlr4::Token* tok) const {
+        if (!tok) return {"", 0, 0};
+        const int compiledLine = static_cast<int>(tok->getLine());
+        auto [file, line] = translateLine(compiledLine, m_sourceMap);
+        const int col = translateColumn(compiledLine,
+                                        static_cast<int>(tok->getCharPositionInLine()), m_sourceMap);
+        return {file, line, col};
     }
 
     // ---- `return` (plan.md §6.73 S3, LRM 13.4.1) ----
@@ -2011,6 +2087,8 @@ private:
         antlr4::ParserRuleContext* target = nullptr;
         std::map<std::tuple<antlr4::ParserRuleContext*, bool, std::string>, int> set;
     };
+    std::vector<BindRecord>   m_binds;      // plan.md §6.74 S1
+    std::string               m_bindTarget; // inside `bind <module> ...`: the module
     CovergroupState           m_cov;
     std::vector<ParseError>   m_coverageErrors; // the walker's checks (coverage, return)
     // The subroutine (or randsequence) each open `return` belongs to
@@ -2530,9 +2608,13 @@ private:
                         for (size_t i = 0; i < noi->unpacked_dimension().size(); ++i)
                             detail += std::string(CONTAINER_FIXED_ARRAY) + ":";
                         // The doc is the instantiation statement's (the type comes first).
-                        pushId(ParseRecordKind::Instance, id,
-                               dynamic_cast<antlr4::ParserRuleContext*>(hi->parent), currentScope(),
-                               detail + type);
+                        auto* stmt = dynamic_cast<antlr4::ParserRuleContext*>(hi->parent);
+                        if (!m_bindTarget.empty()) // a bound instance (plan.md §6.74 S1)
+                            pushIdInScope(ParseRecordKind::Instance, id, stmt, m_bindTarget,
+                                          m_bindTarget, detail + type);
+                        else
+                            pushId(ParseRecordKind::Instance, id, stmt, currentScope(),
+                                   detail + type);
                     }
                 }
             }
@@ -2603,5 +2685,5 @@ WalkResult SvTreeWalker::walk(const std::string& source,
                   listener.coverageErrors().end());
     return {listener.records(), std::move(errors), listener.imports(),
             listener.instantiations(), listener.calls(), listener.includeScopes(),
-            listener.typeRefs()};
+            listener.typeRefs(), listener.binds()};
 }

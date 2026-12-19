@@ -334,6 +334,41 @@ private:
                                                      SrcPos at) const;
     // The covergroup level the cursor at `at` is in, from the text.
     std::optional<CoverageLevel> coverageLevelAtPos(SrcPos at) const;
+public:
+    // plan.md §6.74 S2/S3: inside a `bind`'s instantiation (from its type
+    // on), names are the target's: where they resolve -- the end of the
+    // target module or interface (23.11). nullopt outside a bind, or when
+    // its target is known nowhere (then the bind's own scope, D2).
+    struct BindContext {
+        std::string path;
+        SrcPos      at;
+        SymbolRow   target;
+        BindRow     bind;
+        // `word` is the directive's own: its target, a listed instance or
+        // the bound type -- named from the bind's scope, not the target's.
+        bool ownName(const std::string& word) const
+        {
+            const auto& b = bind.bind;
+            if (word == b.instType) return true;
+            const auto& t = b.targetInstances;
+            if (std::find(t.begin(), t.end(), word) != t.end()) return true;
+            const size_t dot = b.target.find_first_of(".[");
+            return word == b.target.substr(0, dot);
+        }
+    };
+    std::optional<BindContext> bindContextAt(SrcPos at) const;
+    std::optional<BindContext> bindContextFor(BindRow&& bind) const;
+    // The design unit a bind's target names: a module / interface, else
+    // (or with `instanceForm`) an instance path's type, followed from a
+    // top-level unit or from the bind's own scope.
+    std::optional<SymbolRow> bindTargetUnit(const BindRow& bind) const;
+    // `name` as the connections of `bind` see it, when its target is known.
+    std::optional<SymbolRow> lookupFromBind(const BindRow& bind, const std::string& name) const;
+private:
+    // A lookup from a bind context: the target's names, never its
+    // compilation unit's own declarations ($unit is not visible, 23.11).
+    std::optional<SymbolRow> lookupInBind(const BindContext& ctx, const std::string& name,
+                                          KindFilter filter) const;
     std::optional<SymbolRow> followTypedef(const SymbolRow& td, bool valueType,
                                            TypeBindings* bindings = nullptr,
                                            const TypeBindings& outer = {}) const;
@@ -981,6 +1016,54 @@ std::optional<CoverageLevel> Resolver::coverageLevelAtPos(SrcPos at) const
     return coverageLevelAt(m_text, *offset);
 }
 
+std::optional<SymbolRow> Resolver::bindTargetUnit(const BindRow& bind) const
+{
+    return m_db.bindTargetUnit(bind, m_path);
+}
+
+std::optional<SymbolRow> Resolver::lookupFromBind(const BindRow& bind,
+                                                  const std::string& name) const
+{
+    auto ctx = bindContextFor(BindRow(bind));
+    if (!ctx) return std::nullopt;
+    return lookupInBind(*ctx, name, KindFilter::Any);
+}
+
+std::optional<Resolver::BindContext> Resolver::bindContextAt(SrcPos at) const
+{
+    if (!m_db.hasBinds()) return std::nullopt;
+    auto bind = m_db.bindAt(m_path, at);
+    if (!bind) return std::nullopt;
+    return bindContextFor(std::move(*bind));
+}
+
+std::optional<Resolver::BindContext> Resolver::bindContextFor(BindRow&& bindRow) const
+{
+    auto bind = std::optional<BindRow>(std::move(bindRow));
+    auto unit = bindTargetUnit(*bind);
+    if (!unit) return std::nullopt;
+    // Just before `endmodule`: the start of its line -- or, for a target
+    // on one line, the column before its end.
+    SrcPos end{unit->endLine > 0 ? unit->endLine : unit->line, 0};
+    if (unit->endLine <= unit->line) {
+        const std::string scope = qualifiedScopeOf(*unit);
+        for (const auto& span : m_db.scopeSpansOf(unit->filePath))
+            if (span.scope == scope && span.line == unit->line && span.endCol > 0)
+                end = {span.endLine, span.endCol - 1};
+    }
+    return BindContext{unit->filePath, end, *unit, std::move(*bind)};
+}
+
+std::optional<SymbolRow> Resolver::lookupInBind(const BindContext& ctx, const std::string& name,
+                                                KindFilter filter) const
+{
+    auto r = lookupBare(ctx.path, ctx.at, name, filter);
+    if (r && r->scope.empty() && r->kind != "Module" && r->kind != "Interface" &&
+        r->kind != "Program" && r->kind != "Package" && r->kind != "Checker")
+        return std::nullopt;
+    return r;
+}
+
 std::optional<SymbolRow> Resolver::rootMember(const std::string& name) const
 {
     std::vector<SymbolRow> units;
@@ -1174,8 +1257,11 @@ std::optional<ReceiverType> Resolver::receiverType(const std::vector<ChainSegmen
         type.owner = chain[1];
         type.bindings = bindingsForScope(*self, {}, qualifiedScopeOf(chain[1]));
     } else {
-        auto row = lookupBare(m_path, at, first.name,
-                              first.isCall ? KindFilter::Callable : KindFilter::Value);
+        const KindFilter f = first.isCall ? KindFilter::Callable : KindFilter::Value;
+        auto bindCtx = bindContextAt(at); // plan.md §6.74 S2
+        if (bindCtx && bindCtx->ownName(first.name)) bindCtx.reset();
+        auto row = bindCtx ? lookupInBind(*bindCtx, first.name, f)
+                           : lookupBare(m_path, at, first.name, f);
         if (!row) return std::nullopt;
         // An inherited member (`req` in a `uvm_driver #(my_item)` subclass,
         // S6) sees its class's formals as the cursor's class binds them.
@@ -1552,6 +1638,11 @@ std::optional<ResolvedSymbol> Resolver::resolveAt(size_t offset, int depth)
     // A covergroup's own `option` is built in (plan.md §6.72).
     if (isCoverageOptionHead(word) && coverageLevelAt(m_text, start)) return std::nullopt;
     const KindFilter filter = followedByScope ? KindFilter::ScopeLike : KindFilter::Any;
+    // In a bind's instantiation, the target's names only (plan.md §6.74 S2).
+    if (const auto bindCtx = bindContextAt(at); bindCtx && !bindCtx->ownName(word)) {
+        if (auto r = lookupInBind(*bindCtx, word, filter)) return ResolvedSymbol{*r, true};
+        return std::nullopt;
+    }
     if (auto r = lookupBare(m_path, at, word, filter)) {
         // An inherited member (`req` in a `uvm_driver #(my_item)` subclass)
         // sees its class's formals as the cursor's class binds them.
@@ -1696,6 +1787,23 @@ std::vector<std::optional<SymbolRow>> resolveCallees(SymbolDatabase& db, const s
         if (r && r->exact && isCallable(r->row)) callees[callOf[i]] = r->row;
     }
     return callees;
+}
+
+std::optional<BindTarget> bindTargetAt(SymbolDatabase& db, const std::string& path,
+                                       const std::string& text, SrcPos at)
+{
+    if (!db.hasBinds()) return std::nullopt;
+    auto ctx = Resolver(db, path, text).bindContextAt(at);
+    if (!ctx) return std::nullopt;
+    // Only in its parameter or port connections: before the first `(` a
+    // name typed is the bound type or the target, both the bind's own.
+    const auto& b = ctx->bind.bind;
+    const auto from = offsetOf(text, b.line - 1, b.column);
+    const auto to   = offsetOf(text, at.line - 1, at.col);
+    if (!from || !to || *to < *from ||
+        text.find('(', *from) >= *to)
+        return std::nullopt;
+    return BindTarget{ctx->path, ctx->at, ctx->target};
 }
 
 std::optional<ReceiverType> resolveReceiverType(SymbolDatabase& db, const std::string& path,
@@ -1990,6 +2098,13 @@ std::vector<std::optional<std::string>> checkTypeRefs(
         const std::string& file = refs[i].file.empty() ? path : refs[i].file;
         if (auto t = texts.find(file); t != texts.end() && !writtenAt(t->second, file, refs[i]))
             continue;
+        // A type or parameter in a bind's connections is the target's
+        // (plan.md §6.74 S2): visible there, no warning.
+        if (db.hasBinds() && refs[i].qualifier.empty())
+            if (const auto bind = db.bindAt(file, {refs[i].line, refs[i].column}))
+                if (bind->bind.instType != refs[i].name &&
+                    resolver.lookupFromBind(*bind, refs[i].name))
+                    continue;
         problems[i] = refs[i].maybeValue
                           ? resolver.typeRefProblem(file, refs[i], valueCache, &cache)
                           : resolver.typeRefProblem(file, refs[i], cache);

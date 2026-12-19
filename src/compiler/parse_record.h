@@ -195,6 +195,27 @@ struct InstantiationRecord {
     bool        conditional{false};
 };
 
+// One `bind` directive (plan.md §6.74 S1, LRM 23.11): what it binds
+// (`inst_type inst_name`) into which target. Positions are 1-based lines,
+// 0-based columns in `file`.
+struct BindRecord {
+    // A module/interface name (`bind cpu ...`, `bind cpu : u1, u2 ...`), or
+    // with `instanceForm` an instance's hierarchical path as written
+    // (`bind top.u_cpu ...`). A lone name is always the first form here:
+    // the grammar can't tell `bind u_cpu ...` from `bind cpu ...`.
+    std::string target;
+    bool        instanceForm{false};
+    std::vector<std::string> targetInstances{}; // `: u1, u2` (first form)
+    std::string instType;  // the bound module/interface/program/checker
+    std::string instName;  // its (first) instance name
+    std::string scope{};   // the scope the directive is written in
+    std::string file{};    // empty = same as compiled file
+    int line{0}, column{0};       // `bind`
+    int endLine{0}, endColumn{0}; // just past the closing `;`
+    int targetLine{0}, targetColumn{0};
+    int instLine{0}, instColumn{0};
+};
+
 // One argument slot at a bare function/task call site (plan.md §6.23): a
 // supplied positional expression, an elided positional slot (SV allows
 // skipping a defaulted parameter by position while still supplying later

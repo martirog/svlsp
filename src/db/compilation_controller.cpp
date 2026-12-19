@@ -971,6 +971,8 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
                                 : errsByFile)[err.file].push_back(err);
     for (const auto& imp : walked.imports)     importsByFile[imp.file].push_back(imp);
     for (const auto& inst : walked.instantiations) instsByFile[inst.file].push_back(inst);
+    std::unordered_map<std::string, std::vector<BindRecord>> bindsByFile; // plan.md §6.74 S1
+    for (const auto& b : walked.binds) bindsByFile[b.file].push_back(b);
     std::unordered_map<std::string, std::vector<MacroRecord>> macrosByFile;
     for (const auto& mac : preprocessed.macros) macrosByFile[mac.file].push_back(mac);
 
@@ -997,6 +999,7 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
     m_sdb.replaceDiagnostics(fid,    errsByFile[""]  );
     m_sdb.replaceImports(fid,        importsByFile[""]);
     m_sdb.replaceInstantiations(fid, instsByFile[""]  );
+    m_sdb.replaceBinds(fid,          bindsByFile[""]  );
     m_sdb.replaceMacros(fid,         macrosByFile[""]);
 
     // Persist records/errors/imports/instantiations attributed to included files.
@@ -1015,6 +1018,7 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
         m_sdb.replaceDiagnostics(incFid,    errsByFile[filePath]  );
         m_sdb.replaceImports(incFid,        importsByFile[filePath]);
         m_sdb.replaceInstantiations(incFid, instsByFile[filePath]  );
+        m_sdb.replaceBinds(incFid,          bindsByFile[filePath]  );
         m_sdb.replaceMacros(incFid,         macrosByFile[filePath] );
         allIncluded.push_back(filePath);
     }
@@ -1238,6 +1242,11 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
         parsed.checkTypes ? runImportCheck(fid, walked.imports, unitFiles)
                           : std::vector<ParseError>{};
     if (!deferRefresh) refreshImportDiagnostics(fid, allIncluded, refreshedFiles, declared);
+    // The binds' checks (plan.md §6.74 S6), all of them: a commit can add
+    // or remove a target, a bound type or a clashing name.
+    std::vector<ParseError> primaryBindDiags;
+    if (!deferRefresh && bindCheckNeeded())
+        primaryBindDiags = refreshBindDiagnostics(fid, refreshedFiles);
     if (declaredBefore) {
         const auto afterStart = std::chrono::steady_clock::now();
         auto declaredAfter = m_sdb.declarationsOfUnit(path);
@@ -1343,6 +1352,7 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
     add(primaryTypeDiags, "reference");
     add(primaryImportDiags, "import");
     add(primaryUnresolvedDiags, "library");
+    add(primaryBindDiags, "bind");
     return result;
 }
 
@@ -1682,9 +1692,104 @@ void CompilationController::refreshTypeRefDiagnostics(int64_t fid,
     }
 }
 
+bool CompilationController::bindCheckNeeded()
+{
+    if (m_sdb.hasBinds()) return true;
+    if (!m_bindDiagsStored) m_bindDiagsStored = m_sdb.hasDiagnosticsFrom("bind");
+    return *m_bindDiagsStored;
+}
+
+std::vector<ParseError> CompilationController::refreshBindDiagnostics(
+    int64_t primaryFid, std::vector<std::string>* refreshedFiles)
+{
+    struct Key {
+        int line, col;
+        std::string message;
+        auto operator<=>(const Key&) const = default;
+    };
+    std::map<int64_t, std::set<Key>> before;
+    std::map<int64_t, std::string> paths;
+    if (m_bindDiagsStored.value_or(true))
+        for (const auto& d : m_sdb.diagnosticsFromSource("bind")) {
+            before[d.fileId].insert({d.line, d.col, d.message});
+            paths[d.fileId] = d.filePath;
+        }
+    std::map<int64_t, std::vector<ParseError>> now;
+    const auto binds = m_sdb.allBinds();
+    for (const auto& row : binds) {
+        const auto& b = row.bind;
+        paths[row.fileId] = row.filePath;
+        auto& out = now[row.fileId];
+        const auto unit = m_sdb.bindTargetUnit(row, row.filePath);
+        if (!unit) {
+            out.push_back({b.targetLine, b.targetColumn,
+                           "unknown bind target '" + b.target +
+                               "': no module, interface or instance of that name (LRM 23.11)",
+                           {}, 2, b.targetColumn + static_cast<int>(b.target.size())});
+            continue;
+        }
+        const int instEnd = b.instColumn + static_cast<int>(b.instName.size());
+        if (unit->kind == "Interface") {
+            const auto bound = m_sdb.designUnitNamed(b.instType, row.filePath);
+            if (bound && (bound->kind == "Module" || bound->kind == "Program"))
+                out.push_back({b.instLine, b.instColumn,
+                               "only an interface or checker can be bound into interface '" +
+                                   unit->name + "', not " +
+                                   (bound->kind == "Module" ? "module '" : "program '") +
+                                   b.instType + "' (LRM 23.11)",
+                               {}, 1, instEnd});
+        }
+        if (b.instName.empty() || b.instanceForm || !b.targetInstances.empty()) continue;
+        // A name the target declares, other than a bound instance (this
+        // bind's, or another's: two binds of one name clash too).
+        const std::string scope = unit->scope.empty() ? unit->name : unit->scope + "::" + unit->name;
+        auto isBound = [&](const SymbolRow& r) {
+            return r.kind == "Instance" &&
+                   std::any_of(binds.begin(), binds.end(), [&](const BindRow& o) {
+                       return o.filePath == r.filePath && o.bind.instLine == r.line &&
+                              o.bind.instColumn == r.col;
+                   });
+        };
+        std::optional<SymbolRow> clash;
+        int sameName = 0;
+        for (const auto& r : m_sdb.findSymbolsInScope(scope, b.instName)) {
+            if (!isBound(r)) {
+                if (!clash) clash = r;
+            } else {
+                ++sameName;
+            }
+        }
+        if (clash)
+            out.push_back({b.instLine, b.instColumn,
+                           "'" + b.instName + "' is already declared in " + unit->name +
+                               " (line " + std::to_string(clash->line) +
+                               "): a bound instance needs a new name there (LRM 23.11)",
+                           {}, 1, instEnd});
+        else if (sameName > 1)
+            out.push_back({b.instLine, b.instColumn,
+                           "another bind already adds an instance '" + b.instName + "' to " +
+                               unit->name + " (LRM 23.11)",
+                           {}, 1, instEnd});
+    }
+    m_bindDiagsStored = std::any_of(now.begin(), now.end(),
+                                    [](const auto& kv) { return !kv.second.empty(); });
+    for (const auto& [fid, path] : paths) {
+        std::set<Key> after;
+        for (const auto& e : now[fid]) after.insert({e.line, e.column, e.message});
+        if (after == before[fid]) continue;
+        m_sdb.replaceDiagnostics(fid, now[fid], "bind");
+        if (fid != primaryFid && refreshedFiles &&
+            std::find(refreshedFiles->begin(), refreshedFiles->end(), path) ==
+                refreshedFiles->end())
+            refreshedFiles->push_back(path);
+    }
+    return now[primaryFid];
+}
+
 void CompilationController::refreshDeferred(std::vector<std::string>* refreshedFiles)
 {
     if (refreshedFiles) refreshedFiles->clear();
+    if (bindCheckNeeded()) refreshBindDiagnostics(-1, refreshedFiles);
     if (!m_deferred) return;
     const DeclaredNames declared = std::move(*m_deferred);
     m_deferred.reset();

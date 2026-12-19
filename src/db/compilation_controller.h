@@ -166,6 +166,15 @@ public:
     // `refreshedFiles`. Nothing to do without a deferred commit.
     void refreshDeferred(std::vector<std::string>* refreshedFiles = nullptr);
 
+    // plan.md §6.74 S6: every `bind`'s checks, against what is declared
+    // now -- an unknown target (Warning), a bound instance name the target
+    // already declares, a module or program bound into an interface
+    // (Errors). Binds are few: all are checked. Files whose 'bind' rows
+    // changed go to `refreshedFiles` (all but `primaryFid`'s); the result
+    // is `primaryFid`'s rows.
+    std::vector<ParseError> refreshBindDiagnostics(int64_t primaryFid,
+                                                   std::vector<std::string>* refreshedFiles);
+
     // Whether doc comments (plan.md §6.31) are extracted and stored; on by
     // default. Off leaves symbol_docs empty and macros.doc "", saving the
     // space they take (initializationOptions.svlsp.docComments, and
@@ -266,6 +275,11 @@ private:
     bool            m_collectDocs{true};
     CalleeResolver  m_calleeResolver;
     TypeChecker     m_typeChecker;
+    // Whether 'bind' diagnostics may be stored (plan.md §6.74 S6): read
+    // once, then kept by refreshBindDiagnostics. With no bind and none
+    // stored, a commit skips the check.
+    std::optional<bool> m_bindDiagsStored;
+    bool bindCheckNeeded();
 
     std::vector<ParseError> runTypeCheck(const std::string& path, int64_t fid,
                                          const std::string& text,

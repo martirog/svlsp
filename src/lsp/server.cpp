@@ -125,7 +125,7 @@ lsp::Array<lsp::Diagnostic> LanguageServer::storedDiagnostics(const std::string&
     std::vector<FilterRow> rows;
     for (auto& r : m_symbolDb.diagnosticsForFile(path)) {
         if (holdBack && (r.source == "reference" || r.source == "call" || r.source == "import" ||
-                         r.source == "library"))
+                         r.source == "library" || r.source == "bind"))
             continue;
         rows.push_back({{r.line, r.col, std::move(r.message), {}, r.severity, r.endCol},
                         std::move(r.source), std::move(r.subject)});

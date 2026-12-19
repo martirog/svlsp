@@ -202,6 +202,7 @@ void SymbolDatabase::resetAllFiles()
 {
     m_db.execute("DELETE FROM files");
     clearIncludeCaches();
+    m_bindFiles.reset();
 }
 
 std::vector<SymbolRow> SymbolDatabase::queryAcrossAttachedDbs(
@@ -1079,6 +1080,164 @@ void SymbolDatabase::replaceInstantiations(int64_t fileId,
         ins.step();
     }
     m_db.execute("RELEASE sdb");
+}
+
+void SymbolDatabase::replaceBinds(int64_t fileId, const std::vector<BindRecord>& binds)
+{
+    m_db.execute("SAVEPOINT sdb");
+    auto del = m_db.prepare("DELETE FROM binds WHERE file_id = ?");
+    del.bind(1, fileId);
+    del.step();
+    auto ins = m_db.prepare(
+        "INSERT INTO binds (file_id, line, col, end_line, end_col, scope, target, target_line, "
+        "target_col, instance_form, target_instances, inst_type, inst_name, inst_line, inst_col) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    for (const auto& b : binds) {
+        std::string instances;
+        for (size_t i = 0; i < b.targetInstances.size(); ++i)
+            instances += (i ? "\x1F" : "") + b.targetInstances[i];
+        ins.reset();
+        ins.bind(1, fileId).bind(2, b.line).bind(3, b.column).bind(4, b.endLine)
+           .bind(5, b.endColumn).bind(6, b.scope).bind(7, b.target).bind(8, b.targetLine)
+           .bind(9, b.targetColumn).bind(10, b.instanceForm ? 1 : 0).bind(11, instances)
+           .bind(12, b.instType).bind(13, b.instName).bind(14, b.instLine).bind(15, b.instColumn);
+        ins.step();
+    }
+    m_db.execute("RELEASE sdb");
+    m_bindFiles.reset();
+}
+
+namespace {
+constexpr const char* kBindColumns =
+    "b.file_id, f.path, b.line, b.col, b.end_line, b.end_col, b.scope, b.target, b.target_line, "
+    "b.target_col, b.instance_form, b.target_instances, b.inst_type, b.inst_name, b.inst_line, "
+    "b.inst_col";
+
+BindRow bindRowFrom(Database::Statement& q)
+{
+    BindRow r;
+    r.fileId   = q.columnInt(0);
+    r.filePath = q.columnText(1);
+    auto& b = r.bind;
+    b.line = static_cast<int>(q.columnInt(2));
+    b.column = static_cast<int>(q.columnInt(3));
+    b.endLine = static_cast<int>(q.columnInt(4));
+    b.endColumn = static_cast<int>(q.columnInt(5));
+    b.scope = q.columnText(6);
+    b.target = q.columnText(7);
+    b.targetLine = static_cast<int>(q.columnInt(8));
+    b.targetColumn = static_cast<int>(q.columnInt(9));
+    b.instanceForm = q.columnInt(10) != 0;
+    const std::string instances = q.columnText(11);
+    for (size_t start = 0; !instances.empty();) {
+        const size_t sep = instances.find('\x1F', start);
+        b.targetInstances.push_back(instances.substr(start, sep - start));
+        if (sep == std::string::npos) break;
+        start = sep + 1;
+    }
+    b.instType = q.columnText(12);
+    b.instName = q.columnText(13);
+    b.instLine = static_cast<int>(q.columnInt(14));
+    b.instColumn = static_cast<int>(q.columnInt(15));
+    return r;
+}
+} // namespace
+
+std::optional<BindRow> SymbolDatabase::bindAt(const std::string& path, SrcPos at) const
+{
+    if (!bindFiles().count(path)) return std::nullopt;
+    auto q = m_db.prepare(std::string("SELECT ") + kBindColumns +
+                          " FROM binds b JOIN files f ON f.id = b.file_id WHERE f.path = ?1 "
+                          "AND (b.line < ?2 OR (b.line = ?2 AND b.col <= ?3)) "
+                          "AND (b.end_line > ?2 OR (b.end_line = ?2 AND b.end_col >= ?3)) "
+                          "ORDER BY b.line DESC LIMIT 1");
+    q.bind(1, path).bind(2, at.line).bind(3, at.col);
+    if (!q.step()) return std::nullopt;
+    return bindRowFrom(q);
+}
+
+std::vector<BindRow> SymbolDatabase::allBinds() const
+{
+    std::vector<BindRow> out;
+    if (!hasBinds()) return out;
+    auto q = m_db.prepare(std::string("SELECT ") + kBindColumns +
+                          " FROM binds b JOIN files f ON f.id = b.file_id ORDER BY f.path, b.line");
+    while (q.step()) out.push_back(bindRowFrom(q));
+    return out;
+}
+
+std::optional<SymbolRow> SymbolDatabase::designUnitNamed(const std::string& name,
+                                                         const std::string& preferPath) const
+{
+    std::optional<SymbolRow> best;
+    for (auto& r : findSymbolsByName(name)) {
+        if ((r.kind != "Module" && r.kind != "Interface" && r.kind != "Program") ||
+            !r.scope.empty())
+            continue;
+        if (!best || (r.filePath == preferPath && best->filePath != preferPath))
+            best = std::move(r);
+    }
+    return best;
+}
+
+std::optional<SymbolRow> SymbolDatabase::bindTargetUnit(const BindRow& bind,
+                                                        const std::string& preferPath) const
+{
+    const auto& b = bind.bind;
+    if (b.target.empty()) return std::nullopt;
+    if (!b.instanceForm)
+        if (auto unit = designUnitNamed(b.target, preferPath)) return unit;
+    std::vector<std::string> segs;
+    for (size_t start = 0;;) {
+        const size_t dot = b.target.find('.', start);
+        std::string seg = b.target.substr(start, dot == std::string::npos ? dot : dot - start);
+        if (const size_t br = seg.find('['); br != std::string::npos) seg.resize(br);
+        segs.push_back(std::move(seg));
+        if (dot == std::string::npos) break;
+        start = dot + 1;
+    }
+    // An Instance row's type: its detail's last layer.
+    auto instanceType = [&](const std::string& scope,
+                            const std::string& name) -> std::optional<SymbolRow> {
+        for (const auto& r : findSymbolsInScope(scope, name)) {
+            if (r.kind != "Instance") continue;
+            const size_t colon = r.detail.rfind(':');
+            return designUnitNamed(colon == std::string::npos ? r.detail
+                                                              : r.detail.substr(colon + 1),
+                                   preferPath);
+        }
+        return std::nullopt;
+    };
+    std::optional<SymbolRow> unit;
+    if (segs.size() > 1) unit = designUnitNamed(segs[0], preferPath);
+    if (!unit) unit = instanceType(b.scope, segs[0]);
+    for (size_t i = 1; unit && i < segs.size(); ++i)
+        unit = instanceType(unit->scope.empty() ? unit->name : unit->scope + "::" + unit->name,
+                            segs[i]);
+    return unit;
+}
+
+bool SymbolDatabase::hasDiagnosticsFrom(const std::string& source) const
+{
+    auto q = m_db.prepare("SELECT 1 FROM diagnostics WHERE source = ? LIMIT 1");
+    q.bind(1, source);
+    return q.step();
+}
+
+const std::unordered_set<std::string>& SymbolDatabase::bindFiles() const
+{
+    if (!m_bindFiles) {
+        m_bindFiles.emplace();
+        auto q = m_db.prepare(
+            "SELECT DISTINCT f.path FROM binds b JOIN files f ON f.id = b.file_id");
+        while (q.step()) m_bindFiles->insert(q.columnText(0));
+    }
+    return *m_bindFiles;
+}
+
+bool SymbolDatabase::hasBinds() const
+{
+    return !bindFiles().empty();
 }
 
 std::string SymbolDatabase::designUnitDeclaredSql(const std::string& nameExpr) const
@@ -2183,6 +2342,7 @@ bool SymbolDatabase::removeFile(const std::string& path)
     del.bind(1, fid);
     del.step();
     clearIncludeCaches();
+    m_bindFiles.reset();
     return true;
 }
 

@@ -743,6 +743,15 @@ lsp::TextDocument_CompletionResult CompletionProvider::getCompletion(
     // chain only covers the cursor's file, and an out-of-class body may live
     // in another one.
     auto rows = db.findSymbolsVisibleAt(path, at);
+    // In a bind's connections, the target's names instead (plan.md §6.74
+    // S2): as at the end of the target, without its `$unit` declarations.
+    if (const auto bt = bindTargetAt(db, path, docText, at)) {
+        rows = db.findSymbolsVisibleAt(bt->path, bt->at);
+        std::erase_if(rows, [](const SymbolRow& r) {
+            return r.scope.empty() && r.kind != "Module" && r.kind != "Interface" &&
+                   r.kind != "Program" && r.kind != "Package" && r.kind != "Checker";
+        });
+    }
     Binder binder; // an inherited member's formals, as the cursor's class binds them
     if (const auto classes = db.enclosingClassScopesAt(path, at); !classes.empty()) {
         const std::string& cls = classes.front();
