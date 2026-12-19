@@ -10580,8 +10580,12 @@ SCENARIO=uvm`) on the commit this lands on.
 
 ### 6.47 The Preprocessor and Parser as Their Own Repo (a Submodule)
 
-**Status:** planned 2026-12-03, not started; decisions D1-D6 below are
-open (each has a recommendation). Asked for by the user: "split out the
+**Status:** planned 2026-12-03, re-read against the code 2026-12-19
+(see "Re-read 2026-12-19" below; S0 added), not started. Decisions
+taken 2026-12-19: D1 walker stays in svlsp, D2 `svfront`, D3 keep
+history, D4 S0-S2 now and S3-S6 later (§6.39's rewrites then go into
+svfront), D6 svfront owns the antlr4 version; S0 keeps the SQLite fix.
+D5 (license) is open: needed only by S5. Asked for by the user: "split out the
 preprosessor and the parser in a seperate git repo. it should then be
 imported here as a submodule and the tools/build should still be able to
 build the full thing. the new repo should also be able to build on its
@@ -10640,6 +10644,51 @@ The library is called `svfront` below (D2 decides the name).
   1 changed `db/` or `lsp/`. Each such change becomes two commits (one
   in svfront, one bumping the pointer) after the split.
 
+**Re-read 2026-12-19** (after §6.48-§6.74, at 417819b):
+- Still as above: `compiler/` (6.4k lines) includes no `db/`, `lsp/` or
+  `lint/` header; `sv_preprocessor.h` still includes `parse_record.h`
+  only for `SourceLine` / `ColShift` (S1 not done); `SvTreeWalker::walk`
+  still lexes, parses (two-stage) and walks in one call (S2 not done);
+  only `sv_tree_walker.cpp`, `test_sv_parser.cpp` and
+  `tools/grammar_profile` include the generated `SvLexer.h` /
+  `SvParser.h`.
+- **The walker's checks share `ParseError`.** §6.72 S5 / §6.73 S3: the
+  walker's `coverage` and `return` errors are appended to the syntax
+  errors in `walk()`, told apart by `ParseError::code`, and carried
+  through the parse worker that way. `ParseError` moves to svfront in
+  S1, `code` included: its comment says "a diagnostic's id" without
+  svlsp's lint/publish terms. S2 keeps the walker's errors out of
+  `ParsedSource` (see S2).
+- **New in `src/compiler/`:** `sv_coverage_options.h` (LRM Tables
+  19-1..19-4: the walker and 4 `lsp/` files) stays in svlsp;
+  `BindRecord`, `TypeRefRecord`, `CallRecord` live in `parse_record.h`,
+  which stays (D1).
+- **Include sites:** 42 for the headers that move (`file_utils` 10,
+  `path_names` 10, `content_hash` 9, `sv_preprocessor` 8,
+  `compiler_directive_stripper` 4, `doc_comment` 1), not ~80: the 26
+  files that include `parse_record.h` keep it (it includes
+  `source_map.h` after S1).
+- **Churn since 2026-12-03:** 73 commits; 14 touched `src/compiler/` or
+  `grammar/` (10 the walker, which stays); 2 touched the grammar
+  (3c937b9 §6.72, 0d534be §6.67-§6.70), both together with the walker,
+  `db/` and `lsp/` -- two-repo commits after the split; none touched the
+  preprocessor.
+- **Found on the way (S0 fixes them):** `ParseCache`
+  (`parse_cache.{h,cpp}`) is dead -- only `test_parse_cache.cpp` uses it
+  (the DB cache replaced it, `compilation_controller.h`); the last 3
+  cases of `test_sv_error_recovery.cpp` test
+  `DiagnosticsPublisher::buildDiagnostic` (`lsp/diagnostics.h`) from the
+  compiler tests; the antlr4 runtime's `GIT_TAG 4.13.2`
+  (`CMakeLists.txt`) and the tool's `ANTLR4_TOOL_VERSION`
+  (`cmake/ANTLR4Tool.cmake`) are two literals; `walk()` copies every
+  result vector out of the listener (its accessors return `const&`).
+- **Outside the split, same review:** `find_package(SQLite3 QUIET)`
+  takes any system SQLite, but the migrations need 3.35 (`ALTER TABLE
+  ... DROP COLUMN`) and `ON CONFLICT ... DO UPDATE` needs 3.24 -- an
+  older system library builds and fails at the first migration (this
+  machine has none and fetches 3.47.0). `svlsp_lint` links lsp-framework
+  only for `lsp::json` (`lint_rules.cpp` reads `.svlsp-lint.json`).
+
 **What goes where** (D1):
 - **svfront:** `grammar/Sv.g4` and the generated parser; the parse
   (S2); `sv_preprocessor`, `compiler_directive_stripper`, `doc_comment`,
@@ -10647,14 +10696,34 @@ The library is called `svfront` below (D2 decides the name).
   (`SourceLine`, `ColShift`) and `ParseError`; `examples/`; the tools
   `grammar_profile`, `pp_dump`, `sv_tests_compare.sh`.
 - **svlsp keeps:** `sv_tree_walker` and `parse_record.h` (`ParseRecord`
-  and the other records), `parse_worker`, `parse_cache`,
-  `filelist_parser` + `project_config.h`, `walk_dump`.
+  and the other records), `sv_coverage_options.h`, `parse_worker`,
+  `filelist_parser` + `project_config.h`, `walk_dump`. (`parse_cache`
+  is deleted in S0.)
 
 #### Steps (each ships alone, in this order)
 
-S1-S4 happen inside this repo, with everything still building as one
+S0-S4 happen inside this repo, with everything still building as one
 tree; S5 makes the repo, S6 switches svlsp to the submodule. A stop
 after any step leaves a working svlsp.
+
+**S0 -- clean-up first** (each its own commit; added 2026-12-19).
+- Delete `src/compiler/parse_cache.{h,cpp}` and
+  `tests/unit/compiler/test_parse_cache.cpp` (dead; one file fewer to
+  place).
+- Move `test_sv_error_recovery.cpp`'s 3 `buildDiagnostic` cases to
+  `tests/unit/lsp/test_diagnostics.cpp`; the file then needs no `lsp/` header and
+  stays with the walker.
+- `CMakeLists.txt`: the antlr4 runtime's `GIT_TAG
+  ${ANTLR4_TOOL_VERSION}` (include `ANTLR4Tool` first), so tool and
+  runtime are one version by construction (D6 then moves it to
+  svfront).
+- `walk()` moves the listener's vectors out (`&&` accessors or
+  `take*()`), not copies; a `make perf-check` row on gen_tb / uvm_src.
+- Not part of the split, same review: `find_package(SQLite3 3.35
+  QUIET)` (else the fetched amalgamation), so an older system SQLite
+  falls back instead of failing at the first `DROP COLUMN` migration.
+- Check: unit suite (the case count unchanged minus `test_parse_cache`'s
+  10), `tools/build.sh debug` / `release` from scratch.
 
 **S1 -- the source map gets its own header.**
 - `compiler/source_map.h`: `ColShift`, `SourceLine`, `ParseError`
@@ -10678,6 +10747,10 @@ after any step leaves a working svlsp.
 - `SvTreeWalker::walk` keeps its signature: `parseSource`, then the
   `SvRecordListener` walk over `ParsedSource::tree`, with
   `parseErrors` copied into `WalkResult`. No caller changes.
+- `ParsedSource::parseErrors` holds the lexer's and parser's errors
+  only. `walk()` appends the walker's own check errors (`coverage`,
+  `return`, with their `code`) after them, as today; a library user
+  never sees them.
 - Check before committing: `walk_dump` output identical on UVM and
   ibex (both predictions); `make perf-check` shows no change (the
   parse is the same work; only ownership moved).
@@ -10813,8 +10886,8 @@ repo.**
 - The §6.39 "left open" grammar rewrites and parser gaps: D4 decides
   only whether they come before S5.
 
-#### Decisions (open -- recommendations given)
-1. **D1 -- where the walker goes.** Recommended: **it stays in svlsp**,
+#### Decisions (taken 2026-12-19 except D5)
+1. **D1 -- where the walker goes.** *Taken: stays in svlsp.* Recommended: **it stays in svlsp**,
    svfront = preprocessor + grammar + `parseSource`. The walker
    extracts exactly what svlsp's DB stores; symbol features (the
    steadier flow: 17 of the last 100 commits crossed layers) then stay
@@ -10822,24 +10895,30 @@ repo.**
    walker reads (5 of the last 17 grammar commits) needs both repos.
    The alternative (walker in svfront) moves the friction to every new
    kind of record.
-2. **D2 -- the name.** Recommended: `svfront` for the repo, CMake
+2. **D2 -- the name.** *Taken: `svfront`.* Recommended: `svfront` for the repo, CMake
    project, namespace and include prefix. Any name works; it is used in
    S3, so it must be picked before then.
-3. **D3 -- keep history.** Recommended: yes, `git filter-repo` as in
+3. **D3 -- keep history.** *Taken: yes.* Recommended: yes, `git filter-repo` as in
    S5. About an hour; without it the new repo starts at one commit and
    the grammar's history stays only in svlsp.
-4. **D4 -- when.** Recommended: S1 and S2 any time (they make svlsp
+4. **D4 -- when.** *Taken: S0-S2 now, S3-S6 later.* Recommended: S1 and S2 any time (they make svlsp
    better on their own). S3-S6 after §6.45 S4 (the one open planned step
    that changes the walker and the LSP side together) and after the
    §6.39 grammar rewrites if those are to be done soon; §6.45 S1-S3/S5,
    §6.46, §6.40, §6.12 and §6.34's open items don't care.
-5. **D5 -- a license.** svlsp has none today. A library meant for other
+   *2026-12-19:* §6.45 S4 is done. What is left is §6.39's "left open"
+   SLL-safe rewrites (`system_tf_call`'s optional `(`, `primary`, the
+   dangling `else`, `class_type`: cold first-load prediction time), so
+   the choice is: those before S5 (in one repo), or after (in svfront).
+   S0 any time.
+5. **D5 -- a license.** *Open: decide before S5.* svlsp has none today. A library meant for other
    projects needs one (MIT, Apache-2.0, ...). The user's call; S5 needs
    it.
-6. **D6 -- one dependency version.** Recommended: svfront owns the
+6. **D6 -- one dependency version.** *Taken: svfront owns it.* Recommended: svfront owns the
    antlr4 runtime and tool version (4.13.2, `ANTLR4_TOOL_VERSION`) and
    svlsp uses what svfront fetches; Catch2 stays pinned to the same tag
-   in both.
+   in both. (S0 first makes the runtime's tag read
+   `ANTLR4_TOOL_VERSION`: today they are two literals.)
 
 #### Tests
 - Unit: S2's `test_sv_parse`; S3 moves the 6 files above (and

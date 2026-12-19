@@ -1149,7 +1149,11 @@ What §6.29 changed that other work must know about:
   measured the same day, but the committed `uvm` baseline (a72cc17) flags
   typing completion -- refresh it on the commit this lands on.
 - **§6.47** preprocessor + parser as their own repo (`svfront`, a
-  submodule) -- planned 2026-12-03, not started. S1 source map +
+  submodule) -- planned 2026-12-03, re-read 2026-12-19, not started;
+  D1-D4/D6 taken (walker stays, `svfront`, keep history, S0-S2 next,
+  svfront owns antlr4), D5 license open (S5 needs it). S0 clean-up
+  (dead `ParseCache`, a compiler test using `lsp/`, one antlr4 version,
+  walker moves not copies, SQLite >= 3.35), S1 source map +
   `ParseError` out of `parse_record.h`, S2 `parseSource` apart from the
   walk, S3 `lib/svfront/` in-tree with its own CMake, namespace and
   tests (builds alone), S4 tools follow (`walk_dump` stays), S5
