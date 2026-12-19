@@ -6,6 +6,7 @@
 #include "SvParser.h"
 #include <antlr4-runtime.h>
 #include <algorithm>
+#include <iterator>
 #include <functional>
 #include <map>
 #include <optional>
@@ -530,17 +531,17 @@ public:
                       antlr4::CommonTokenStream* tokens, bool collectDocs)
         : m_sourceMap(sourceMap), m_tokens(tokens), m_collectDocs(collectDocs) {}
 
-    const std::vector<ParseRecord>&  records() const { return m_records; }
-    const std::vector<ImportRecord>& imports() const { return m_imports; }
-    const std::vector<InstantiationRecord>& instantiations() const { return m_instantiations; }
-    const std::vector<CallRecord>&   calls() const { return m_calls; }
-    const std::vector<TypeRefRecord>& typeRefs() const { return m_typeRefs; }
-    const std::vector<BindRecord>& binds() const { return m_binds; }
-    // The walker's own checks' errors, each with its check's code:
-    // "coverage" (plan.md §6.72 S5), "return" (§6.73 S3).
-    const std::vector<ParseError>& coverageErrors() const { return m_coverageErrors; }
-    const std::unordered_map<std::string, std::string>& includeScopes() const {
-        return m_includeScopes;
+    // The walk's result, moved out (plan.md §6.47 S0: no copy of every
+    // record): `errors` (the parse's) first, then the walker's own checks'
+    // errors, each with its check's code: "coverage" (plan.md §6.72 S5),
+    // "return" (§6.73 S3). The listener is spent afterwards.
+    WalkResult takeResult(std::vector<ParseError> errors) && {
+        errors.insert(errors.end(), std::make_move_iterator(m_coverageErrors.begin()),
+                      std::make_move_iterator(m_coverageErrors.end()));
+        return {std::move(m_records),        std::move(errors),
+                std::move(m_imports),        std::move(m_instantiations),
+                std::move(m_calls),          std::move(m_includeScopes),
+                std::move(m_typeRefs),       std::move(m_binds)};
     }
 
     // The first rule entered that starts in an included file is that file's
@@ -2680,10 +2681,5 @@ WalkResult SvTreeWalker::walk(const std::string& source,
 
     // The walker's checks' errors (coverage, return) travel with the
     // syntax errors, told apart by their code (plan.md §6.72 S5, §6.73 S3).
-    auto errors = errListener.errors();
-    errors.insert(errors.end(), listener.coverageErrors().begin(),
-                  listener.coverageErrors().end());
-    return {listener.records(), std::move(errors), listener.imports(),
-            listener.instantiations(), listener.calls(), listener.includeScopes(),
-            listener.typeRefs(), listener.binds()};
+    return std::move(listener).takeResult(errListener.errors());
 }
