@@ -998,6 +998,12 @@ std::optional<SymbolRow> Resolver::coverageRowForQualifier(const std::vector<std
                                                            SrcPos at) const
 {
     if (q.empty()) return std::nullopt;
+    // Every `A::B` comes through here: an indexed name check first, so a
+    // package or class qualifier never pays for the scope-chain lookup.
+    const auto named = m_db.findSymbolsByName(q[0]);
+    if (std::none_of(named.begin(), named.end(),
+                     [](const SymbolRow& r) { return r.kind == "Covergroup"; }))
+        return std::nullopt;
     auto row = lookupBare(m_path, at, q[0], KindFilter::TypeLike);
     if (!row || row->kind != "Covergroup") return std::nullopt;
     for (size_t i = 1; i < q.size(); ++i) {
