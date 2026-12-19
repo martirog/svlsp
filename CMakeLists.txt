@@ -168,13 +168,16 @@ target_compile_options(svlsp_antlr4 PRIVATE -w)
 
 # Phase 5: SQLite3 — use system library if available, otherwise fetch the
 # official amalgamation (single sqlite3.c + sqlite3.h) at configure time.
-find_package(SQLite3 QUIET)
+# 3.35 at least: the migrations use ALTER TABLE ... DROP COLUMN (3.35) and
+# ON CONFLICT ... DO UPDATE (3.24); an older system library falls back to
+# the amalgamation instead of failing at the first migration (§6.47 S0).
+find_package(SQLite3 3.35 QUIET)
 if(SQLite3_FOUND)
     message(STATUS "SQLite3 found: ${SQLite3_VERSION}")
     add_library(svlsp_sqlite3 INTERFACE)
     target_link_libraries(svlsp_sqlite3 INTERFACE SQLite::SQLite3)
 else()
-    message(STATUS "SQLite3 not found — fetching amalgamation 3.47.0")
+    message(STATUS "SQLite3 >= 3.35 not found — fetching amalgamation 3.47.0")
     FetchContent_Declare(
         sqlite3_amalgamation
         URL      https://www.sqlite.org/2024/sqlite-amalgamation-3470000.zip
