@@ -70,7 +70,7 @@ SELECT name, base FROM uvm.v_classes WHERE name LIKE 'uvm_%';
 These views are the stable interface. A later schema may add views, or
 columns at the end of a view. It won't rename or remove any. Use them
 rather than the raw tables. The tables change shape whenever svlsp needs
-them to (28 schema versions so far).
+them to (30 schema versions so far).
 
 General rules:
 - Lines are 1-based. Columns are 0-based.
@@ -158,7 +158,7 @@ What each class declares itself. To get inherited members, walk `base`.
 | `file`, `line`, `col`, `end_col` | `end_col` is exclusive; 0 means a one-character range |
 | `severity` | 1 error, 2 warning, 3 information, 4 hint |
 | `message` | |
-| `source` | which svlsp check produced it: `compile` (syntax and preprocessor), `call`, `reference`, `import`, `library`, or `lint` for a project's own rule (schema v27) |
+| `source` | which svlsp check produced it: `compile` (syntax), `preprocess`, `include`, `context`, `call`, `reference`, `import`, `library`, `coverage`, `return`, `bind`, or `lint` for a project's own rule (schema v27) |
 | `rule` | a `lint` row's rule id, else `''` (schema v27) |
 
 The rows are what the checks found. A project's lint overrides and

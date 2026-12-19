@@ -673,6 +673,37 @@ value in a non-void function, and `return` with a value in a `void`
 function, a task or a constructor. A `return` in a `randsequence`
 production is not checked.
 
+## `bind`
+
+```systemverilog
+module tb_binds;
+  bind cpu cpu_checker u_chk (.clk(clk), .busy(state == BUSY));
+  bind cpu cpu_cov #(.W(DATA_W)) u_cov (.*);
+endmodule
+```
+
+The names in a bound instance's parameter and port connections are the
+target's (IEEE 1800-2017 23.11): `clk`, `state`, `BUSY` and `DATA_W`
+above are `cpu`'s, as if the instance were written at the end of `cpu`
+-- its ports, declarations and imports, not `$unit`'s and not anything
+`tb_binds` declares with the same name. Definition, hover, completion,
+signature help, references and rename follow that. A target signal's
+references include its uses in every bind into its module. The target
+may be a module, an interface, an instance list (`bind cpu : u1, u2
+...`) or an instance path (`bind top.u_cpu ...`), resolved through the
+instances' module types. The bound instance belongs to a module target:
+`u_chk` is found as a member of `cpu`. A target svlsp knows nowhere
+leaves the connections resolved where the `bind` is written.
+
+These are reported with the diagnostic code `bind`:
+- a target that names no module, interface or instance (a warning);
+- a bound instance name the target already declares, or that another
+  bind adds to it too (an error);
+- a module or program bound into an interface, where only an interface
+  or a checker may go (an error).
+
+`.*` connections are not navigable yet.
+
 ## Protected (encrypted) code: `` `pragma protect ``
 
 Vendor IP often comes encrypted (IEEE 1800 §34):
@@ -802,7 +833,7 @@ run.
 
 **Overrides** change the severity of any diagnostic, svlsp's own
 included, or turn it `off`. Each matches on any of `source` (`syntax`,
-`call`, `reference`, `import`, `library`, `coverage`, `return`, `lint`), `rule` (a lint rule
+`call`, `reference`, `import`, `library`, `coverage`, `return`, `bind`, `lint`), `rule` (a lint rule
 id), `message` (a regex) and `files` / `excludeFiles` (here, without
 `files`, every file). When several match, the last one wins.
 

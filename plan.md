@@ -13359,8 +13359,54 @@ void f` and in a task; none for the LRM's 13.4/13.4.1 examples.
 
 ### 6.74 `bind`: Names in the Bound Instance Resolve in the Target Scope (LRM 23.11)
 
-**Status:** planned 2026-12-18, not started. Decisions D1-D3 taken
-2026-12-18 (the recommendations).
+**Status:** S1-S3, S5 and S6 done 2026-12-19; S4 and S7 skipped (nothing
+to build on yet). Decisions D1-D3 taken 2026-12-18 (the recommendations).
+- S1: `BindRecord` (walker `enterBind_directive`, through the parse
+  worker), the `binds` table (schema v30: target, instance form, the
+  `: u1, u2` list, bound type and instance name, the directive's span).
+  A module-name target owns the bound Instance row (`pushIdInScope`);
+  an instance-path target keeps it where the bind is written.
+- S2/S3: `SymbolDatabase::bindTargetUnit` (a module / interface /
+  program, else an instance path followed through the instances'
+  types, from a top-level unit or the bind's scope; library DBs too).
+  The resolver's bare lookups (`resolveAt` step 4, `receiverType`'s
+  head) in a bind's span use the target's end -- the start of the
+  `endmodule` line, or before its end for a one-line target -- and
+  drop `$unit` rows; the target, a listed instance and the bound type
+  stay the bind's own. Completion after the directive's first `(`
+  lists the target's names (`bindTargetAt`). Definition, hover,
+  signature help, document highlight, references and rename follow.
+  The declared-type check (§6.21) looks a bind's parameter value up in
+  the target too (ibex's `#(.PMPEnable(PMPEnable))` had 3 warnings).
+- S4 skipped: there is no `.*` navigation to extend.
+- S5: references and rename needed nothing more (they resolve every
+  hit).
+- S6: `CompilationController::refreshBindDiagnostics`, source and code
+  `bind`: unknown target (Warning), a name the target declares or
+  another bind adds (Error), a module/program into an interface
+  (Error). All binds are rechecked on every commit (a project has few)
+  and in `refreshDeferred` after a load; a file whose rows changed is
+  republished. Held back while indexing, like `library`. The
+  "undeclared connection name" check is skipped (no general undeclared
+  check exists).
+- S7 skipped: there is no design-hierarchy view yet; the bound Instance
+  row under the target is what one would read.
+- Tests: listener (module, list and path targets; the Instance row's
+  scope), `test_bind.cpp` (storage, definition incl. the target's
+  wildcard import, its port, a one-line instance-path target and no
+  `$unit`; hover; completion in port and parameter connections;
+  references; the checks and their refresh; the type check), the v30
+  migration, Emacs `test_89` (2). Unit 1518 cases (debug).
+- ibex `--lint`: 9 -> 6 warnings (the bind's three parameter values),
+  no `bind` diagnostics (both binds' targets known, names new).
+- Performance: a request outside a file with a bind costs a set lookup
+  (`bindFiles`, cached until a bind or file changes); a commit with no
+  bind and no stored `bind` row skips the check. ibex, the same binary
+  with and without `core_ibex_fcov_bind.sv` (`lsp_perf.py`, 10 runs):
+  references on `PMPEnable` 21.2 -> 22.3 ms p50 (7 hits, the bind's
+  among them, vs 6); `instr_valid_id` 17.9 / 18.1 ms; hover, completion
+  and edit -> diagnostics unchanged. `make perf-check` small, uvm and
+  uvm_src: no regression.
 
 **What the LRM says** (23.11).
 - `bind target_module inst_type inst_name (ports);` inserts the

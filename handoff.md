@@ -1,6 +1,6 @@
 # svlsp — Handoff Document
 
-**Last updated:** 2026-12-19 (§6.73 done: implicit return types shown as `logic`, the `return` check; 2026-12-18: §6.72 done: covergroup `option`/`type_option` -- grammar, completion, hover, the `coverage` check, Coverpoint/Cross rows; 2026-12-08: §6.67-§6.70 done: re-exports, class-scoped lvalues, library/project duplicate rows, `--build-db --log-files`, built-in completion; 2026-12-07: §6.51-§6.66 done: every LSP request in plan.md's "LSP Coverage Review"; 2026-12-05: §6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
+**Last updated:** 2026-12-19 (§6.74 done: `bind` -- connections resolve in the target, the `bind` checks, schema v30 `binds`; §6.73 done: implicit return types shown as `logic`, the `return` check; 2026-12-18: §6.72 done: covergroup `option`/`type_option` -- grammar, completion, hover, the `coverage` check, Coverpoint/Cross rows; 2026-12-08: §6.67-§6.70 done: re-exports, class-scoped lvalues, library/project duplicate rows, `--build-db --log-files`, built-in completion; 2026-12-07: §6.51-§6.66 done: every LSP request in plan.md's "LSP Coverage Review"; 2026-12-05: §6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
 
 This file covers only **current state, what's next, and what you need to know
 to work in the repo**. The full design and implementation history of every
@@ -30,7 +30,18 @@ an implicit one into `logic ...` (`isImplicitReturnType`). The walker's
 second check, `return` (source/code `return`), shares §6.72's path:
 walker `ParseError`s with a code are stored under it (the controller
 lists the codes: `coverage`, `return`). Unit 1509, Emacs `test_88`,
-corpus 4445 / 38, perf-check clean. **Next: §6.74** (decisions taken).
+corpus 4445 / 38, perf-check clean.
+
+**§6.74 is done** (2026-12-19; S4 `.*` and S7 hierarchy skipped: nothing
+to build on). Schema **v30**: the `binds` table (`BindRecord` from the
+walker, `SymbolDatabase::replaceBinds/bindAt/allBinds/bindTargetUnit`).
+A module-name target owns the bound Instance row. The resolver's bare
+lookups inside a bind use the target's end (`Resolver::bindContextAt`,
+no `$unit` rows), completion uses `bindTargetAt`, and the §6.21 type
+check looks a bind's parameter up in the target. The checks
+(`refreshBindDiagnostics`, source/code `bind`) rerun over all binds at
+each commit and after a load; held back while indexing. Unit 1518,
+Emacs `test_89`, ibex lint 9 -> 6 warnings, perf-check clean.
 
 **§6.67-§6.70 are done** (2026-12-07/08; plan.md has each write-up and
 the batch numbers under §6.67), plus the re-export fix before them
