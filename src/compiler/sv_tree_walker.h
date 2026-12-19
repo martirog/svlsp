@@ -1,5 +1,6 @@
 #pragma once
 #include "compiler/parse_record.h"
+#include "compiler/sv_parse.h"
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -38,12 +39,8 @@ struct WalkResult {
 // scope open at its `include (e.g. "uvm_pkg"), so its records are scoped
 // as when its includer is compiled.
 //
-// `prediction` is how ANTLR predicts (plan.md §6.33 C2). TwoStage, what
-// svlsp uses: SLL, and if that finds a syntax error, a full LL parse from
-// the start -- the grammar is SLL-clean, so a file without errors never
-// pays for LL, and a file with errors gets LL's error recovery and
-// messages. LL and SLL alone are for tools/grammar_profile and tests.
-enum class ParsePrediction { TwoStage, LL, SLL };
+// `prediction` is how ANTLR predicts (ParsePrediction, sv_parse.h). The
+// parse itself is parseSource (plan.md §6.47 S2); this walks its tree.
 
 class SvTreeWalker {
 public:

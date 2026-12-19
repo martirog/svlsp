@@ -12,39 +12,6 @@
 #include <optional>
 #include <tuple>
 
-// ---------------------------------------------------------------------------
-// Source map translation helper
-// ---------------------------------------------------------------------------
-
-// Translates a 1-based compiled line number through the source map.
-// Returns the original {file, line}; file is empty when the position belongs
-// to the primary compiled file (same-file, no attribution change needed).
-static std::pair<std::string, int> translateLine(int compiledLine,
-                                                  const std::vector<SourceLine>& map)
-{
-    int idx = compiledLine - 1;
-    if (idx >= 0 && idx < static_cast<int>(map.size()))
-        return {map[idx].file, map[idx].line};
-    return {"", compiledLine};
-}
-
-// Translates a 0-based column on `compiledLine` (1-based) through that line's
-// colShifts, undoing any column drift introduced by mid-line macro expansion
-// earlier on the same line. Columns before the first breakpoint, or lines
-// with no breakpoints at all, pass through unchanged.
-static int translateColumn(int compiledLine, int compiledCol,
-                            const std::vector<SourceLine>& map)
-{
-    int idx = compiledLine - 1;
-    if (idx < 0 || idx >= static_cast<int>(map.size())) return compiledCol;
-    int delta = 0;
-    for (const auto& shift : map[idx].colShifts) {
-        if (compiledCol >= shift.outputCol) delta = shift.delta;
-        else break;
-    }
-    return compiledCol + delta;
-}
-
 // Extracts the bare identifier for a class/interface/struct/typedef-typed
 // declaration's data_type_or_implicit (e.g. "MyClass" from "MyClass foo;"),
 // or "" for a built-in type (logic, int, ...) or any other data_type
@@ -486,33 +453,6 @@ static antlr4::tree::TerminalNode* firstTerminal(antlr4::tree::ParseTree* tree)
         if (auto* t = firstTerminal(child)) return t;
     return nullptr;
 }
-
-// ---------------------------------------------------------------------------
-// SvErrorListener — collects ANTLR4 syntax errors into ParseError[]
-// ---------------------------------------------------------------------------
-
-class SvErrorListener : public antlr4::BaseErrorListener {
-public:
-    explicit SvErrorListener(const std::vector<SourceLine>& sourceMap)
-        : m_sourceMap(sourceMap) {}
-
-    void syntaxError(antlr4::Recognizer* /*recognizer*/,
-                     antlr4::Token* /*offendingSymbol*/,
-                     size_t line, size_t charPositionInLine,
-                     const std::string& msg,
-                     std::exception_ptr /*e*/) override {
-        auto [file, origLine] = translateLine(static_cast<int>(line), m_sourceMap);
-        int origCol = translateColumn(static_cast<int>(line),
-                                       static_cast<int>(charPositionInLine), m_sourceMap);
-        m_errors.push_back({origLine, origCol, msg, file});
-    }
-
-    const std::vector<ParseError>& errors() const { return m_errors; }
-
-private:
-    const std::vector<SourceLine>& m_sourceMap;
-    std::vector<ParseError> m_errors;
-};
 
 // ---------------------------------------------------------------------------
 // SvRecordListener — internal ANTLR4 listener that fills ParseRecord[]
@@ -2634,41 +2574,11 @@ WalkResult SvTreeWalker::walk(const std::string& source,
                                bool collectDocs,
                                const std::string& initialScope,
                                ParsePrediction prediction) {
-    antlr4::ANTLRInputStream input(source);
-    SvLexer lexer(&input);
-    antlr4::CommonTokenStream tokens(&lexer);
-    SvParser parser(&tokens);
-    auto* simulator = parser.getInterpreter<antlr4::atn::ParserATNSimulator>();
+    // The parse (plan.md §6.47 S2): lexer, parser, the two-stage
+    // prediction and the syntax errors, mapped through the source map.
+    ParsedSource parsed = parseSource(source, sourceMap, prediction);
 
-    SvErrorListener errListener(sourceMap);
-    lexer.removeErrorListeners();
-    lexer.addErrorListener(&errListener);
-    parser.removeErrorListeners();
-
-    antlr4::tree::ParseTree* tree = nullptr;
-    if (prediction == ParsePrediction::TwoStage) {
-        // The first syntax error cancels the SLL parse (it is not reported:
-        // the generated rules report before the strategy's recover throws,
-        // hence no parser listener yet); the lexer's errors are reported
-        // once, as each token is lexed only once.
-        simulator->setPredictionMode(antlr4::atn::PredictionMode::SLL);
-        parser.setErrorHandler(std::make_shared<antlr4::BailErrorStrategy>());
-        try {
-            tree = parser.source_text();
-        } catch (const antlr4::ParseCancellationException&) {
-            parser.reset();
-            parser.setErrorHandler(std::make_shared<antlr4::DefaultErrorStrategy>());
-        }
-    }
-    if (!tree) {
-        simulator->setPredictionMode(prediction == ParsePrediction::SLL
-                                         ? antlr4::atn::PredictionMode::SLL
-                                         : antlr4::atn::PredictionMode::LL);
-        parser.addErrorListener(&errListener);
-        tree = parser.source_text();
-    }
-
-    SvRecordListener listener(sourceMap, &tokens, collectDocs);
+    SvRecordListener listener(sourceMap, parsed.tokens.get(), collectDocs);
     for (size_t start = 0; !initialScope.empty();) {
         const size_t sep = initialScope.find("::", start);
         listener.pushScope(initialScope.substr(start, sep - start));
@@ -2676,10 +2586,10 @@ WalkResult SvTreeWalker::walk(const std::string& source,
         start = sep + 2;
     }
     listener.startTokens();
-    antlr4::tree::ParseTreeWalker::DEFAULT.walk(&listener, tree);
+    antlr4::tree::ParseTreeWalker::DEFAULT.walk(&listener, parsed.tree);
     listener.finishTokens();
 
     // The walker's checks' errors (coverage, return) travel with the
     // syntax errors, told apart by their code (plan.md §6.72 S5, §6.73 S3).
-    return std::move(listener).takeResult(errListener.errors());
+    return std::move(listener).takeResult(std::move(parsed.parseErrors));
 }

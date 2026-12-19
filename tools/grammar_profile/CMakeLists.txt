@@ -60,6 +60,7 @@ target_link_libraries(grammar_profile PRIVATE sv_parser)
 # svlsp's own walker against this grammar's parser: a grammar change that
 # needs a walker change is checked with the walker as edited in the tree.
 add_executable(walk_dump walk_dump.cpp
+    "${SVLSP_ROOT}/src/compiler/sv_parse.cpp"
     "${SVLSP_ROOT}/src/compiler/sv_tree_walker.cpp"
     "${SVLSP_ROOT}/src/compiler/doc_comment.cpp")
 target_include_directories(walk_dump PRIVATE "${SVLSP_ROOT}/src")

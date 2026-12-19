@@ -220,6 +220,7 @@ target_link_options(svlsp_options INTERFACE
 add_library(svlsp_compiler STATIC
     src/compiler/compiler_directive_stripper.cpp
     src/compiler/sv_preprocessor.cpp
+    src/compiler/sv_parse.cpp
     src/compiler/sv_tree_walker.cpp
     src/compiler/doc_comment.cpp
     src/compiler/filelist_parser.cpp
@@ -386,6 +387,7 @@ add_executable(unit_tests
     tests/unit/lsp/test_project_registry.cpp
     tests/unit/lsp/test_library_db_builder.cpp
     tests/unit/compiler/test_sv_parser.cpp
+    tests/unit/compiler/test_sv_parse.cpp
     tests/unit/compiler/test_compiler_directive_stripper.cpp
     tests/unit/compiler/test_sv_preprocessor.cpp
     tests/unit/compiler/test_content_hash.cpp

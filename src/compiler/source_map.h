@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <utility>
 #include <vector>
 
 // The preprocessor's source map and the parse's errors (plan.md §6.47 S1):
@@ -39,3 +40,32 @@ struct ParseError {
     // under their own source, §6.72 S5. Never stored as a column.)
     std::string code{};
 };
+
+// Translates a 1-based compiled line number through the source map.
+// Returns the original {file, line}; file is empty when the position belongs
+// to the primary compiled file (same-file, no attribution change needed).
+inline std::pair<std::string, int> translateLine(int compiledLine,
+                                                 const std::vector<SourceLine>& map)
+{
+    int idx = compiledLine - 1;
+    if (idx >= 0 && idx < static_cast<int>(map.size()))
+        return {map[idx].file, map[idx].line};
+    return {"", compiledLine};
+}
+
+// Translates a 0-based column on `compiledLine` (1-based) through that line's
+// colShifts, undoing any column drift introduced by mid-line macro expansion
+// earlier on the same line. Columns before the first breakpoint, or lines
+// with no breakpoints at all, pass through unchanged.
+inline int translateColumn(int compiledLine, int compiledCol,
+                           const std::vector<SourceLine>& map)
+{
+    int idx = compiledLine - 1;
+    if (idx < 0 || idx >= static_cast<int>(map.size())) return compiledCol;
+    int delta = 0;
+    for (const auto& shift : map[idx].colShifts) {
+        if (compiledCol >= shift.outputCol) delta = shift.delta;
+        else break;
+    }
+    return compiledCol + delta;
+}
