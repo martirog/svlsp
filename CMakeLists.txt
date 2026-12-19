@@ -113,7 +113,9 @@ include(ANTLR4Tool)
 FetchContent_Declare(
     antlr4_runtime
     GIT_REPOSITORY https://github.com/antlr/antlr4.git
-    GIT_TAG        4.13.2
+    # The tool's version (cmake/ANTLR4Tool.cmake): generated code and the
+    # runtime are one version by construction (plan.md §6.47 S0).
+    GIT_TAG        ${ANTLR4_TOOL_VERSION}
     GIT_SHALLOW    TRUE
     SOURCE_SUBDIR  runtime/Cpp
 )
