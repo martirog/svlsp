@@ -1,6 +1,6 @@
 #pragma once
 #include "compiler/compiler_directive_stripper.h"
-#include "compiler/parse_record.h"
+#include "compiler/source_map.h"
 #include <iosfwd>
 #include <map>
 #include <optional>
@@ -42,7 +42,7 @@ std::string macroFingerprint(const MacroRecord& macro);
 // compiled file) and 1-based line. One per `include resolved, in order.
 // One per file the preprocessor read, at its first `include.
 struct IncludeSite {
-    std::string file;      // the included file, as ParseRecord::file names it
+    std::string file;      // the included file, as the source map names it
     std::string includer;  // the file holding the `include; empty = the compiled file
     int         line{0};
     // The identity of the file as read (plan.md §6.34 S1): the content
@@ -79,7 +79,7 @@ std::string resolveInclude(const std::string& name, const std::string& currentFi
 
 // One preprocessor problem, with where it is (plan.md §6.35 P1). `file` is
 // the file the problem is written in -- "" for the compiled file, as
-// ParseRecord::file -- `line` is 1-based, `column` / `endColumn` are
+// in the source map (SourceLine::file) -- `line` is 1-based, `column` / `endColumn` are
 // 0-based and end-exclusive. An `include error covers its directive, from
 // the backtick to the end of the file name (`endColumn` is the closing
 // quote's column + 1); a conditional directive's error covers the

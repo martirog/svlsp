@@ -1,21 +1,7 @@
 #pragma once
+#include "compiler/source_map.h"
 #include <string>
 #include <vector>
-
-// One column-drift breakpoint introduced by a mid-line macro expansion.
-// For output columns >= outputCol on the owning line, add `delta` to get the
-// corresponding column in the original (unexpanded) source line.
-struct ColShift {
-    int outputCol;  // 0-based column in the expanded output line
-    int delta;      // original column = outputCol + delta, for outputCol >= this
-};
-
-// Maps one preprocessor output line to its original source location.
-struct SourceLine {
-    std::string file;  // original file path; empty = same as compiled file
-    int         line;  // 1-based line in `file`
-    std::vector<ColShift> colShifts{};  // column breakpoints from mid-line macro expansion
-};
 
 enum class ParseRecordKind {
     Module,
@@ -147,24 +133,6 @@ struct ParseRecord {
     // classes, or an interface class's `extends` after the first (the
     // first is its detail), each as written without `#(...)`.
     std::string     implements{};
-};
-
-struct ParseError {
-    int         line;    // 1-based (ANTLR4 convention)
-    int         column;  // 0-based
-    std::string message;
-    std::string file{};  // original source file; empty = same as compiled file
-    int         severity{1}; // LSP DiagnosticSeverity: 1 error, 2 warning, 3 information
-    // 0-based, end-exclusive end column on `line`; 0 = one character
-    // (plan.md §6.35: an `include error covers its directive).
-    int         endColumn{0};
-    // The id it is published and suppressed by (plan.md §6.55 S0): a lint
-    // rule's id, else its check's public name (`syntax`, `call`, ...).
-    // Set where diagnostics are published, except the walker's own
-    // "coverage" errors (plan.md §6.72 S5), which carry it from the walk --
-    // through the parse worker too -- so the controller can store them
-    // under their own source. Never stored as a column.
-    std::string code{};
 };
 
 // One package import/export statement: `import pkgName::item`, `import pkgName::*`,
