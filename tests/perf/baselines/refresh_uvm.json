@@ -9,64 +9,64 @@
     {
       "step": "full build",
       "tree": "A",
-      "seconds": 98.56701785800033,
-      "max_rss_mb": 2899.4765625,
-      "fresh_seconds": 98.56701785800033,
-      "rows": 20859,
+      "seconds": 4.663277774001472,
+      "max_rss_mb": 318.8671875,
+      "fresh_seconds": 4.663277774001472,
+      "rows": 21974,
       "differs": {},
-      "summary": "svlsp: built '/tmp/svlsp-refresh-uvm.o5vmq00a/project.db' -- 1 files compiled, 0 removed, 0 diagnostics; cross-file checks re-run in 81 ms"
+      "summary": "svlsp: built '/tmp/svlsp-refresh-uvm.abvxsv0x/project.db' -- 1 files compiled, 0 removed, 0 diagnostics; cross-file checks re-run in 92 ms"
     },
     {
       "step": "no change",
       "tree": "A",
-      "seconds": 0.044642364999162965,
-      "max_rss_mb": 21.45703125,
-      "fresh_seconds": 98.56701785800033,
-      "rows": 20859,
+      "seconds": 0.07165035500656813,
+      "max_rss_mb": 22.703125,
+      "fresh_seconds": 4.663277774001472,
+      "rows": 21974,
       "differs": {},
-      "summary": "svlsp: built '/tmp/svlsp-refresh-uvm.o5vmq00a/project.db' -- 0 files compiled, 0 removed, 0 diagnostics"
+      "summary": "svlsp: built '/tmp/svlsp-refresh-uvm.abvxsv0x/project.db' -- 0 files compiled, 0 removed, 0 diagnostics"
     },
     {
       "step": "edit one file",
       "tree": "A+edit",
-      "seconds": 98.353333998999,
-      "max_rss_mb": 2904.67578125,
-      "fresh_seconds": 96.1895173390003,
-      "rows": 20859,
+      "seconds": 4.958890551999502,
+      "max_rss_mb": 318.66796875,
+      "fresh_seconds": 4.758926337002777,
+      "rows": 21974,
       "differs": {},
-      "summary": "svlsp: built '/tmp/svlsp-refresh-uvm.o5vmq00a/project.db' -- 1 files compiled, 0 removed, 0 diagnostics; cross-file checks re-run in 26 ms"
+      "summary": "svlsp: built '/tmp/svlsp-refresh-uvm.abvxsv0x/project.db' -- 1 files compiled, 0 removed, 0 diagnostics; cross-file checks re-run in 26 ms"
     },
     {
       "step": "revert the edit",
       "tree": "A",
-      "seconds": 96.45780922500126,
-      "max_rss_mb": 2904.7109375,
-      "fresh_seconds": 98.56701785800033,
-      "rows": 20859,
+      "seconds": 5.17623218800145,
+      "max_rss_mb": 318.7890625,
+      "fresh_seconds": 4.663277774001472,
+      "rows": 21974,
       "differs": {},
-      "summary": "svlsp: built '/tmp/svlsp-refresh-uvm.o5vmq00a/project.db' -- 1 files compiled, 0 removed, 0 diagnostics; cross-file checks re-run in 27 ms"
+      "summary": "svlsp: built '/tmp/svlsp-refresh-uvm.abvxsv0x/project.db' -- 1 files compiled, 0 removed, 0 diagnostics; cross-file checks re-run in 27 ms"
     },
     {
       "step": "switch A -> B",
       "tree": "B",
-      "seconds": 96.30733496599714,
-      "max_rss_mb": 2901.9140625,
-      "fresh_seconds": 95.85150926500137,
-      "rows": 20921,
+      "seconds": 5.378517176002788,
+      "max_rss_mb": 319.03125,
+      "fresh_seconds": 4.857954081999196,
+      "rows": 22039,
       "differs": {},
-      "summary": "svlsp: built '/tmp/svlsp-refresh-uvm.o5vmq00a/project.db' -- 1 files compiled, 0 removed, 0 diagnostics; cross-file checks re-run in 245 ms"
+      "summary": "svlsp: built '/tmp/svlsp-refresh-uvm.abvxsv0x/project.db' -- 1 files compiled, 0 removed, 0 diagnostics; cross-file checks re-run in 261 ms"
     },
     {
       "step": "switch B -> A",
       "tree": "A",
-      "seconds": 97.01038593400153,
-      "max_rss_mb": 2904.671875,
-      "fresh_seconds": 98.56701785800033,
-      "rows": 20859,
+      "seconds": 5.622237088995462,
+      "max_rss_mb": 319.09765625,
+      "fresh_seconds": 4.663277774001472,
+      "rows": 21974,
       "differs": {},
-      "summary": "svlsp: built '/tmp/svlsp-refresh-uvm.o5vmq00a/project.db' -- 1 files compiled, 1 removed, 0 diagnostics; cross-file checks re-run in 494 ms"
+      "summary": "svlsp: built '/tmp/svlsp-refresh-uvm.abvxsv0x/project.db' -- 1 files compiled, 1 removed, 0 diagnostics; cross-file checks re-run in 512 ms"
     }
   ],
   "host": "martin-XPS-13-7390",
-  "server_version": "svlsp 0.1.0 (git c4dea67-dirty, Release build)"
+  "server_version": "svlsp 0.1.0 (git 80d4bf3, Release build)"
 }
