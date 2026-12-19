@@ -58,32 +58,3 @@ TEST_CASE("records extracted from valid header despite body error", "[compiler][
         [](const ParseRecord& r){ return r.kind == ParseRecordKind::Module && r.name == "ok"; });
     CHECK(found);
 }
-
-// ---------------------------------------------------------------------------
-// LSP Diagnostic conversion
-// ---------------------------------------------------------------------------
-
-#include "lsp/diagnostics.h"
-
-TEST_CASE("ParseError converts to lsp::Diagnostic with correct range", "[compiler][error-recovery]") {
-    ParseError err{2, 5, "test error"};
-    auto diag = DiagnosticsPublisher::buildDiagnostic(err);
-    // ANTLR4 lines are 1-based; LSP lines are 0-based
-    CHECK(diag.range.start.line      == 1u);
-    CHECK(diag.range.start.character == 5u);
-    CHECK(diag.range.end.line        == 1u);
-    CHECK(diag.range.end.character   == 6u);
-}
-
-TEST_CASE("ParseError converts to lsp::Diagnostic with error message", "[compiler][error-recovery]") {
-    ParseError err{1, 0, "syntax error: unexpected token"};
-    auto diag = DiagnosticsPublisher::buildDiagnostic(err);
-    CHECK(diag.message == "syntax error: unexpected token");
-}
-
-TEST_CASE("ParseError diagnostic has Error severity", "[compiler][error-recovery]") {
-    ParseError err{1, 0, "msg"};
-    auto diag = DiagnosticsPublisher::buildDiagnostic(err);
-    REQUIRE(diag.severity.has_value());
-    CHECK(*diag.severity == lsp::DiagnosticSeverity::Error);
-}

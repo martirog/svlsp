@@ -138,3 +138,30 @@ TEST_CASE("DiagnosticsPublisher: a diagnostic says which check made it (plan.md 
     REQUIRE(d.code);
     CHECK(std::get<lsp::String>(*d.code) == "no-magic");
 }
+
+// ---------------------------------------------------------------------------
+// ParseError -> lsp::Diagnostic (from test_sv_error_recovery.cpp, plan.md §6.47 S0)
+// ---------------------------------------------------------------------------
+
+TEST_CASE("ParseError converts to lsp::Diagnostic with correct range", "[diagnostics]") {
+    ParseError err{2, 5, "test error"};
+    auto diag = DiagnosticsPublisher::buildDiagnostic(err);
+    // ANTLR4 lines are 1-based; LSP lines are 0-based
+    CHECK(diag.range.start.line      == 1u);
+    CHECK(diag.range.start.character == 5u);
+    CHECK(diag.range.end.line        == 1u);
+    CHECK(diag.range.end.character   == 6u);
+}
+
+TEST_CASE("ParseError converts to lsp::Diagnostic with error message", "[diagnostics]") {
+    ParseError err{1, 0, "syntax error: unexpected token"};
+    auto diag = DiagnosticsPublisher::buildDiagnostic(err);
+    CHECK(diag.message == "syntax error: unexpected token");
+}
+
+TEST_CASE("ParseError diagnostic has Error severity", "[diagnostics]") {
+    ParseError err{1, 0, "msg"};
+    auto diag = DiagnosticsPublisher::buildDiagnostic(err);
+    REQUIRE(diag.severity.has_value());
+    CHECK(*diag.severity == lsp::DiagnosticSeverity::Error);
+}
