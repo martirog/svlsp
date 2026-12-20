@@ -1469,7 +1469,6 @@ convert with `uriForRelPath`/`expectedUriPath` from
 
 | Construct | Status |
 |---|---|
-| `data_type`/`variable_decl_assignment` ambiguity (bare `IDENTIFIER` in several alts) — fails for 2+ qualifiers + `new(...)` initializer | Not fixed; 1 corpus diagnostic (`base/uvm_transaction.svh`) |
 | Bare `MyClass foo;` parses as `net_declaration` (nettype), not `data_declaration` | Handled in both listeners; ambiguity itself unchanged |
 | No backtick directives in grammar | By design — preprocessed first |
 
@@ -1477,7 +1476,9 @@ Fixed and documented in plan.md / git history: string escapes, `void'(f())`,
 `#0;`, methods named `sample()`/`randomize()`, `'{}`, `const` property with
 `new(...)`, `X::Y::method()`, `interface class`, `super.new` after a statement,
 `bind … ;` and cross bins `;` (both IEEE BNF errata), `q[1:$]`, `1'b 0`,
-`foreach (a[i][j])` (plan.md §6.39).
+`foreach (a[i][j])` (plan.md §6.39), 2+ qualifiers with a `new(...)`
+initializer (`const local uvm_event_pool events = new("events");`: all of
+UVM 0 syntax errors under LL and SLL, checked 2026-12-20).
 
 ## Known gaps
 
