@@ -8982,10 +8982,13 @@ parser once. Then S1 to S3.
   so each grammar change also gets a targeted parser test. Parser gaps it
   shows, all older: escaped identifiers (5.6.1), `type(a) == type(b)`
   (6.23), `` `begin_keywords `` (5.6.4), two macro corner cases.
-- **Left open:** cold
-  prediction still dominates a first load: `system_tf_call`'s optional
-  `(` (15%), `primary` (11%), the dangling `else` (9 + 5%), `class_type`
-  (7%) -- each needs an SLL-safe rewrite like the above.
+- **Left open** (updated 2026-12-20: the earlier list here --
+  `system_tf_call`'s optional `(`, `primary`, the dangling `else`,
+  `class_type` -- was done by the follow-ups above): the SVA overlaps
+  from the investigation (`( ... )` as property / sequence / expression;
+  `expression_or_dist` vs `sequence_instance`; ~0.5 ms per assertion on
+  a cold parse, ~0.1-0.3 s on ibex), §6.42's LL type-or-value ties, and
+  the sv-tests parser gaps above. None scheduled.
 
 ### 6.40 Debugging: Seeing What the Server Did, and Not Freezing the Editor
 
@@ -10962,11 +10965,13 @@ repo.**
    that changes the walker and the LSP side together) and after the
    §6.39 grammar rewrites if those are to be done soon; §6.45 S1-S3/S5,
    §6.46, §6.40, §6.12 and §6.34's open items don't care.
-   *2026-12-19:* §6.45 S4 is done. What is left is §6.39's "left open"
-   SLL-safe rewrites (`system_tf_call`'s optional `(`, `primary`, the
-   dangling `else`, `class_type`: cold first-load prediction time), so
-   the choice is: those before S5 (in one repo), or after (in svfront).
-   S0 any time.
+   *2026-12-19:* §6.45 S4 is done. *2026-12-20:* the four §6.39
+   rewrites this note named (`system_tf_call`'s optional `(`, `primary`,
+   the dangling `else`, `class_type`) were already done in §6.39's
+   follow-ups; its "left open" list was stale. What is left of the
+   grammar work is small and unscheduled (the SVA overlaps, §6.42's LL
+   type-or-value ties, the sv-tests parser gaps), so nothing grammar-side
+   holds S3-S6 back; it can be done in svfront after S5. S0 any time.
 5. **D5 -- a license.** *Open: decide before S5.* svlsp has none today. A library meant for other
    projects needs one (MIT, Apache-2.0, ...). The user's call; S5 needs
    it.
