@@ -181,6 +181,7 @@ else()
     FetchContent_Declare(
         sqlite3_amalgamation
         URL      https://www.sqlite.org/2024/sqlite-amalgamation-3470000.zip
+        URL_HASH SHA256=2842fddbb1cc33f66c7da998a57535f14a6bfee159676a07bb4bf3e59375d93e
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     # No CMakeLists.txt inside, so MakeAvailable only downloads it (the
@@ -230,7 +231,10 @@ add_library(svlsp_compiler STATIC
     src/compiler/parse_worker.cpp
 )
 target_include_directories(svlsp_compiler PUBLIC src)
-target_link_libraries(svlsp_compiler PUBLIC svlsp_antlr4 svlsp_options)
+# The generated parser is PRIVATE: no compiler header includes antlr since
+# sv_parse.h forward-declares it (§6.47 S2). Code that includes SvParser.h
+# itself links svlsp_antlr4 directly.
+target_link_libraries(svlsp_compiler PUBLIC svlsp_options PRIVATE svlsp_antlr4)
 
 # ---------------------------------------------------------------------------
 # Database library (Phase 5)
@@ -259,7 +263,8 @@ add_library(svlsp_lint STATIC
     src/lint/lint_filter.cpp
 )
 target_include_directories(svlsp_lint PUBLIC src)
-target_link_libraries(svlsp_lint PUBLIC lsp svlsp_compiler svlsp_db svlsp_options)
+# lsp is PRIVATE: only lint_rules.cpp uses lsp::json, no lint header does.
+target_link_libraries(svlsp_lint PUBLIC svlsp_compiler svlsp_db svlsp_options PRIVATE lsp)
 
 add_library(svlsp_lib STATIC
     src/lsp/change_debouncer.cpp
@@ -415,7 +420,8 @@ target_compile_definitions(unit_tests PRIVATE
     SVLSP_EXE="$<TARGET_FILE:svlsp>"
 )
 add_dependencies(unit_tests svlsp) # the parse worker tests run it
-target_link_libraries(unit_tests PRIVATE svlsp_lib svlsp_antlr4 svlsp_db Catch2::Catch2WithMain)
+# svlsp_antlr4: test_sv_parser.cpp / test_sv_parse.cpp include the generated parser.
+target_link_libraries(unit_tests PRIVATE svlsp_lib svlsp_antlr4 Catch2::Catch2WithMain)
 catch_discover_tests(unit_tests)
 
 # ---------------------------------------------------------------------------
@@ -443,7 +449,7 @@ add_executable(uvm_corpus_tests
     tests/uvm_corpus/test_references_uvm.cpp
 )
 target_include_directories(uvm_corpus_tests PRIVATE tests/uvm_corpus)
-target_link_libraries(uvm_corpus_tests PRIVATE svlsp_lib svlsp_antlr4 svlsp_db Catch2::Catch2WithMain)
+target_link_libraries(uvm_corpus_tests PRIVATE svlsp_lib Catch2::Catch2WithMain)
 
 # ---------------------------------------------------------------------------
 # CTest

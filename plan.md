@@ -10715,14 +10715,15 @@ The library is called `svfront` below (D2 decides the name).
   uvm_src_db no regression.
 - A read-only review after S2 (a separate agent) found no correctness
   bug in S0-S2 except the defaulted move-assignment, fixed before the
-  commit. Its S3/S4 corrections are folded into those steps above. Left
-  for later (not needed by S3): `svlsp_compiler` can link
-  `svlsp_antlr4` PRIVATE now (no public compiler header includes antlr
-  after S2); `svlsp_lint` can link `lsp` PRIVATE (only `lint_rules.cpp`
-  uses `lsp::json`); `unit_tests` / `uvm_corpus_tests` relink what
-  `svlsp_lib` already gives PUBLIC; the SQLite amalgamation download has
-  no `URL_HASH`; `translateLine` / `translateColumn` sit in the global
-  namespace until S3's `svfront`.
+  commit. Its S3/S4 corrections are folded into those steps above. Its
+  dependency items, fixed 2026-12-20 in one build commit:
+  `svlsp_compiler` links `svlsp_antlr4` PRIVATE (no public compiler
+  header includes antlr after S2); `svlsp_lint` links `lsp` PRIVATE
+  (only `lint_rules.cpp` uses `lsp::json`); `unit_tests` drops
+  `svlsp_db` and keeps `svlsp_antlr4` (two tests include `SvParser.h`),
+  `uvm_corpus_tests` links only `svlsp_lib`; the SQLite amalgamation has
+  a `URL_HASH SHA256`. `translateLine` / `translateColumn` stay in the
+  global namespace until S3 gives them `svfront`'s.
 
 **What goes where** (D1):
 - **svfront:** `grammar/Sv.g4` and the generated parser; the parse
