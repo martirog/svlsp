@@ -944,6 +944,58 @@ TEST_CASE("package- and class-scoped names in expressions parse under LL and SLL
     CHECK(llAmbiguities(src).count("primary") == 0);
 }
 
+TEST_CASE("type-or-value names parse under LL and SLL without an LL tie",
+          "[compiler][parser][sll][ll-ambiguity]") {
+    // plan.md §6.75: a bare or scoped name was in several alternatives at
+    // once -- data_type's class_type, type_identifier and covergroup; an
+    // expression and a data_type in `#(...)`, a parameter default and a
+    // system call's argument; a parameter, specparam, genvar, formal port
+    // and enum constant in a constant_primary, a package and a class scope
+    // in `pkg::CONST` -- and `new(...)` was also a
+    // shallow copy of `( ... )`. The parse gave each to the first, but LL
+    // read to the end of each to find the tie. Every form the narrowed
+    // alternatives still take is here.
+    const std::string src =
+        "interface ifc; logic a; modport mp(input a); endinterface\n"
+        "package pkg; typedef enum {A, B} e_t; typedef int t; int v;\n"
+        "  class D #(type T = int); endclass endpackage\n"
+        "class K; class N #(int W = 1); endclass typedef int kt; endclass\n"
+        "class C #(type T = int, int W = 1);\n"
+        "  T t1; pkg::t t2; K::kt t3; C#(int)::T t4; pkg::D #(byte) d1; K::N #(2) n1;\n"
+        "  C o, o2; int arr[]; int x;\n"
+        "  function C get(); return this; endfunction\n"
+        "  function void run();\n"
+        "    o = new; o = new(); o = new(1); o2 = new o; o2 = new this.o;\n"
+        "    o2 = new get(); o2 = new o.o; o2 = new local::o; o = C::new;\n"
+        "    x = $bits(x) + $bits(T) + $bits(logic [7:0]) + $bits(C#(int)) + $bits(type(x));\n"
+        "    x = $size(arr, 1) + $bits(pkg::t) + $bits(int unsigned) + $bits(string);\n"
+        "    $display(x,, x); void'($cast(o2, o)); $display($typename(int), $sformatf(\"%0d\", x));\n"
+        "  endfunction\n"
+        "endclass\n"
+        "module m #(parameter int W = 4, parameter P = W, parameter Q = pkg::v,\n"
+        "           parameter type PT = logic [3:0]) (input logic clk);\n"
+        "  typedef logic [3:0] nib_t;\n"
+        "  nib_t [1:0] nn; pkg::e_t e = pkg::A;\n"
+        "  localparam L = W + 1, L2 = $bits(logic [3:0]), L3 = $bits(nib_t);\n"
+        "  localparam pkg::e_t E = pkg::B;\n"
+        "  C #(int) c1; C #(pkg::t) c2; C #(logic [3:0]) c3; C #(pkg::D #(int)) c4;\n"
+        "  C #(K::N #(3)) c5; C #(virtual ifc) c6; C #(virtual ifc.mp) c7; C #(string) c8;\n"
+        "  C #(.T(int), .W(W - 1)) c9; C #(struct packed {logic a;}) c10; C #(nib_t, L) c11;\n"
+        "  covergroup cg @(posedge clk); coverpoint e; endgroup\n"
+        "  cg cg_i = new;\n"
+        "  for (genvar i = 0; i < W; i++) begin : g localparam GL = i; end\n"
+        "endmodule\n";
+    CHECK(parseErrors(src) == 0);
+    CHECK(parseErrors(src, true) == 0);
+    const auto ambiguities = llAmbiguities(src);
+    for (const char* rule : {"data_type", "system_tf_argument", "param_expression",
+                             "constant_param_expression", "class_new", "constant_primary",
+                             "ps_parameter_identifier", "type_reference"}) {
+        INFO(rule);
+        CHECK(ambiguities.count(rule) == 0);
+    }
+}
+
 TEST_CASE("class-scoped static variables parse as assignment targets under LL and SLL",
           "[compiler][parser][sll][lvalue]") {
     // plan.md §6.67: `pkg_a::b::c = 1'b1;` -- a class's static variable

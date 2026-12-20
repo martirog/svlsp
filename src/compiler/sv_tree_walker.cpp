@@ -84,9 +84,6 @@ static antlr4::tree::TerminalNode* bareTypeIdentifier(SvParser::Data_type_or_imp
             return nullptr;
         return psci->class_identifier()->IDENTIFIER();
     }
-    if (auto* cg = dt->ps_covergroup_identifier())
-        return (cg->package_scope() || !cg->covergroup_identifier())
-                   ? nullptr : cg->covergroup_identifier()->IDENTIFIER();
     return nullptr;
 }
 
@@ -1856,12 +1853,18 @@ public:
     }
 
     void recordTypeRef(SvParser::Class_typeContext* ct) {
-        if (!ct) return;
-        auto* psci = ct->ps_class_identifier();
+        if (ct) recordClassTypeRef(ct->ps_class_identifier(), ct->class_identifier());
+    }
+    void recordTypeRef(SvParser::Parameterized_class_typeContext* pct) {
+        if (pct) recordClassTypeRef(pct->ps_class_identifier(), pct->class_identifier());
+    }
+    // `[pkg::]C[::Nested...]`: the last name, qualified by the rest.
+    void recordClassTypeRef(SvParser::Ps_class_identifierContext* psci,
+                            const std::vector<SvParser::Class_identifierContext*>& nestedNames) {
         if (!psci || !psci->class_identifier()) return;
         std::string qualifier = packageScopeName(psci->package_scope());
         auto* last = psci->class_identifier();
-        for (auto* nested : ct->class_identifier()) {
+        for (auto* nested : nestedNames) {
             if (last->IDENTIFIER())
                 qualifier += (qualifier.empty() ? "" : "::") + last->IDENTIFIER()->getText();
             last = nested;
@@ -1927,13 +1930,13 @@ public:
 
     void recordTypeArg(SvParser::Param_expressionContext* pe) {
         if (!pe) return;
-        if (auto* dt = pe->data_type()) {
-            auto* ct = dt->class_type();
-            if ((ct && !ct->parameter_value_assignment().empty()) || dt->interface_identifier()) {
-                recordTypeRef(dt); // a type for certain
-                return;
-            }
-            if (ct || dt->type_identifier()) recordValueOrTypeRef(dt);
+        // A type no expression also reads (plan.md §6.75): a name, even a
+        // class's, is the expression's, below.
+        if (auto* t = pe->type_only_data_type()) {
+            if (auto* pct = t->parameterized_class_type())
+                recordTypeRef(pct); // a type for certain
+            else if (auto* ii = t->interface_identifier())
+                recordTypeRef(ii->IDENTIFIER(), "");
             return;
         }
         recordValueOrTypeRef(pe->mintypmax_expression());

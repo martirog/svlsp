@@ -8987,8 +8987,8 @@ parser once. Then S1 to S3.
   `class_type` -- was done by the follow-ups above): the SVA overlaps
   from the investigation (`( ... )` as property / sequence / expression;
   `expression_or_dist` vs `sequence_instance`; ~0.5 ms per assertion on
-  a cold parse, ~0.1-0.3 s on ibex), §6.42's LL type-or-value ties, and
-  the sv-tests parser gaps above. None scheduled.
+  a cold parse, ~0.1-0.3 s on ibex) and the sv-tests parser gaps above.
+  None scheduled. (§6.42's LL type-or-value ties: done 2026-12-20, §6.75.)
 
 ### 6.40 Debugging: Seeing What the Server Did, and Not Freezing the Editor
 
@@ -9405,7 +9405,9 @@ is type-or-value ties on a bare name -- `data_type` (class_type /
 type_identifier / covergroup: `uvm_hdl_data_t value`), `system_tf_argument`
 and `param_expression` (`$bits(T)`, `#(T)`: a type or an expression) and
 `expression` -- which syntax can't decide and whose alternatives the
-walker reads (`data_type`); not attempted.
+walker reads (`data_type`); not attempted. *Done 2026-12-20 as §6.75*
+(the `expression` share turned out to be operator precedence, not a
+type-or-value tie; left open there).
 
 **Verified:** unit `[ll-ambiguity]` (2 cases: every narrowed form parses
 under LL and SLL, and LL finds no tie in `subroutine_call`,
@@ -10969,9 +10971,10 @@ repo.**
    rewrites this note named (`system_tf_call`'s optional `(`, `primary`,
    the dangling `else`, `class_type`) were already done in §6.39's
    follow-ups; its "left open" list was stale. What is left of the
-   grammar work is small and unscheduled (the SVA overlaps, §6.42's LL
-   type-or-value ties, the sv-tests parser gaps), so nothing grammar-side
-   holds S3-S6 back; it can be done in svfront after S5. S0 any time.
+   grammar work is small and unscheduled (the SVA overlaps, the sv-tests
+   parser gaps), so nothing grammar-side holds S3-S6 back; it can be
+   done in svfront after S5. §6.42's LL type-or-value ties, which needed
+   the walker too, were done before S3 (2026-12-20, §6.75). S0 any time.
 5. **D5 -- a license.** *Open: decide before S5.* svlsp has none today. A library meant for other
    projects needs one (MIT, Apache-2.0, ...). The user's call; S5 needs
    it.
@@ -13690,6 +13693,91 @@ to build on yet). Decisions D1-D3 taken 2026-12-18 (the recommendations).
 **Performance.** One extra scope lookup when the cursor is inside a
 bind; a bind lookup on references for a module-scope signal. Measure
 references on a signal of a module with binds in the ibex corpus.
+
+---
+
+### 6.75 LL Type-or-Value Ties: Names an Expression and a Type Both Took
+
+**Status:** done 2026-12-20. Asked for by the user: "do the §6.42 LL
+type-or-value ties before S3" (§6.47: after S3 a grammar change that
+needs a walker change spans two repos). §6.42's "not attempted" item.
+
+**Measured first** (release, all of UVM preprocessed, LL, profiled):
+prediction 3.05 s, of which these ties -- every LL fallback an ambiguity,
+each one the parse already gave to the lower alternative:
+
+| decision | share | ties | sample |
+|---|---|---|---|
+| `data_type` | 11.9% | 6947 | `uvm_hdl_data_t value`: class_type, `type_identifier packed_dimension*` and `ps_covergroup_identifier` all took a bare name |
+| `system_tf_argument` | 8.5% | 1004 | `$bits(value)`: expression or data_type |
+| `param_expression` | 6.2% | 874 | `#(uvm_object)`: expression or data_type |
+| `class_new` | 5.5% | 172 | `new("name")`: the constructor call or `'new' expression` with a parenthesized expression |
+| `constant_primary` | 2.2% | 99 | `UVM_STREAMBITS`: parameter, specparam, genvar, formal port, enum constant |
+| `ps_parameter_identifier` | 1.0% | 99 | a bare name in both alternatives (zero generate blocks) |
+
+The walker reads `data_type`'s alternatives (`class_type` /
+`type_identifier`) and `param_expression`'s; it reads no
+`system_tf_argument`, `class_new`, `constant_primary` or
+`ps_parameter_identifier` structure. As in §6.42, taking the overlapping
+inputs out of the higher alternative leaves every tree as it was.
+
+**Change** (`grammar/Sv.g4`):
+- `data_type`: the `type_identifier` alternative needs packed dimensions
+  (`T [3:0]`, which class_type can't take); a name, `pkg::T`, `C::T` and
+  `C #(X)::T` are class_type's. `ps_covergroup_identifier` dropped (a
+  bare name class_type already took; the rule is gone, and the walker's
+  dead branch in `bareTypeIdentifier`).
+- `type_only_data_type`, new: the data types no expression also reads --
+  the keyword types, struct/union/enum, `string`, `chandle`, `event`, a
+  virtual interface, `type(...)` and `parameterized_class_type` (new: a
+  class type whose last name has its `#(...)`, `C #(X)`, `A #(Y)::B
+  #(X)`). It replaces `data_type` in `param_expression`,
+  `constant_param_expression`, `system_tf_argument` and
+  `type_reference`'s second alternative. A name there, even a class's,
+  is the expression's, as the parse already had it.
+- `class_new`: a shallow copy (`new src`, IEEE 1800-2017 8.12) takes
+  `shallow_copy_source` -- a call, a name, `this`/`super`, `$unit::` /
+  `local::` / class-scoped names -- never `( ... )`. No longer accepted:
+  `new` followed by an arbitrary expression (`new a + b`).
+- `constant_primary`: the specparam, genvar, formal-port and enum-constant
+  alternatives are gone (each a name the `ps_parameter_identifier`
+  alternative took first). `ps_parameter_identifier`'s generate-block
+  alternative needs at least one block, and `p::x` is a one-segment
+  class_scope as in `primary` (§6.42): only `$unit::` keeps its own.
+- Walker: `recordTypeArg` reads `type_only_data_type` (a
+  `parameterized_class_type` or a virtual interface is a type for certain,
+  as before; everything else was already a `mintypmax_expression`);
+  `recordTypeRef` takes a `Parameterized_class_typeContext` through the
+  class-type code (`recordClassTypeRef`).
+
+**Outcome** (paired, release, all of UVM): LL warm 1.82-2.07 ->
+**0.80-0.87 s**, cold 3.08-3.66 -> 1.99-2.27 s (prediction 3.05 -> 1.84
+s); SLL unchanged (cold 1.7-2.0 s, warm 0.29 s); a typo in the UVM unit
+(two-stage parse and walk, `walk_dump`) 3.8-4.5 -> 3.05 s (after the
+first class header) and 4.5-5.0 -> 3.5 s (line 80043).
+
+**Left open** (LL on UVM after this): `expression`'s operator loop (22%,
+7066 fallbacks, 349 ties: `a && f(x) != "*"`, an `==`/`!=` operand after
+`&&` -- precedence, not type-or-value); `statement_else` (19%, 640
+fallbacks: the dangling `else`, §6.39); `expression_or_cond_pattern`
+(11%, SLL lookahead: `if (... matches ...)`); `ps_class_identifier` (2%,
+755 ties: `uvm_pkg::C` as a package scope or a class `uvm_pkg` with a
+nested `C` -- `interface_class_type` shares the rule and the walker reads
+its `package_scope` in four places); the `MyClass x;` net/data tie at
+module level (handoff's grammar quirks, by design).
+
+**Verified:** `walk_dump` identical to the old grammar's (5723900) on all
+of UVM (two-stage and LL), all 113 ibex files (preprocessed from
+`.svlsp.json`, UVM on the include path; two-stage and LL) and two UVM
+copies with a typo (two-stage and LL) -- 232 dumps, 0 differ;
+`tools/sv_tests_compare.sh` 0 regressions under LL (1007 / 13) and SLL
+(1004 / 16, the same files fail with both grammars); unit `[ll-ambiguity]`
+"type-or-value names" (every narrowed form parses under LL and SLL, and
+LL finds no tie in the 8 rules; the old grammar has ties in all of them);
+unit 1514/1514 (release, and debug with ASan + UBSan), corpus 4445 / 38
+(`build/release/corpus_2026-12-20.log`), Emacs 429/429, `make perf-check`
+small / uvm no regression (a first run flagged incomingCalls p90 338 vs
+256 ms; the rerun 276 ms, ok -- a DB query the parse doesn't touch).
 
 ---
 

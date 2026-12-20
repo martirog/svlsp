@@ -769,13 +769,43 @@ data_type :
     | 'string'
     | 'chandle'
     | 'virtual' 'interface'? interface_identifier parameter_value_assignment? ('.' modport_identifier)?
-    // class_type before the type_identifier alternative: under SLL, a tie
-    // goes to the first alternative, and only class_type takes `T#(...)` (plan.md §6.33 C2)
+    // A user type's name, `[pkg::|C::]T`, is class_type's (plan.md §6.33
+    // C2: only it takes `T#(...)`); the type_identifier alternative takes
+    // only a name with packed dimensions, which class_type can't. Both took
+    // a bare name before, and so did a covergroup alternative, all three
+    // ties the parse gave to class_type; LL read every declaration's type
+    // to its name to find them (plan.md §6.75).
     | class_type
-    | (class_scope | package_scope)? type_identifier packed_dimension*
+    | (class_scope | package_scope)? type_identifier packed_dimension+
     | 'event'
-    | ps_covergroup_identifier
     | type_reference
+;
+
+// A data type no expression also reads (plan.md §6.75), where either is
+// taken: a parameter's actual or default, a system call's argument. A name
+// (`T`, `pkg::T`, `C #(X)::T`) or a select-shaped `T [a:b]` is an
+// expression too; the parse gave those to the expression, and LL read each
+// to its `,` or `)` to find the tie. What is left: the keyword types, a
+// class type that ends in its own `#(...)`, a virtual interface and
+// `type(...)`.
+type_only_data_type :
+      integer_vector_type signing? packed_dimension*
+    | integer_atom_type signing?
+    | non_integer_type
+    | struct_union ('packed' signing?)? '{' struct_union_member struct_union_member* '}' packed_dimension*
+    | 'enum' enum_base_type? '{' enum_name_declaration (',' enum_name_declaration)* '}' packed_dimension*
+    | 'string'
+    | 'chandle'
+    | 'event'
+    | 'virtual' 'interface'? interface_identifier parameter_value_assignment? ('.' modport_identifier)?
+    | parameterized_class_type
+    | type_reference
+;
+
+// A class_type whose last class name has its `#(...)`: `C #(X)`,
+// `p::C #(X)`, `A::B #(X)`, `A #(Y)::B #(X)` (plan.md §6.75).
+parameterized_class_type :
+      ps_class_identifier (parameter_value_assignment? '::' class_identifier)* parameter_value_assignment
 ;
 
 data_type_or_implicit :
@@ -916,7 +946,8 @@ struct_union :
 
 type_reference :
       'type' '(' expression ')'
-    | 'type' '(' data_type ')'
+    // a name is the expression's (plan.md §6.75)
+    | 'type' '(' type_only_data_type ')'
 ;
 
 
@@ -1083,7 +1114,18 @@ variable_decl_assignment :
 
 class_new :
       class_scope? 'new' ('(' list_of_arguments ')')?
-    | 'new' expression
+    // A shallow copy, `new src` (IEEE 1800-2017 8.12): a handle, never
+    // `( ... )`. With `'new' expression`, every `new(...)` was also a copy
+    // of a parenthesized expression, a tie the parse gave to the
+    // constructor call; LL read each to its `)` to find it (plan.md §6.75).
+    | 'new' shallow_copy_source
+;
+
+shallow_copy_source :
+      tf_call ('.' method_call_body)*
+    | ('local' '::')? implicit_class_handle ('.' hierarchical_identifier select name_tail?)?
+    | '$unit' '::' scoped_name
+    | ('local' '::')? class_scope? scoped_name
 ;
 
 dynamic_array_new :
@@ -3172,7 +3214,7 @@ system_tf_call :
 
 system_tf_argument :
       expression
-    | data_type
+    | type_only_data_type
     | clocking_event
     | '.' IDENTIFIER '(' expression? ')'
 ;
@@ -3299,13 +3341,13 @@ constant_mintypmax_expression :
 
 constant_param_expression :
       constant_mintypmax_expression
-    | data_type
+    | type_only_data_type
     | '$'
 ;
 
 param_expression :
       mintypmax_expression
-    | data_type
+    | type_only_data_type
     | '$'
 ;
 
@@ -3415,11 +3457,10 @@ genvar_expression :
 constant_primary :
       primary_literal
     | tf_call
+    // A name: a parameter, specparam, genvar, formal port or enum constant
+    // alike. Each had its own alternative, all matching a bare name, ties
+    // the parse gave to this one (plan.md §6.75).
     | ps_parameter_identifier constant_select ('(' list_of_arguments ')')?
-    | specparam_identifier ('[' constant_range_expression ']')?
-    | genvar_identifier
-    | formal_port_identifier constant_select
-    | (package_scope | class_scope)? enum_identifier
     | constant_concatenation ('[' constant_range_expression ']')?
     | constant_multiple_concatenation ('[' constant_range_expression ']')?
     | system_tf_call
@@ -3894,10 +3935,6 @@ ps_class_identifier :
       package_scope? class_identifier
 ;
 
-ps_covergroup_identifier :
-      package_scope? covergroup_identifier
-;
-
 ps_checker_identifier :
       package_scope? checker_identifier
 ;
@@ -3933,8 +3970,12 @@ ps_or_hierarchical_tf_identifier :
 ;
 
 ps_parameter_identifier :
-      (package_scope | class_scope)? parameter_identifier
-    | (generate_block_identifier ('[' constant_expression ']')? '.')* parameter_identifier
+    // `p::x` is a one-segment class_scope, as in primary (plan.md §6.42):
+    // a package_scope alternative tied with it on every `pkg::CONST`
+    // (plan.md §6.75); only `$unit::` keeps its own
+      ('$unit' '::' | class_scope)? parameter_identifier
+    // at least one block: a bare name is the first alternative's (plan.md §6.75)
+    | (generate_block_identifier ('[' constant_expression ']')? '.')+ parameter_identifier
 ;
 
 ps_type_identifier :
