@@ -7,38 +7,13 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+enable_testing()
 
 # ---------------------------------------------------------------------------
-# Prerequisites: a compiler with the C++20 features the code uses (the probe
-# tools/find-cxx20.sh selects a compiler with), and the cloned submodules.
+# Prerequisites: the cloned submodules. The C++20 probe (the one
+# tools/find-cxx20.sh selects a compiler with) is svfront's, run by the
+# add_subdirectory below with svlsp's hint.
 # ---------------------------------------------------------------------------
-set(_svlsp_cxx20_hint
-    "Use GCC >= 10 or Clang >= 14 with a C++20 standard library -- "
-    "tools/build.sh picks one, or pass -DCMAKE_CXX_COMPILER=... "
-    "-DCMAKE_C_COMPILER=... (in a fresh build directory).")
-if(NOT "cxx_std_20" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
-    message(FATAL_ERROR
-        "${CMAKE_CXX_COMPILER} (${CMAKE_CXX_COMPILER_ID} "
-        "${CMAKE_CXX_COMPILER_VERSION}) has no C++20 mode.\n"
-        ${_svlsp_cxx20_hint})
-endif()
-try_compile(SVLSP_CXX20_PROBE_OK
-    "${CMAKE_BINARY_DIR}/cxx20_probe"
-    SOURCES "${CMAKE_SOURCE_DIR}/cmake/cxx20_probe.cpp"
-    CXX_STANDARD 20
-    CXX_STANDARD_REQUIRED ON
-    CXX_EXTENSIONS OFF
-    OUTPUT_VARIABLE _svlsp_cxx20_probe_log
-)
-if(NOT SVLSP_CXX20_PROBE_OK)
-    message(FATAL_ERROR
-        "${CMAKE_CXX_COMPILER} (${CMAKE_CXX_COMPILER_ID} "
-        "${CMAKE_CXX_COMPILER_VERSION}) can't build C++20 code: "
-        "cmake/cxx20_probe.cpp failed to compile.\n"
-        ${_svlsp_cxx20_hint} "\n"
-        "${_svlsp_cxx20_probe_log}")
-endif()
-
 foreach(_svlsp_submodule third_party/lsp-framework)
     if(NOT EXISTS "${CMAKE_SOURCE_DIR}/${_svlsp_submodule}/CMakeLists.txt")
         message(FATAL_ERROR
@@ -93,7 +68,8 @@ add_subdirectory(third_party/lsp-framework)
 target_compile_options(lsp PRIVATE -w)
 svlsp_system_includes(lsp)
 
-# Catch2 (Phase 2): unit-test framework, fetched at configure time.
+# Catch2 (Phase 2): unit-test framework, fetched at configure time. Declared
+# before svfront, which declares it too: the first declaration wins.
 include(FetchContent)
 FetchContent_Declare(
     Catch2
@@ -104,67 +80,17 @@ FetchContent_MakeAvailable(Catch2)
 list(APPEND CMAKE_MODULE_PATH "${catch2_SOURCE_DIR}/extras")
 include(Catch)
 
-# Phase 4: ANTLR4 code-generation tool (antlr4 from PATH, or JAR download fallback).
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
-include(ANTLR4Tool)
-
-# Phase 4: ANTLR4 C++ runtime — fetched from the official source zip (C++ only,
-# much smaller than cloning the whole antlr4 repo).
-FetchContent_Declare(
-    antlr4_runtime
-    GIT_REPOSITORY https://github.com/antlr/antlr4.git
-    # The tool's version (cmake/ANTLR4Tool.cmake): generated code and the
-    # runtime are one version by construction (plan.md §6.47 S0).
-    GIT_TAG        ${ANTLR4_TOOL_VERSION}
-    GIT_SHALLOW    TRUE
-    SOURCE_SUBDIR  runtime/Cpp
-)
-set(ANTLR_BUILD_CPP_TESTS  OFF CACHE BOOL "" FORCE) # else it fetches and builds googletest
-set(ANTLR4_INSTALL         OFF CACHE BOOL "" FORCE)
-set(WITH_DEMO              FALSE CACHE BOOL "" FORCE)
-set(ANTLR_BUILD_SHARED     OFF CACHE BOOL "" FORCE) # only antlr4_static is linked
-set(DISABLE_WARNINGS       ON  CACHE BOOL "" FORCE) # vendored, as lsp above
-FetchContent_MakeAvailable(antlr4_runtime)
-svlsp_system_includes(antlr4_static)
-
-# Grammar code generation: Sv.g4 → C++ lexer/parser/visitor sources.
-set(SV_GRAMMAR "${CMAKE_SOURCE_DIR}/grammar/Sv.g4")
-set(ANTLR4_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated/antlr4")
-file(MAKE_DIRECTORY "${ANTLR4_GENERATED_DIR}")
-
-set(ANTLR4_GENERATED_CPP
-    "${ANTLR4_GENERATED_DIR}/SvLexer.cpp"
-    "${ANTLR4_GENERATED_DIR}/SvParser.cpp"
-    "${ANTLR4_GENERATED_DIR}/SvListener.cpp"
-    "${ANTLR4_GENERATED_DIR}/SvVisitor.cpp"
-    "${ANTLR4_GENERATED_DIR}/SvBaseListener.cpp"
-    "${ANTLR4_GENERATED_DIR}/SvBaseVisitor.cpp"
-)
-
-add_custom_command(
-    OUTPUT
-        ${ANTLR4_GENERATED_CPP}
-        "${ANTLR4_GENERATED_DIR}/SvLexer.h"
-        "${ANTLR4_GENERATED_DIR}/SvParser.h"
-        "${ANTLR4_GENERATED_DIR}/SvListener.h"
-        "${ANTLR4_GENERATED_DIR}/SvVisitor.h"
-        "${ANTLR4_GENERATED_DIR}/SvBaseListener.h"
-        "${ANTLR4_GENERATED_DIR}/SvBaseVisitor.h"
-    COMMAND ${ANTLR4_TOOL_COMMAND}
-            -Dlanguage=Cpp
-            -visitor
-            -o "${ANTLR4_GENERATED_DIR}"
-            "${SV_GRAMMAR}"
-    DEPENDS "${SV_GRAMMAR}"
-    COMMENT "Generating ANTLR4 C++ parser/lexer from Sv.g4"
-    VERBATIM
-)
-
-# Generated parser target — strict warnings suppressed (machine-generated code).
-add_library(svlsp_antlr4 STATIC ${ANTLR4_GENERATED_CPP})
-target_include_directories(svlsp_antlr4 SYSTEM PUBLIC "${ANTLR4_GENERATED_DIR}")
-target_link_libraries(svlsp_antlr4 PUBLIC antlr4_static)
-target_compile_options(svlsp_antlr4 PRIVATE -w)
+# svfront (plan.md §6.47): the preprocessor, the grammar and its generated
+# parser, the parse; it fetches the ANTLR4 runtime. Its tests are built and
+# registered here too, and its Debug flags match svlsp_options below.
+set(SVFRONT_CXX20_HINT
+    "Use GCC >= 10 or Clang >= 14 with a C++20 standard library -- "
+    "tools/build.sh picks one, or pass -DCMAKE_CXX_COMPILER=... "
+    "-DCMAKE_C_COMPILER=... (in a fresh build directory).")
+set(SVFRONT_BUILD_TESTS ON)
+set(SVFRONT_WERROR ON)
+set(SVFRONT_SANITIZE ON)
+add_subdirectory(lib/svfront)
 
 # Phase 5: SQLite3 — use system library if available, otherwise fetch the
 # official amalgamation (single sqlite3.c + sqlite3.h) at configure time.
@@ -215,26 +141,18 @@ target_link_options(svlsp_options INTERFACE
 )
 
 # ---------------------------------------------------------------------------
-# Compiler library — no LSP or DB dependencies; used by both svlsp_db and
+# Compiler library: svlsp's walker and records, on svfront -- no LSP or DB
+# dependencies; used by both svlsp_db and
 # svlsp_lib to avoid a circular dependency.
 # ---------------------------------------------------------------------------
 add_library(svlsp_compiler STATIC
-    src/compiler/compiler_directive_stripper.cpp
-    src/compiler/sv_preprocessor.cpp
-    src/compiler/sv_parse.cpp
     src/compiler/sv_tree_walker.cpp
-    src/compiler/doc_comment.cpp
     src/compiler/filelist_parser.cpp
-    src/compiler/file_utils.cpp
-    src/compiler/path_names.cpp
-    src/compiler/content_hash.cpp
     src/compiler/parse_worker.cpp
 )
 target_include_directories(svlsp_compiler PUBLIC src)
-# The generated parser is PRIVATE: no compiler header includes antlr since
-# sv_parse.h forward-declares it (§6.47 S2). Code that includes SvParser.h
-# itself links svlsp_antlr4 directly.
-target_link_libraries(svlsp_compiler PUBLIC svlsp_options PRIVATE svlsp_antlr4)
+# svfront::svfront brings the generated parser (the walker's SvParser.h).
+target_link_libraries(svlsp_compiler PUBLIC svfront::svfront svlsp_options)
 
 # ---------------------------------------------------------------------------
 # Database library (Phase 5)
@@ -391,16 +309,10 @@ add_executable(unit_tests
     tests/unit/lsp/test_project_manifest_parser.cpp
     tests/unit/lsp/test_project_registry.cpp
     tests/unit/lsp/test_library_db_builder.cpp
-    tests/unit/compiler/test_sv_parser.cpp
-    tests/unit/compiler/test_sv_parse.cpp
-    tests/unit/compiler/test_compiler_directive_stripper.cpp
-    tests/unit/compiler/test_sv_preprocessor.cpp
-    tests/unit/compiler/test_content_hash.cpp
     tests/unit/compiler/test_sv_listener.cpp
-    tests/unit/compiler/test_doc_comments.cpp
+    tests/unit/compiler/test_doc_comments_walker.cpp
     tests/unit/compiler/test_sv_error_recovery.cpp
     tests/unit/compiler/test_filelist_parser.cpp
-    tests/unit/compiler/test_path_names.cpp
     tests/unit/compiler/test_parse_worker.cpp
     tests/unit/db/test_database.cpp
     tests/unit/db/test_symbol_database.cpp
@@ -416,12 +328,11 @@ add_executable(unit_tests
     tests/unit/db/test_macro_scope.cpp
 )
 target_compile_definitions(unit_tests PRIVATE
-    SV_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
+    SV_EXAMPLES_DIR="${svfront_SOURCE_DIR}/tests/examples"
     SVLSP_EXE="$<TARGET_FILE:svlsp>"
 )
 add_dependencies(unit_tests svlsp) # the parse worker tests run it
-# svlsp_antlr4: test_sv_parser.cpp / test_sv_parse.cpp include the generated parser.
-target_link_libraries(unit_tests PRIVATE svlsp_lib svlsp_antlr4 Catch2::Catch2WithMain)
+target_link_libraries(unit_tests PRIVATE svlsp_lib Catch2::Catch2WithMain)
 catch_discover_tests(unit_tests)
 
 # ---------------------------------------------------------------------------
@@ -452,7 +363,6 @@ target_include_directories(uvm_corpus_tests PRIVATE tests/uvm_corpus)
 target_link_libraries(uvm_corpus_tests PRIVATE svlsp_lib Catch2::Catch2WithMain)
 
 # ---------------------------------------------------------------------------
-# CTest
+# CTest (enable_testing is at the top, before svfront registers its tests)
 # ---------------------------------------------------------------------------
-enable_testing()
 add_test(NAME unit COMMAND unit_tests)

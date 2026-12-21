@@ -133,7 +133,7 @@ if [ -f .gitmodules ]; then
 fi
 
 # ANTLR4 code generator: `antlr4` on PATH, else Java >= 11 to run the
-# downloaded 4.13.2 JAR (cmake/ANTLR4Tool.cmake checks the tool's version).
+# downloaded 4.13.2 JAR (lib/svfront/cmake/ANTLR4Tool.cmake checks the tool's version).
 if ! command -v antlr4 >/dev/null 2>&1; then
     if ! command -v java >/dev/null 2>&1; then
         echo "error: neither antlr4 nor java found on PATH -- one is needed to" >&2

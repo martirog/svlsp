@@ -29,9 +29,9 @@ const std::string kSource =
     "  int = ;\n"                                    // 12
     "endmodule\n";                                   // 13
 
-std::vector<SourceLine> sourceMap()
+std::vector<svfront::SourceLine> sourceMap()
 {
-    std::vector<SourceLine> map;
+    std::vector<svfront::SourceLine> map;
     for (int i = 1; i <= 6; ++i) map.push_back({"", i});
     map[2].colShifts = {{10, 3}, {20, -1}};
     map.push_back({"/inc.svh", 1});

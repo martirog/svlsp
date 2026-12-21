@@ -6,7 +6,7 @@
 # Requires Phase 4.5: the server now runs the full compiler pipeline on every
 # didOpen / didChange and publishes ParseError → lsp::Diagnostic results.
 
-SV_FIXTURE_VALID="${SVLSP_ROOT}/examples/module_basic.sv"
+SV_FIXTURE_VALID="${SV_EXAMPLES_DIR}/module_basic.sv"
 SV_FIXTURE_ERROR="${SVLSP_ROOT}/tests/integration/fixtures/syntax_error.sv"
 
 section "diagnostics — parse errors (Phase 4.5)"

@@ -330,7 +330,7 @@ private:
     void publish(const lsp::DocumentUri& uri, CompileOutcome&& out);
 
     // Converts already-computed ParseErrors to LSP Diagnostics.
-    static lsp::Array<lsp::Diagnostic> toDiagnostics(const std::vector<ParseError>& errs);
+    static lsp::Array<lsp::Diagnostic> toDiagnostics(const std::vector<svfront::ParseError>& errs);
 
     // For each path, reads its current diagnostics back from the DB and
     // pairs them with its URI, ready to publish once the caller releases

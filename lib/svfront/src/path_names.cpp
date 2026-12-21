@@ -1,7 +1,9 @@
-#include "compiler/path_names.h"
+#include <svfront/path_names.h>
 #include <filesystem>
 #include <map>
 #include <mutex>
+
+namespace svfront {
 
 namespace fs = std::filesystem;
 
@@ -69,3 +71,5 @@ void clearClientNames()
 }
 
 } // namespace pathnames
+
+} // namespace svfront

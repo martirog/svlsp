@@ -8,7 +8,7 @@
 # with markdown content.  A position on a comment (line=0, char=0) still
 # returns null because "module" is not in the symbol DB.
 
-SV_FIXTURE="${SVLSP_ROOT}/examples/module_basic.sv"
+SV_FIXTURE="${SV_EXAMPLES_DIR}/module_basic.sv"
 
 section "hover (textDocument/hover)"
 

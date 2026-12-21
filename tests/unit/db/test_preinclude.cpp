@@ -58,7 +58,7 @@ struct PI {
         ss << in.rdbuf();
         return ss.str();
     }
-    std::vector<ParseError> compile(const std::string& rel)
+    std::vector<svfront::ParseError> compile(const std::string& rel)
     {
         log.str("");
         return ctrl.compile(file(rel), read(rel), &config, &included, false, &refreshed);
@@ -66,7 +66,7 @@ struct PI {
     bool cached() const { return log.str().find("(cached)") != std::string::npos; }
 };
 
-std::string messages(const std::vector<ParseError>& errs)
+std::string messages(const std::vector<svfront::ParseError>& errs)
 {
     std::string out;
     for (const auto& e : errs) out += std::to_string(e.line) + ": " + e.message + "\n";

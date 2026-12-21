@@ -1,9 +1,9 @@
-#include "compiler/sv_preprocessor.h"
-#include "compiler/path_names.h"
-#include "compiler/content_hash.h"
-#include "compiler/file_utils.h"
-#include "compiler/compiler_directive_stripper.h"
-#include "compiler/doc_comment.h"
+#include <svfront/sv_preprocessor.h>
+#include <svfront/path_names.h>
+#include <svfront/content_hash.h>
+#include <svfront/file_utils.h>
+#include <svfront/compiler_directive_stripper.h>
+#include <svfront/doc_comment.h>
 #include <algorithm>
 #include <cassert>
 #include <cctype>
@@ -16,6 +16,8 @@
 #include <unordered_set>
 #include <map>
 #include <set>
+
+namespace svfront {
 
 namespace fs = std::filesystem;
 
@@ -1298,3 +1300,5 @@ std::string macroFingerprint(const MacroRecord& m) {
     key += '\x1d' + m.body;
     return contentHash(key).substr(0, 16);
 }
+
+} // namespace svfront

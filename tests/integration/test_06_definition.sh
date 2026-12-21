@@ -7,7 +7,7 @@
 # on "adder" (LSP line=3, char=9) should return a non-null Location pointing
 # to the same file.  A position on whitespace (line=2, char=0) returns null.
 
-SV_FIXTURE="${SVLSP_ROOT}/examples/module_basic.sv"
+SV_FIXTURE="${SV_EXAMPLES_DIR}/module_basic.sv"
 
 section "go-to-definition (textDocument/definition)"
 

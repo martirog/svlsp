@@ -10587,7 +10587,8 @@ SCENARIO=uvm`) on the commit this lands on.
 
 **Status:** planned 2026-12-03, re-read against the code 2026-12-19
 (see "Re-read 2026-12-19" below; S0 added); **S0-S2 done 2026-12-19**
-(see "S0-S2 outcome" below), S3-S7 not started. Decisions
+(see "S0-S2 outcome" below); **S3 done 2026-12-20** (see "S3
+outcome"), S4-S7 not started. Decisions
 taken 2026-12-19: D1 walker stays in svlsp, D2 `svfront`, D3 keep
 history, D4 S0-S2 now and S3-S6 later (§6.39's rewrites then go into
 svfront), D6 svfront owns the antlr4 version; S0 keeps the SQLite fix.
@@ -10729,6 +10730,59 @@ The library is called `svfront` below (D2 decides the name).
   `uvm_corpus_tests` links only `svlsp_lib`; the SQLite amalgamation has
   a `URL_HASH SHA256`. `translateLine` / `translateColumn` stay in the
   global namespace until S3 gives them `svfront`'s.
+
+**S3 outcome (2026-12-20).** After §6.75 (the LL ties, which needed the
+walker too) as D4 left open.
+- `lib/svfront/` by `git mv`: `CMakeLists.txt`, `cmake/` (`ANTLR4Tool`,
+  `cxx20_probe.cpp`, new `SvfrontGenerateParser.cmake`), `grammar/Sv.g4`,
+  `include/svfront/*.h` (the 8 headers), `src/*.cpp` (7), `tests/` (7
+  files) and `tests/examples/` (was `examples/`). Everything moved is in
+  `namespace svfront`; the headers are `<svfront/...>`. The generated
+  `SvLexer` / `SvParser` stay global (ANTLR names them).
+- svlsp's side: 52 files (`src/`, `tests/`, `tools/grammar_profile/`)
+  changed only by `svfront::` and the include lines -- a script that
+  skips comments and string literals; checked by diffing each file
+  against HEAD with those two undone. The variables named `contentHash`
+  (`symbol_database`) stay unqualified.
+- CMake: svlsp declares Catch2 first, sets `SVFRONT_CXX20_HINT` (its
+  `tools/build.sh` hint) and `SVFRONT_BUILD_TESTS` / `SVFRONT_WERROR` /
+  `SVFRONT_SANITIZE` ON, then `add_subdirectory(lib/svfront)`, which
+  replaces svlsp's C++20 probe, the antlr4 FetchContent, the grammar
+  generation and `svlsp_antlr4`. `svlsp_compiler` is the walker,
+  `filelist_parser` and `parse_worker` on `svfront::svfront`.
+  `enable_testing()` is at the top, so ctest runs `svfront` and `unit`.
+- svfront's options default to `PROJECT_IS_TOP_LEVEL`. The sanitizer
+  question S3 left open: with `SVFRONT_SANITIZE`, the compile flags are
+  PRIVATE (`svfront_options`) and `-fsanitize=...` is on
+  `svfront::svfront`'s INTERFACE link options, so whatever links the
+  sanitized library links the runtimes; a project that sets it OFF gets
+  plain objects. `-Werror` never leaves svfront.
+- Found by the standalone build: `svfront_tests` in Release failed 74
+  cases with "Unknown error -1" -- the ANTLR runtime's `std::call_once`
+  without libpthread, which `--as-needed` dropped (glibc 2.27 keeps
+  pthreads apart; svlsp calls pthreads itself, Debug gets them through
+  ASan). The parser target links `Threads::Threads` and, on Linux,
+  `-Wl,--push-state,--no-as-needed,-lpthread,--pop-state`.
+- Tests: `test_doc_comments` split -- its 4 `cleanDocComment` cases and
+  the `` `define `` case (preprocessor only, so svfront's too; the plan
+  said 4) stay in svfront, the 15 walker cases are svlsp's
+  `test_doc_comments_walker.cpp`. svfront_tests 234 cases + unit_tests
+  1280 = 1514, today's count. svlsp's `SV_EXAMPLES_DIR` is
+  `${svfront_SOURCE_DIR}/tests/examples`; the Emacs harness exports
+  `SV_EXAMPLES_DIR` (`tools/emacs-test-daemon.sh`) and the 12 scripts
+  use it, so S6 changes one line.
+- Tools, repointed in the same commit (S4 moves them): `tools/
+  grammar_profile/CMakeLists.txt` reads `lib/svfront/{cmake,src,include,
+  grammar}`; `grammar_profile.sh`, `sv_tests_compare.sh` default to
+  `lib/svfront/grammar/Sv.g4`; `find-cxx20.sh` probes
+  `lib/svfront/cmake/cxx20_probe.cpp`.
+- Checks: `lib/svfront` copied alone to a scratch directory (no svlsp
+  around it), configured, built and `ctest`ed in Debug and Release (the
+  deps from local source dirs: `FETCHCONTENT_SOURCE_DIR_*`); svlsp from
+  scratch in Debug and Release (a fresh build directory each, as
+  `tools/build.sh` does) with ctest; unit 1514 cases (debug, ASan +
+  UBSan); Emacs 429/429; `walk_dump` of UVM identical to §6.75's;
+  `sv_tests_compare.sh` against the pre-move grammar: 0 regressions.
 
 **What goes where** (D1):
 - **svfront:** `grammar/Sv.g4` and the generated parser; the parse

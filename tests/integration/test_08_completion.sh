@@ -16,7 +16,7 @@
 # already establishes for members *within* a scope (e.g. a class method is
 # visible even on a line before the method's own declaration).
 
-SV_FIXTURE="${SVLSP_ROOT}/examples/module_basic.sv"
+SV_FIXTURE="${SV_EXAMPLES_DIR}/module_basic.sv"
 COMMENT_FIXTURE="${SVLSP_ROOT}/tests/integration/fixtures/completion_in_comment.sv"
 
 section "completion (textDocument/completion)"

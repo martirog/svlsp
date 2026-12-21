@@ -2,6 +2,8 @@
 #include <string>
 #include <vector>
 
+namespace svfront {
+
 enum class DirectiveKind {
     Timescale,
     DefaultNettype,
@@ -60,3 +62,5 @@ public:
     // `filepath` is the original source path — used for `__FILE__ substitution.
     static StripResult strip(const std::string& source, const std::string& filepath);
 };
+
+} // namespace svfront

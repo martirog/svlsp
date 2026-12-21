@@ -1,5 +1,5 @@
 #pragma once
-#include "compiler/source_map.h"
+#include <svfront/source_map.h>
 #include <memory>
 #include <string>
 #include <vector>
@@ -18,6 +18,8 @@ class ParseTree;
 } // namespace antlr4
 class SvLexer;
 class SvParser;
+
+namespace svfront {
 
 // How ANTLR predicts (plan.md §6.33 C2). TwoStage, what svlsp uses: SLL,
 // and if that finds a syntax error, a full LL parse from the start -- the
@@ -58,3 +60,5 @@ struct ParsedSource {
 ParsedSource parseSource(const std::string& source,
                          const std::vector<SourceLine>& sourceMap = {},
                          ParsePrediction prediction = ParsePrediction::TwoStage);
+
+} // namespace svfront

@@ -1,7 +1,7 @@
 #pragma once
 #include "db/database.h"
 #include "compiler/parse_record.h"
-#include "compiler/sv_preprocessor.h"
+#include <svfront/sv_preprocessor.h>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -98,7 +98,7 @@ struct InstantiationRow {
 // The diagnostic for an instantiation of `typeName` that nothing declares
 // (LibraryResolver; re-anchored by refreshLibraryDiagnostics): an Error, or
 // a Warning inside a conditional generate branch (plan.md §6.39 S3).
-ParseError unresolvedInstantiationDiagnostic(const std::string& typeName, int line,
+svfront::ParseError unresolvedInstantiationDiagnostic(const std::string& typeName, int line,
                                              bool conditional);
 
 // A protected (encrypted) envelope's row (plan.md §6.41, schema v21):
@@ -335,7 +335,7 @@ public:
     bool protectedNotes() const { return m_protectedNotes; }
     // Turns `e` (the unresolved name's diagnostic) into the note about
     // `region`; false when notes are off (drop `e`).
-    bool markProtected(ParseError& e, const ProtectedRegionRow& region) const;
+    bool markProtected(svfront::ParseError& e, const ProtectedRegionRow& region) const;
 
     // Every path in `files`, in no particular order. Used by
     // ReferencesProvider/RenameProvider (plan.md item 3) to scan every file
@@ -413,10 +413,10 @@ public:
     // Delete `fileId`'s diagnostics from `source` (schema.h's
     // diagnostics.source) then insert `errors` as that source's. Other
     // sources' rows are left alone.
-    void replaceDiagnostics(int64_t fileId, const std::vector<ParseError>& errors,
+    void replaceDiagnostics(int64_t fileId, const std::vector<svfront::ParseError>& errors,
                             const std::string& source = "compile");
     // The same, each row with its subject (`subjects[i]` for errors[i]).
-    void replaceDiagnostics(int64_t fileId, const std::vector<ParseError>& errors,
+    void replaceDiagnostics(int64_t fileId, const std::vector<svfront::ParseError>& errors,
                             const std::vector<std::string>& subjects, const std::string& source);
 
     // Delete all imports for `fileId` then insert `imports`.
@@ -425,7 +425,7 @@ public:
     // Replaces every macro recorded for `fileId` (plan.md §6.29 part A).
     // Each record's name/line/column/parameters/body are stored; `file` is
     // ignored (the caller has already partitioned by file).
-    void replaceMacros(int64_t fileId, const std::vector<MacroRecord>& macros);
+    void replaceMacros(int64_t fileId, const std::vector<svfront::MacroRecord>& macros);
 
     // Every recorded `define of `name`, in this DB and every attached
     // library DB, ordered by (file path, line). An attached DB built before
@@ -472,7 +472,7 @@ public:
 
     // Insert-only: appends diagnostics from `source`, about `subject`,
     // without deleting existing rows for `fileId` (unlike replaceDiagnostics).
-    void appendDiagnostics(int64_t fileId, const std::vector<ParseError>& extra,
+    void appendDiagnostics(int64_t fileId, const std::vector<svfront::ParseError>& extra,
                            const std::string& source = "compile",
                            const std::string& subject = "");
 
@@ -500,7 +500,7 @@ public:
     // the resulting rows. Never adds a
     // name that had no row (library resolution only runs on a project
     // compile).
-    std::vector<ParseError> refreshLibraryDiagnostics(int64_t fileId);
+    std::vector<svfront::ParseError> refreshLibraryDiagnostics(int64_t fileId);
 
     // Delete all file_includes rows where `fileId` is the includer, then
     // insert one row per path in `includedPaths` (each already upserted into
@@ -522,9 +522,9 @@ public:
     // The `include directives the last compile of `primaryFileId` followed
     // (schema v17, plan.md §6.34 S1), replacing the previous ones.
     void replaceIncludeDirectives(int64_t primaryFileId,
-                                  const std::vector<IncludeDirective>& directives);
+                                  const std::vector<svfront::IncludeDirective>& directives);
     // Those of `path`'s last compile, in order. {} if none or unknown.
-    std::vector<IncludeDirective> includeDirectivesOf(const std::string& path) const;
+    std::vector<svfront::IncludeDirective> includeDirectivesOf(const std::string& path) const;
 
     // The connection this works on (a Database::Transaction around several
     // writes, plan.md §6.34 S5).
@@ -571,7 +571,7 @@ public:
     // deletes the row.
     void replaceUnitChecks(int64_t fileId, const std::string& kind, const std::string& data);
     // A unit's macro reads (plan.md §6.43): name -> what it found ("" = none).
-    void replaceMacroReads(int64_t fileId, const std::map<std::string, MacroRead>& reads);
+    void replaceMacroReads(int64_t fileId, const std::map<std::string, svfront::MacroRead>& reads);
     std::map<std::string, std::string> macroReadsOf(int64_t fileId) const;
     // Where the `define of `name` that `path`'s compile inherited is: the
     // file and 1-based line, from the reads of `path`'s own unit, or of the

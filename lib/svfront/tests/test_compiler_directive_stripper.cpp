@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
-#include "compiler/compiler_directive_stripper.h"
+#include <svfront/compiler_directive_stripper.h>
+
+using namespace svfront;
 
 // ---------------------------------------------------------------------------
 // Compiler directives stripped and recorded

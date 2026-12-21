@@ -2,7 +2,7 @@
 #include "db/symbol_database.h"
 #include "db/library_check.h"
 #include "compiler/parse_record.h"
-#include "compiler/content_hash.h"
+#include <svfront/content_hash.h>
 #include <algorithm>
 #include <filesystem>
 #include <limits>
@@ -777,7 +777,7 @@ std::vector<std::string> SymbolDatabase::supertypeNamesOf(const SymbolRow& row) 
     return splitSupertypes(row.detail, "");
 }
 
-void SymbolDatabase::replaceDiagnostics(int64_t fileId, const std::vector<ParseError>& errors,
+void SymbolDatabase::replaceDiagnostics(int64_t fileId, const std::vector<svfront::ParseError>& errors,
                                         const std::vector<std::string>& subjects,
                                         const std::string& source)
 {
@@ -805,7 +805,7 @@ void SymbolDatabase::replaceDiagnostics(int64_t fileId, const std::vector<ParseE
 }
 
 void SymbolDatabase::replaceDiagnostics(int64_t fileId,
-                                        const std::vector<ParseError>& errors,
+                                        const std::vector<svfront::ParseError>& errors,
                                         const std::string& source)
 {
     m_db.execute("SAVEPOINT sdb");
@@ -868,7 +868,7 @@ std::string likePrefixPattern(const std::string& prefix)
 }
 }
 
-void SymbolDatabase::replaceMacros(int64_t fileId, const std::vector<MacroRecord>& macros)
+void SymbolDatabase::replaceMacros(int64_t fileId, const std::vector<svfront::MacroRecord>& macros)
 {
     m_db.execute("SAVEPOINT sdb");
     auto del = m_db.prepare("DELETE FROM macros WHERE file_id = ?");
@@ -1276,7 +1276,7 @@ std::vector<InstantiationRow> SymbolDatabase::instantiationsOfType(
     return rows;
 }
 
-ParseError unresolvedInstantiationDiagnostic(const std::string& typeName, int line,
+svfront::ParseError unresolvedInstantiationDiagnostic(const std::string& typeName, int line,
                                              bool conditional)
 {
     std::string message = "Unresolved instantiation of '" + typeName +
@@ -1284,12 +1284,12 @@ ParseError unresolvedInstantiationDiagnostic(const std::string& typeName, int li
                           "directories.";
     if (!conditional) return {line, 0, std::move(message)};
     message += " It is in a conditional generate branch, which may not be elaborated.";
-    ParseError e{line, 0, std::move(message)};
+    svfront::ParseError e{line, 0, std::move(message)};
     e.severity = 2;
     return e;
 }
 
-void SymbolDatabase::appendDiagnostics(int64_t fileId, const std::vector<ParseError>& extra,
+void SymbolDatabase::appendDiagnostics(int64_t fileId, const std::vector<svfront::ParseError>& extra,
                                        const std::string& source, const std::string& subject)
 {
     m_db.execute("SAVEPOINT sdb");
@@ -1355,7 +1355,7 @@ bool SymbolDatabase::deleteDiagnostic(int64_t fileId, int line, int col, const s
     return m_db.changes() > 0;
 }
 
-std::vector<ParseError> SymbolDatabase::refreshLibraryDiagnostics(int64_t fileId)
+std::vector<svfront::ParseError> SymbolDatabase::refreshLibraryDiagnostics(int64_t fileId)
 {
     std::vector<std::string> tagged; // the module names
     {
@@ -1372,7 +1372,7 @@ std::vector<ParseError> SymbolDatabase::refreshLibraryDiagnostics(int64_t fileId
     del.bind(1, fileId);
     del.step();
 
-    std::vector<ParseError> kept;
+    std::vector<svfront::ParseError> kept;
     auto declared = m_db.prepare("SELECT 1 WHERE " + designUnitDeclaredSql("?1"));
     auto lines = m_db.prepare("SELECT line, conditional FROM instantiations "
                               "WHERE file_id = ? AND type_name = ? ORDER BY line");
@@ -1389,7 +1389,7 @@ std::vector<ParseError> SymbolDatabase::refreshLibraryDiagnostics(int64_t fileId
         lines.reset();
         lines.bind(1, fileId).bind(2, typeName);
         while (lines.step()) {
-            ParseError e = unresolvedInstantiationDiagnostic(
+            svfront::ParseError e = unresolvedInstantiationDiagnostic(
                 typeName, static_cast<int>(lines.columnInt(0)), lines.columnInt(1) != 0);
             if (hidden && !markProtected(e, *hidden)) continue;
             ins.reset();
@@ -1455,7 +1455,7 @@ std::vector<std::string> SymbolDatabase::includedFilesOf(const std::string& path
 }
 
 void SymbolDatabase::replaceIncludeDirectives(int64_t primaryFileId,
-                                              const std::vector<IncludeDirective>& directives)
+                                              const std::vector<svfront::IncludeDirective>& directives)
 {
     m_db.execute("SAVEPOINT sdb");
     auto del = m_db.prepare("DELETE FROM include_directives WHERE primary_file_id = ?");
@@ -1471,13 +1471,13 @@ void SymbolDatabase::replaceIncludeDirectives(int64_t primaryFileId,
     m_db.execute("RELEASE sdb");
 }
 
-std::vector<IncludeDirective> SymbolDatabase::includeDirectivesOf(const std::string& path) const
+std::vector<svfront::IncludeDirective> SymbolDatabase::includeDirectivesOf(const std::string& path) const
 {
     auto stmt = m_db.prepare("SELECT d.name, d.from_path, d.resolved FROM include_directives d "
                              "JOIN files p ON p.id = d.primary_file_id "
                              "WHERE p.path = ? ORDER BY d.rowid");
     stmt.bind(1, path);
-    std::vector<IncludeDirective> result;
+    std::vector<svfront::IncludeDirective> result;
     while (stmt.step())
         result.push_back({stmt.columnText(0), stmt.columnText(1), stmt.columnText(2)});
     return result;
@@ -2415,7 +2415,7 @@ void SymbolDatabase::replaceUnitChecks(int64_t fileId, const std::string& kind,
 }
 
 void SymbolDatabase::replaceMacroReads(int64_t fileId,
-                                       const std::map<std::string, MacroRead>& reads)
+                                       const std::map<std::string, svfront::MacroRead>& reads)
 {
     auto del = m_db.prepare("DELETE FROM macro_reads WHERE file_id = ?");
     del.bind(1, fileId);
@@ -2582,7 +2582,7 @@ std::unordered_map<std::string, std::string> SymbolDatabase::diagnosticsDigest()
         }
         acc += '\n';
     }
-    for (auto& [path, acc] : all) acc = contentHash(acc);
+    for (auto& [path, acc] : all) acc = svfront::contentHash(acc);
     return all;
 }
 
@@ -2684,7 +2684,7 @@ std::optional<ProtectedRegionRow> SymbolDatabase::protectedRegionReaching(
     return inScope("");
 }
 
-bool SymbolDatabase::markProtected(ParseError& e, const ProtectedRegionRow& region) const
+bool SymbolDatabase::markProtected(svfront::ParseError& e, const ProtectedRegionRow& region) const
 {
     if (!m_protectedNotes) return false;
     if (!isProtectedNote(e.message)) e.message += protectedNoteSuffix(region);

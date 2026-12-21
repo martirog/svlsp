@@ -1,5 +1,5 @@
 #pragma once
-#include "compiler/source_map.h"
+#include <svfront/source_map.h>
 #include <string>
 #include <vector>
 

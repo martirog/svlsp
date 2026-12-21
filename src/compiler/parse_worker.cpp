@@ -88,7 +88,7 @@ private:
     }
 };
 
-void put(Writer& w, const SourceLine& l)
+void put(Writer& w, const svfront::SourceLine& l)
 {
     w.str(l.file);
     w.i32(l.line);
@@ -96,7 +96,7 @@ void put(Writer& w, const SourceLine& l)
     for (const auto& c : l.colShifts) { w.i32(c.outputCol); w.i32(c.delta); }
 }
 
-void get(Reader& r, SourceLine& l)
+void get(Reader& r, svfront::SourceLine& l)
 {
     l.file = r.str();
     l.line = r.i32();
@@ -146,7 +146,7 @@ void get(Reader& r, ParseRecord& p)
     p.implements = r.str();
 }
 
-void put(Writer& w, const ParseError& e)
+void put(Writer& w, const svfront::ParseError& e)
 {
     w.i32(e.line);
     w.i32(e.column);
@@ -157,7 +157,7 @@ void put(Writer& w, const ParseError& e)
     w.str(e.code); // "coverage" for the walker's check (plan.md §6.72 S5)
 }
 
-void get(Reader& r, ParseError& e)
+void get(Reader& r, svfront::ParseError& e)
 {
     e.line     = r.i32();
     e.column   = r.i32();
@@ -523,7 +523,7 @@ bool ParseWorker::roundTrip(const std::string& request, std::string& response)
     return false;
 }
 
-WalkResult ParseWorker::walk(const std::string& source, const std::vector<SourceLine>& sourceMap,
+WalkResult ParseWorker::walk(const std::string& source, const std::vector<svfront::SourceLine>& sourceMap,
                              bool collectDocs, const std::string& initialScope)
 {
     std::unique_lock lock{m_mutex};

@@ -1,12 +1,14 @@
 #include <catch2/catch_test_macros.hpp>
-#include "compiler/sv_preprocessor.h"
-#include "compiler/content_hash.h"
-#include "compiler/file_utils.h"
+#include <svfront/sv_preprocessor.h>
+#include <svfront/content_hash.h>
+#include <svfront/file_utils.h>
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <unistd.h>
+
+using namespace svfront;
 
 // ---------------------------------------------------------------------------
 // Object-like macros

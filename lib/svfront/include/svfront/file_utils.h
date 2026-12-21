@@ -3,6 +3,8 @@
 #include <optional>
 #include <string>
 
+namespace svfront {
+
 // Reads the entire contents of `path`. Returns std::nullopt if the file
 // cannot be opened (missing, permissions, etc.) rather than throwing —
 // callers (ProjectCompiler, LibraryResolver) treat a missing file as "skip",
@@ -27,3 +29,5 @@ int64_t nowNs();
 // taken within it is never trusted to mean "unchanged". Wide enough for
 // coarse clocks and filesystems with 2 s mtimes.
 inline constexpr int64_t kRacyWindowNs = 2'000'000'000;
+
+} // namespace svfront

@@ -186,7 +186,7 @@ TEST_CASE("HoverProvider: a function-like macro shows its signature and body",
 {
     Fixture f;
     f.sdb.replaceMacros(f.sdb.upsertFile("/m.svh", "h"),
-                        {MacroRecord{"LOG", "$display(ID, MSG)", 3, 8, "", true, {"ID", "MSG"},
+                        {svfront::MacroRecord{"LOG", "$display(ID, MSG)", 3, 8, "", true, {"ID", "MSG"},
                                      {std::nullopt, std::string("\"\"")}}});
     const std::string text = "initial `LOG(\"a\", \"b\");";
     auto result = HoverProvider::getHover(makeParams("/t.sv", 0, 10), f.sdb, text);
@@ -209,8 +209,8 @@ TEST_CASE("HoverProvider: an object-like macro shows its value, a long body is c
 {
     Fixture f;
     f.sdb.replaceMacros(f.sdb.upsertFile("/m.svh", "h"),
-                        {MacroRecord{"W", "8", 1, 8, "", false, {}, {}},
-                         MacroRecord{"BIG", std::string(2000, 'x'), 2, 8, "", false, {}, {}}});
+                        {svfront::MacroRecord{"W", "8", 1, 8, "", false, {}, {}},
+                         svfront::MacroRecord{"BIG", std::string(2000, 'x'), 2, 8, "", false, {}, {}}});
     auto w = HoverProvider::getHover(makeParams("/t.sv", 0, 8), f.sdb, "logic [`W-1:0] d;");
     REQUIRE_FALSE(w.isNull());
     const std::string wv{std::get<lsp::MarkupContent>(w.value().contents).value};
@@ -233,7 +233,7 @@ TEST_CASE("HoverProvider: a macro and a same-named parameter each hover as thems
         {ParseRecordKind::Module, "hm", 1, 7, "", "", 4, ""},
         {ParseRecordKind::Parameter, "WIDTH", 2, 13, "hm", "int", 0, "hm"},
     });
-    f.sdb.replaceMacros(fid, {MacroRecord{"WIDTH", "16", 1, 8, "", false, {}, {}}});
+    f.sdb.replaceMacros(fid, {svfront::MacroRecord{"WIDTH", "16", 1, 8, "", false, {}, {}}});
     const std::string text =
         "module hm;\n"
         "  parameter WIDTH = 4;\n"

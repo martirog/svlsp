@@ -64,7 +64,7 @@ struct ID {
         return ss.str();
     }
     // compile() of `rel` from disk, under the config unless `project` is false.
-    std::vector<ParseError> compile(const std::string& rel, bool project = true)
+    std::vector<svfront::ParseError> compile(const std::string& rel, bool project = true)
     {
         return ctrl.compile(file(rel), read(rel), project ? &config : nullptr, &included, false,
                             &refreshed);
@@ -77,9 +77,9 @@ struct ID {
             if (d.source == source) out.push_back(d);
         return out;
     }
-    static std::vector<ParseError> includeErrors(const std::vector<ParseError>& errs)
+    static std::vector<svfront::ParseError> includeErrors(const std::vector<svfront::ParseError>& errs)
     {
-        std::vector<ParseError> out;
+        std::vector<svfront::ParseError> out;
         for (const auto& e : errs)
             if (e.message.rfind("`include: ", 0) == 0) out.push_back(e);
         return out;
@@ -274,7 +274,7 @@ TEST_CASE("preprocess diagnostics: an undefined macro is an Error over its line"
     CHECK(rows[0].line == 2);
     CHECK(rows[0].col == 2);
     CHECK(rows[0].endCol == len(line));
-    CHECK(std::any_of(errs.begin(), errs.end(), [](const ParseError& e) {
+    CHECK(std::any_of(errs.begin(), errs.end(), [](const svfront::ParseError& e) {
         return e.message == "undefined macro `ID_NOPE`" && e.severity == 1;
     }));
 
@@ -443,7 +443,7 @@ TEST_CASE("include note: a nested missing include is named at the outer directiv
           "this `include reads a file with an error: deep.svh:2: "
           "`include: cannot find \"id_gone.svh\"");
     // Returned with the primary's diagnostics, for publishing.
-    CHECK(std::any_of(errs.begin(), errs.end(), [](const ParseError& e) {
+    CHECK(std::any_of(errs.begin(), errs.end(), [](const svfront::ParseError& e) {
         return e.severity == 3 && e.line == 2 && e.file.empty();
     }));
     // The error itself stays on the file it is in.

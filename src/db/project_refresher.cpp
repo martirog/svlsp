@@ -3,8 +3,8 @@
 #include "db/database.h"
 #include "db/library_resolver.h"
 #include "db/symbol_database.h"
-#include "compiler/content_hash.h"
-#include "compiler/file_utils.h"
+#include <svfront/content_hash.h>
+#include <svfront/file_utils.h>
 #include <algorithm>
 #include <deque>
 #include <future>
@@ -89,8 +89,8 @@ ProjectRefresher::Plan ProjectRefresher::plan(const std::string& projectKey,
     std::unordered_set<std::string> gone;
     for (const auto& file : scan) {
         const auto known = sdb.storedFile(file);
-        const int64_t statNs = nowNs();
-        const auto st = statFile(file);
+        const int64_t statNs = svfront::nowNs();
+        const auto st = svfront::statFile(file);
         ++p.checkedFiles;
         if (!known) continue;
         if (!st) {
@@ -98,14 +98,14 @@ ProjectRefresher::Plan ProjectRefresher::plan(const std::string& projectKey,
             continue;
         }
         const bool statSame = known->size == st->size && known->mtimeNs == st->mtimeNs;
-        if (!rehash && statSame && known->mtimeNs + kRacyWindowNs < known->statNs) continue;
+        if (!rehash && statSame && known->mtimeNs + svfront::kRacyWindowNs < known->statNs) continue;
         ++p.rehashedFiles;
-        const auto text = readFile(file);
+        const auto text = svfront::readFile(file);
         if (!text) {
             gone.insert(file);
             continue;
         }
-        if (contentHash(*text) == known->hash)
+        if (svfront::contentHash(*text) == known->hash)
             sdb.setFileIdentity(sdb.fileIdFor(file),
                                 {known->hash, st->size, st->mtimeNs, statNs, known->inputsFp});
         else if (statSame)
@@ -123,7 +123,7 @@ ProjectRefresher::Plan ProjectRefresher::plan(const std::string& projectKey,
     // The config's files, in order: new ones, and those whose inputs changed.
     std::unordered_set<std::string> listed;
     for (const auto& file : config.files) {
-        if (!listed.insert(file).second || gone.count(file) || !statFile(file)) continue;
+        if (!listed.insert(file).second || gone.count(file) || !svfront::statFile(file)) continue;
         if (p.configChanged || !storedOrigin.count(file) || !controller.isUpToDate(file, &config))
             schedule(file, "config");
     }
@@ -187,7 +187,7 @@ ProjectRefresher::Progress ProjectRefresher::begin(const Plan& plan, SymbolDatab
     for (const auto& file : plan.remove) {
         for (const auto& site : sdb.includeSitesOfUnit(file)) pr.sited.push_back(site.file);
         const int64_t fid = sdb.fileIdFor(file);
-        if (fid >= 0 && sdb.isUnitOfOtherProject(key, fid) && statFile(file)) {
+        if (fid >= 0 && sdb.isUnitOfOtherProject(key, fid) && svfront::statFile(file)) {
             sdb.removeProjectUnit(key, fid);
             continue;
         }
@@ -322,7 +322,7 @@ ProjectRefresher::Result ProjectRefresher::apply(const Plan& planIn, const Proje
     auto fill = [&] {
         while (window.size() < width && next < plan.compile.size()) {
             const std::string& unit = plan.compile[next++];
-            auto text = readFile(unit);
+            auto text = svfront::readFile(unit);
             if (!text) continue;
             InFlight f{unit, std::move(*text), std::nullopt};
             auto job = controller.prepare(f.unit, f.text, &config, contains(plan.force, f.unit));

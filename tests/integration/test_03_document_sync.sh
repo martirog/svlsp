@@ -9,8 +9,8 @@
 # Note: lsp-workspaces is buffer-local, so all workspace status checks
 # must occur inside (with-current-buffer buf ...).
 
-SV_FIXTURE="${SVLSP_ROOT}/examples/module_basic.sv"
-SV_FIXTURE2="${SVLSP_ROOT}/examples/module_params.sv"
+SV_FIXTURE="${SV_EXAMPLES_DIR}/module_basic.sv"
+SV_FIXTURE2="${SV_EXAMPLES_DIR}/module_params.sv"
 
 section "document synchronisation (didOpen / didChange / didClose)"
 

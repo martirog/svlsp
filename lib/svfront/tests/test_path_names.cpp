@@ -1,9 +1,11 @@
 // plan.md §6.40 D6: one canonical name per file inside svlsp, and the
 // client's own name for it in every URI sent back.
 #include <catch2/catch_test_macros.hpp>
-#include "compiler/path_names.h"
+#include <svfront/path_names.h>
 #include <filesystem>
 #include <fstream>
+
+using namespace svfront;
 
 namespace fs = std::filesystem;
 

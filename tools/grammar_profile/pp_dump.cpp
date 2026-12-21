@@ -7,8 +7,8 @@
 // Used by tools/grammar_profile.sh to make the fixed input of the grammar
 // profile (plan.md §6.33 C2); the parser itself is built separately, from
 // whatever grammar copy is being profiled.
-#include "compiler/compiler_directive_stripper.h"
-#include "compiler/sv_preprocessor.h"
+#include <svfront/compiler_directive_stripper.h>
+#include <svfront/sv_preprocessor.h>
 
 #include <fstream>
 #include <iostream>
@@ -47,8 +47,8 @@ int main(int argc, char** argv) {
     std::stringstream ss;
     ss << in.rdbuf();
 
-    auto stripped = CompilerDirectiveStripper::strip(ss.str(), file);
-    SvPreprocessor pp(includes);
+    auto stripped = svfront::CompilerDirectiveStripper::strip(ss.str(), file);
+    svfront::SvPreprocessor pp(includes);
     for (const auto& [name, value] : defines) pp.define(name, value);
     auto result = pp.process(stripped.source, file);
     for (const auto& e : result.errors) std::cerr << "pp_dump: " << e.message << "\n";

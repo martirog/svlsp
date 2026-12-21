@@ -544,7 +544,7 @@ int main(int argc, char** argv)
         server.setRequiredRoot(requiredRoot);
         if (parseWorker)
             server.setWalker([w = parseWorker.get()](const std::string& source,
-                                                      const std::vector<SourceLine>& sourceMap,
+                                                      const std::vector<svfront::SourceLine>& sourceMap,
                                                       bool collectDocs, const std::string& scope) {
                 return w->walk(source, sourceMap, collectDocs, scope);
             });

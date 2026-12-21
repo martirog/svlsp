@@ -129,13 +129,13 @@ bool lintFilterApplies(const LintRuleSet* rules, const std::string* text)
            (text && text->find("svlsp-") != std::string::npos);
 }
 
-std::vector<ParseError> filterDiagnostics(const LintRuleSet* rules, const std::string& path,
+std::vector<svfront::ParseError> filterDiagnostics(const LintRuleSet* rules, const std::string& path,
                                           const std::string* text, std::vector<FilterRow> rows)
 {
     const Suppressions sup = text && text->find("svlsp-") != std::string::npos
                                  ? suppressionsOf(*text)
                                  : Suppressions{};
-    std::vector<ParseError> out;
+    std::vector<svfront::ParseError> out;
     out.reserve(rows.size());
     for (auto& r : rows) {
         const std::string source = publicSourceName(r.source);

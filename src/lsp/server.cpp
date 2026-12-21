@@ -6,9 +6,9 @@
 #include "lsp/load_order.h"
 #include "db/project_compiler.h"
 #include "db/library_check.h"
-#include "compiler/file_utils.h"
-#include "compiler/path_names.h"
-#include "compiler/sv_preprocessor.h"
+#include <svfront/file_utils.h>
+#include <svfront/path_names.h>
+#include <svfront/sv_preprocessor.h>
 #include "lint/lint_filter.h"
 #include "lint/lint_runner.h"
 #include <unordered_map>
@@ -35,7 +35,7 @@ void toInternal(lsp::DocumentUri& uri)
     if (uri.scheme() != "file") return;
     const std::string path{uri.path()};
     if (path.empty()) return;
-    uri = pathToUri(pathnames::fromClient(path));
+    uri = pathToUri(svfront::pathnames::fromClient(path));
 }
 
 } // namespace
@@ -111,7 +111,7 @@ int LanguageServer::run()
     return 0;
 }
 
-lsp::Array<lsp::Diagnostic> LanguageServer::toDiagnostics(const std::vector<ParseError>& errs)
+lsp::Array<lsp::Diagnostic> LanguageServer::toDiagnostics(const std::vector<svfront::ParseError>& errs)
 {
     lsp::Array<lsp::Diagnostic> diags;
     for (const auto& err : errs)
@@ -137,7 +137,7 @@ lsp::Array<lsp::Diagnostic> LanguageServer::storedDiagnostics(const std::string&
     if (lintFilterApplies(set.get(), text ? &*text : nullptr))
         return toDiagnostics(filterDiagnostics(set.get(), path, text ? &*text : nullptr,
                                                std::move(rows)));
-    std::vector<ParseError> errs;
+    std::vector<svfront::ParseError> errs;
     for (auto& r : rows) {
         r.diag.code = diagnosticId(r.source, r.subject);
         errs.push_back(std::move(r.diag));
@@ -180,7 +180,7 @@ std::optional<LanguageServer::CompileOutcome> LanguageServer::compileCurrent(
             out.version = doc->version;
             text        = std::move(doc->text);
         } else if (!openOnly) {
-            text = readFile(path);
+            text = svfront::readFile(path);
         }
         if (!text) return std::nullopt;
         if (loadOf()) declarationsBefore = m_symbolDb.declarationsOfUnit(path);
@@ -653,7 +653,7 @@ void LanguageServer::loadProject(const std::string& configPath, bool rehash)
         }
     }
 
-    const std::string key = pathnames::canonical(configPath);
+    const std::string key = svfront::pathnames::canonical(configPath);
     std::vector<std::string> units, force, includeDirs, preincludes;
     std::vector<std::pair<std::string, std::string>> openTexts; // path, text
     std::set<std::string> knownIncluders; // units the DB says include an open document
@@ -723,7 +723,7 @@ void LanguageServer::loadProject(const std::string& configPath, bool rehash)
     auto scanOf = [&](const std::string& file) -> const SourceScan& {
         auto it = scans.find(file);
         if (it == scans.end()) {
-            const auto text = readFile(file);
+            const auto text = svfront::readFile(file);
             it = scans.emplace(file, text ? scanSource(*text) : SourceScan{}).first;
         }
         return it->second;
@@ -736,7 +736,7 @@ void LanguageServer::loadProject(const std::string& configPath, bool rehash)
             const std::string file = std::move(todo.back());
             todo.pop_back();
             for (const auto& name : scanOf(file).includes) {
-                const std::string resolved = resolveInclude(name, file, includeDirs);
+                const std::string resolved = svfront::resolveInclude(name, file, includeDirs);
                 if (resolved.empty() || !seen.insert(resolved).second) continue;
                 if (openPaths.count(resolved)) return true;
                 todo.push_back(resolved);
@@ -859,7 +859,7 @@ void LanguageServer::reloadLintRules(
     if (fresh) m_lintRules[configPath] = fresh;
     else m_lintRules.erase(configPath);
 
-    const std::string key = pathnames::canonical(configPath);
+    const std::string key = svfront::pathnames::canonical(configPath);
     std::vector<std::string> units;
     for (auto& [unit, origin] : m_symbolDb.projectUnits(key)) units.push_back(unit);
     if (changed) {
@@ -884,9 +884,9 @@ void LanguageServer::reloadLintRules(
         m_lintProblemsPublished.erase(old);
     }
     if (fresh && !fresh->problems.empty()) {
-        std::vector<ParseError> errs;
+        std::vector<svfront::ParseError> errs;
         for (const auto& [line, msg] : fresh->problems) {
-            ParseError e{line, 0, "lint rules: " + msg};
+            svfront::ParseError e{line, 0, "lint rules: " + msg};
             e.severity = 1;
             errs.push_back(std::move(e));
         }
@@ -919,7 +919,7 @@ void LanguageServer::lintUnit(const CompileQueue::Job& job)
                 versions[p] = doc->version;
                 return std::optional<std::string>{std::move(doc->text)};
             }
-            return readFile(p);
+            return svfront::readFile(p);
         };
         work = prepareLint(m_symbolDb, *rules, job.key, read, job.force);
     }
@@ -1039,7 +1039,7 @@ std::string LanguageServer::requestWhere(const lsp::DocumentUri& uri,
 std::optional<std::string> LanguageServer::currentTextFor(const std::string& path)
 {
     if (auto doc = m_store.find(pathToUri(path))) return std::move(doc->text);
-    return readFile(path);
+    return svfront::readFile(path);
 }
 
 void LanguageServer::registerHandlers()

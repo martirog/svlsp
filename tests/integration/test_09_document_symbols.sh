@@ -7,7 +7,7 @@
 # request should return a non-null array of DocumentSymbol objects.
 # An unknown file URI returns null.
 
-SV_FIXTURE="${SVLSP_ROOT}/examples/module_basic.sv"
+SV_FIXTURE="${SV_EXAMPLES_DIR}/module_basic.sv"
 
 section "document symbols (textDocument/documentSymbol)"
 

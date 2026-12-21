@@ -7,7 +7,7 @@
 # An empty query ("") also returns all symbols (non-null).
 # A query that matches nothing ("zzz_no_match") returns null.
 
-SV_FIXTURE="${SVLSP_ROOT}/examples/module_basic.sv"
+SV_FIXTURE="${SV_EXAMPLES_DIR}/module_basic.sv"
 MACRO_FIXTURE="${SVLSP_ROOT}/tests/integration/fixtures/workspace_macros.sv"
 
 section "workspace symbols (workspace/symbol)"

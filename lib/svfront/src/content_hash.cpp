@@ -1,6 +1,8 @@
-#include "compiler/content_hash.h"
+#include <svfront/content_hash.h>
 #include <array>
 #include <cstdint>
+
+namespace svfront {
 
 // SHA-256 (FIPS 180-4), written out here rather than vendored: ~80 lines,
 // no dependency, and fast enough for source files (a few hundred MB/s;
@@ -74,3 +76,5 @@ std::string contentHash(std::string_view data) {
             out[8 * j + k] = hex[(h[j] >> (28 - 4 * k)) & 0xf];
     return out;
 }
+
+} // namespace svfront

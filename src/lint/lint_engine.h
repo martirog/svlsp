@@ -29,7 +29,7 @@ struct LintInput {
 };
 
 struct LintFinding {
-    ParseError  diag;   // line 1-based, severity, endColumn
+    svfront::ParseError  diag;   // line 1-based, severity, endColumn
     std::string ruleId;
 };
 

@@ -1,7 +1,7 @@
 #include "db/library_check.h"
 #include "db/database.h"
-#include "compiler/content_hash.h"
-#include "compiler/file_utils.h"
+#include <svfront/content_hash.h>
+#include <svfront/file_utils.h>
 #include "db/schema.h"
 #include "db/symbol_database.h"
 #include <exception>
@@ -37,7 +37,7 @@ LibraryStatus checkLibraryDb(const std::string& dbPath)
             const std::string hash = rows.columnText(1);
             const int64_t size = rows.columnInt(2), mtime = rows.columnInt(3),
                           statNs = rows.columnInt(4);
-            const auto now = statFile(path);
+            const auto now = svfront::statFile(path);
             auto note = [&](int& counter) {
                 ++counter;
                 if (st.examples.size() < 3) st.examples.push_back(path);
@@ -50,12 +50,12 @@ LibraryStatus checkLibraryDb(const std::string& dbPath)
                 ++st.unknown;
                 continue;
             }
-            if (now->size == size && now->mtimeNs == mtime && mtime + kRacyWindowNs < statNs)
+            if (now->size == size && now->mtimeNs == mtime && mtime + svfront::kRacyWindowNs < statNs)
                 continue;
             ++st.read;
-            const auto text = readFile(path);
+            const auto text = svfront::readFile(path);
             if (!text) note(st.missing);
-            else if (contentHash(*text) != hash) note(st.changed);
+            else if (svfront::contentHash(*text) != hash) note(st.changed);
         }
     } catch (const std::exception&) {
         st = LibraryStatus{};

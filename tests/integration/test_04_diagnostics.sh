@@ -11,7 +11,7 @@
 # with (lsp--get-buffer-diagnostics) from within the buffer context.
 # We sit-for 2s to allow the publishDiagnostics notification to arrive.
 
-SV_FIXTURE="${SVLSP_ROOT}/examples/module_basic.sv"
+SV_FIXTURE="${SV_EXAMPLES_DIR}/module_basic.sv"
 
 section "diagnostics (publishDiagnostics)"
 

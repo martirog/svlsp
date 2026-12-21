@@ -998,8 +998,8 @@ TEST_CASE("importsForFile returns a file's imports and {} for an unknown path",
 TEST_CASE("replaceMacros / findMacros round trip", "[db][symbol-db][phase6.29]") {
     Fixture f;
     auto fid = f.sdb.upsertFile("/m.svh", "h");
-    MacroRecord fn{"M", "A+B", 3, 8, "", true, {"A", "B"}, {std::nullopt, std::string("1")}};
-    MacroRecord obj{"W", "8", 1, 8, "", false, {}, {}};
+    svfront::MacroRecord fn{"M", "A+B", 3, 8, "", true, {"A", "B"}, {std::nullopt, std::string("1")}};
+    svfront::MacroRecord obj{"W", "8", 1, 8, "", false, {}, {}};
     f.sdb.replaceMacros(fid, {fn, obj});
 
     auto rows = f.sdb.findMacros("M");
@@ -1031,11 +1031,11 @@ TEST_CASE("replaceMacros replaces a file's previous macros only", "[db][symbol-d
     Fixture f;
     auto a = f.sdb.upsertFile("/a.svh", "h");
     auto b = f.sdb.upsertFile("/b.svh", "h");
-    f.sdb.replaceMacros(a, {MacroRecord{"M", "1", 1, 8}});
-    f.sdb.replaceMacros(b, {MacroRecord{"M", "2", 5, 8}});
+    f.sdb.replaceMacros(a, {svfront::MacroRecord{"M", "1", 1, 8}});
+    f.sdb.replaceMacros(b, {svfront::MacroRecord{"M", "2", 5, 8}});
     CHECK(f.sdb.findMacros("M").size() == 2);
 
-    f.sdb.replaceMacros(a, {MacroRecord{"N", "1", 1, 8}});
+    f.sdb.replaceMacros(a, {svfront::MacroRecord{"N", "1", 1, 8}});
     auto m = f.sdb.findMacros("M");
     REQUIRE(m.size() == 1);
     CHECK(m[0].filePath == "/b.svh");
@@ -1046,7 +1046,7 @@ TEST_CASE("a default value containing '=' and commas survives the round trip",
           "[db][symbol-db][phase6.29]") {
     Fixture f;
     auto fid = f.sdb.upsertFile("/m.svh", "h");
-    f.sdb.replaceMacros(fid, {MacroRecord{"M", "", 1, 8, "", true, {"C"},
+    f.sdb.replaceMacros(fid, {svfront::MacroRecord{"M", "", 1, 8, "", true, {"C"},
                                           {std::string("f(a == b, c)")}}});
     auto rows = f.sdb.findMacros("M");
     REQUIRE(rows.size() == 1);
@@ -1072,9 +1072,9 @@ TEST_CASE("findMacrosByNamePrefix returns macros whose name starts with the pref
           "[db][symbol-db][workspace_symbols]") {
     Fixture f;
     f.sdb.replaceMacros(f.sdb.upsertFile("/m.svh", "h"), {
-        MacroRecord{"ws_log", "", 1, 8, "", true, {"MSG"}, {std::nullopt}},
-        MacroRecord{"ws_WIDTH", "8", 2, 8},
-        MacroRecord{"wsXother", "1", 3, 8},
+        svfront::MacroRecord{"ws_log", "", 1, 8, "", true, {"MSG"}, {std::nullopt}},
+        svfront::MacroRecord{"ws_WIDTH", "8", 2, 8},
+        svfront::MacroRecord{"wsXother", "1", 3, 8},
     });
     auto rows = f.sdb.findMacrosByNamePrefix("ws_");
     REQUIRE(rows.size() == 2);

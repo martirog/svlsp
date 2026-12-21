@@ -1,8 +1,10 @@
-#include "compiler/file_utils.h"
+#include <svfront/file_utils.h>
 #include <chrono>
 #include <fstream>
 #include <sstream>
 #include <sys/stat.h>
+
+namespace svfront {
 
 std::optional<std::string> readFile(const std::string& path) {
     std::ifstream f(path);
@@ -24,3 +26,5 @@ int64_t nowNs() {
                std::chrono::system_clock::now().time_since_epoch())
         .count();
 }
+
+} // namespace svfront

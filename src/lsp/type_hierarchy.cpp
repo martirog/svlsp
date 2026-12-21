@@ -1,5 +1,5 @@
 #include "type_hierarchy.h"
-#include "compiler/path_names.h"
+#include <svfront/path_names.h>
 #include "lsp/symbol_resolution.h"
 #include "lsp/symbol_utils.h"
 #include <algorithm>
@@ -50,7 +50,7 @@ std::optional<SymbolRow> classOfItem(SymbolDatabase& db, const lsp::TypeHierarch
         if (p && l && c && p->isString() && l->isInteger() && c->isInteger())
             return classAt(db, item.name, p->string(), l->integer(), c->integer());
     }
-    return classAt(db, item.name, pathnames::fromClient(std::string{item.uri.path()}),
+    return classAt(db, item.name, svfront::pathnames::fromClient(std::string{item.uri.path()}),
                    static_cast<int>(item.selectionRange.start.line) + 1,
                    static_cast<int>(item.selectionRange.start.character));
 }

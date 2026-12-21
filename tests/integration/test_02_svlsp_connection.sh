@@ -4,7 +4,7 @@
 #
 # Prerequisite: SVLSP_BIN must point to a built svlsp binary.
 
-SV_FIXTURE="${SVLSP_ROOT}/examples/module_basic.sv"
+SV_FIXTURE="${SV_EXAMPLES_DIR}/module_basic.sv"
 
 section "svlsp connection (initialize handshake)"
 

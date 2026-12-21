@@ -103,8 +103,8 @@ TEST_CASE("WorkspaceSymbolsProvider: macros are listed by prefix as constants in
     Fixture f;
     int64_t fid = f.sdb.upsertFile("/defs.svh", "h");
     f.sdb.replaceSymbols(fid, {{ParseRecordKind::Module, "wsm_top", 5, 7, "", "", 6, ""}});
-    f.sdb.replaceMacros(fid, {MacroRecord{"wsm_LOG", "", 2, 8, "", true, {"M"}, {std::nullopt}},
-                              MacroRecord{"other_M", "1", 3, 8}});
+    f.sdb.replaceMacros(fid, {svfront::MacroRecord{"wsm_LOG", "", 2, 8, "", true, {"M"}, {std::nullopt}},
+                              svfront::MacroRecord{"other_M", "1", 3, 8}});
 
     auto result = WorkspaceSymbolsProvider::getWorkspaceSymbols(makeParams("wsm_"), f.sdb);
     REQUIRE_FALSE(result.isNull());

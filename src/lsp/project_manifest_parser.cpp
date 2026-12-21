@@ -1,5 +1,5 @@
 #include "lsp/project_manifest_parser.h"
-#include "compiler/path_names.h"
+#include <svfront/path_names.h>
 #include <lsp/json/json.h>
 #include <filesystem>
 #include <fstream>
@@ -14,7 +14,7 @@ std::string resolvePath(const std::string& baseDir, const std::string& raw) {
     fs::path p(raw);
     // Canonical (plan.md §6.40 D6): one name per file, whichever
     // symlinks reach it.
-    return pathnames::canonical(p.is_absolute() ? p.string() : (fs::path(baseDir) / p).string());
+    return svfront::pathnames::canonical(p.is_absolute() ? p.string() : (fs::path(baseDir) / p).string());
 }
 
 // Reads a "field": [ "a", "b" ] array of strings. Throws if `field` is

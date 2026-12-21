@@ -1,8 +1,8 @@
 #include "db/compilation_controller.h"
-#include "compiler/compiler_directive_stripper.h"
-#include "compiler/content_hash.h"
-#include "compiler/file_utils.h"
-#include "compiler/sv_preprocessor.h"
+#include <svfront/compiler_directive_stripper.h>
+#include <svfront/content_hash.h>
+#include <svfront/file_utils.h>
+#include <svfront/sv_preprocessor.h>
 #include "compiler/sv_tree_walker.h"
 #include <algorithm>
 #include <chrono>
@@ -26,34 +26,34 @@ namespace {
 // file showed only what followed from them ("undefined macro"). Include
 // errors are named first (the likely cause of the rest), then the others,
 // each in the order found; two are named, the rest counted.
-std::vector<ParseError> includeNotes(const std::vector<PreprocessorError>& errors,
-                                     const std::vector<IncludeSite>& sites)
+std::vector<svfront::ParseError> includeNotes(const std::vector<svfront::PreprocessorError>& errors,
+                                     const std::vector<svfront::IncludeSite>& sites)
 {
     // The site in the compiled file that `file` is read through.
-    auto outerSite = [&](const std::string& file) -> const IncludeSite* {
+    auto outerSite = [&](const std::string& file) -> const svfront::IncludeSite* {
         std::string cur = file;
         for (int depth = 0; depth < 64; ++depth) {
             const auto it = std::find_if(sites.begin(), sites.end(),
-                                         [&](const IncludeSite& s) { return s.file == cur; });
+                                         [&](const svfront::IncludeSite& s) { return s.file == cur; });
             if (it == sites.end()) return nullptr;
             if (it->includer.empty()) return it->line > 0 ? &*it : nullptr; // 0: a pre-include
             cur = it->includer;
         }
         return nullptr;
     };
-    std::vector<const IncludeSite*> order;
-    std::unordered_map<const IncludeSite*, std::vector<const PreprocessorError*>> bySite;
+    std::vector<const svfront::IncludeSite*> order;
+    std::unordered_map<const svfront::IncludeSite*, std::vector<const svfront::PreprocessorError*>> bySite;
     for (const bool includeKind : {true, false})
         for (const auto& e : errors) {
             if (e.file.empty() || e.isInclude() != includeKind) continue;
-            const IncludeSite* site = outerSite(e.file);
+            const svfront::IncludeSite* site = outerSite(e.file);
             if (!site) continue;
             auto& v = bySite[site];
             if (v.empty()) order.push_back(site);
             v.push_back(&e);
         }
-    std::vector<ParseError> notes;
-    for (const IncludeSite* site : order) {
+    std::vector<svfront::ParseError> notes;
+    for (const svfront::IncludeSite* site : order) {
         const auto& errs = bySite[site];
         std::string msg = errs.size() == 1
             ? "this `include reads a file with an error: "
@@ -92,11 +92,11 @@ bool paramSupplied(size_t portIndex, const std::vector<CallArgSlot>& args,
 // is skipped, not flagged: that is either a typo/unresolved-reference
 // concern (plan.md §6.21) or a qualifier the resolver fails closed on
 // (§6.26), not this check's job either way.
-std::vector<ParseError> checkMissingArguments(
+std::vector<svfront::ParseError> checkMissingArguments(
     SymbolDatabase& sdb, const std::vector<CallRecord>& calls,
     const std::vector<std::optional<SymbolRow>>& callees)
 {
-    std::vector<ParseError> diags;
+    std::vector<svfront::ParseError> diags;
     for (size_t c = 0; c < calls.size() && c < callees.size(); ++c) {
         const auto& call     = calls[c];
         const auto& resolved = callees[c];
@@ -125,7 +125,7 @@ std::vector<ParseError> checkMissingArguments(
 // one scope (in one compile or several), naming the scope svlsp uses
 // (SymbolDatabase::includeContextOf, the first site) and the others. {} for
 // a file whose sites all agree, and for one that declares nothing.
-std::vector<ParseError> contextDiagnostics(const SymbolDatabase& sdb, const std::string& path)
+std::vector<svfront::ParseError> contextDiagnostics(const SymbolDatabase& sdb, const std::string& path)
 {
     const auto sites = sdb.includeSitesOf(path);
     std::vector<const IncludeSiteRow*> distinct;
@@ -158,14 +158,14 @@ std::vector<ParseError> contextDiagnostics(const SymbolDatabase& sdb, const std:
 std::optional<std::string> currentHash(const SymbolDatabase& sdb, const std::string& path)
 {
     const auto stored = sdb.storedFile(path);
-    const auto st = statFile(path);
+    const auto st = svfront::statFile(path);
     if (!st) return std::nullopt;
     if (stored && stored->size >= 0 && stored->size == st->size &&
-        stored->mtimeNs == st->mtimeNs && stored->mtimeNs + kRacyWindowNs < stored->statNs)
+        stored->mtimeNs == st->mtimeNs && stored->mtimeNs + svfront::kRacyWindowNs < stored->statNs)
         return stored->hash;
-    auto text = readFile(path);
+    auto text = svfront::readFile(path);
     if (!text) return std::nullopt;
-    return contentHash(*text);
+    return svfront::contentHash(*text);
 }
 
 // Appends a length-prefixed field, so no two field lists hash alike.
@@ -245,7 +245,7 @@ std::string unitFingerprint(const std::string& inputsKey, const std::string& pri
         addField(key, path);
         addField(key, hash);
     }
-    return contentHash(key);
+    return svfront::contentHash(key);
 }
 
 // Whether the stored fingerprint of `path` still describes its inputs, with
@@ -260,7 +260,7 @@ bool inputsUnchanged(const SymbolDatabase& sdb, const std::string& path,
     const auto stored = sdb.storedFile(path);
     if (!stored || stored->inputsFp.empty()) return false;
     for (const auto& d : sdb.includeDirectivesOf(path))
-        if (resolveInclude(d.name, d.fromFile, includeDirs) != d.resolved) return false;
+        if (svfront::resolveInclude(d.name, d.fromFile, includeDirs) != d.resolved) return false;
     std::vector<std::pair<std::string, std::string>> files;
     for (const auto& inc : sdb.includedFilesOf(path)) {
         auto hash = currentHash(sdb, inc);
@@ -274,12 +274,12 @@ bool inputsUnchanged(const SymbolDatabase& sdb, const std::string& path,
 // reason other than a name not found (an IncludeDirective records that):
 // a cycle, the depth limit, an unreadable file, a malformed directive. Its
 // result depends on something not recorded, so it is never reused.
-bool includeFailed(const PreprocessorResult& preprocessed)
+bool includeFailed(const svfront::PreprocessorResult& preprocessed)
 {
     return std::any_of(preprocessed.errors.begin(), preprocessed.errors.end(),
-                       [](const PreprocessorError& e) {
+                       [](const svfront::PreprocessorError& e) {
                            return e.isInclude() &&
-                                  e.kind != PreprocessorError::Kind::IncludeNotFound;
+                                  e.kind != svfront::PreprocessorError::Kind::IncludeNotFound;
                        });
 }
 
@@ -363,11 +363,11 @@ std::vector<ImportRecord> parseImports(const std::string& data)
 // something, else the Warning, over the package name when the package
 // itself is unknown, else over the item. `std` (built in) and `export
 // *::*` are never flagged.
-std::optional<ParseError> importProblem(const SymbolDatabase& sdb, const ImportRecord& imp)
+std::optional<svfront::ParseError> importProblem(const SymbolDatabase& sdb, const ImportRecord& imp)
 {
     if (imp.pkgName == "*" || imp.pkgName == "std") return std::nullopt;
     auto at = [&](int col, const std::string& name, std::string message) {
-        ParseError e{imp.line, col, std::move(message), imp.file, 2,
+        svfront::ParseError e{imp.line, col, std::move(message), imp.file, 2,
                      col + static_cast<int>(name.size())};
         return e;
     };
@@ -529,7 +529,7 @@ bool namesOneOf(const std::unordered_set<std::string>& names, const std::string&
 // by U+001D, fields by U+001F, a list's items by U+001E; a missing default
 // is U+001C. Bodies are one line (continuations are spliced).
 
-std::string serializeEffect(const MacroEffect& e)
+std::string serializeEffect(const svfront::MacroEffect& e)
 {
     std::string out = e.clearAll ? "C1" : "C0";
     for (const auto& d : e.defines) {
@@ -549,9 +549,9 @@ std::string serializeEffect(const MacroEffect& e)
     return out;
 }
 
-MacroEffect parseEffect(const std::string& data)
+svfront::MacroEffect parseEffect(const std::string& data)
 {
-    MacroEffect e;
+    svfront::MacroEffect e;
     if (data.empty()) return e;
     for (const auto& rec : splitOn(data, '\x1d')) {
         if (rec == "C1") { e.clearAll = true; continue; }
@@ -560,7 +560,7 @@ MacroEffect parseEffect(const std::string& data)
         if (f[0] == "U" && f.size() >= 2) {
             e.undefs.push_back(f[1]);
         } else if (f[0] == "D" && f.size() >= 9) {
-            MacroRecord m{f[1], f[5], toInt(f[7])};
+            svfront::MacroRecord m{f[1], f[5], toInt(f[7])};
             m.column = toInt(f[8]);
             m.file = f[6];
             m.isFunctionLike = f[2] == "1";
@@ -578,7 +578,7 @@ MacroEffect parseEffect(const std::string& data)
     return e;
 }
 
-void applyEffect(std::map<std::string, MacroRecord>& macros, const MacroEffect& e)
+void applyEffect(std::map<std::string, svfront::MacroRecord>& macros, const svfront::MacroEffect& e)
 {
     if (e.clearAll) macros.clear();
     for (const auto& u : e.undefs) macros.erase(u);
@@ -586,10 +586,10 @@ void applyEffect(std::map<std::string, MacroRecord>& macros, const MacroEffect& 
 }
 
 // What `name` means among `macros`, as a macro read records it.
-std::string macroAnswer(const std::map<std::string, MacroRecord>& macros, const std::string& name)
+std::string macroAnswer(const std::map<std::string, svfront::MacroRecord>& macros, const std::string& name)
 {
     const auto it = macros.find(name);
-    return it == macros.end() ? std::string{} : macroFingerprint(it->second);
+    return it == macros.end() ? std::string{} : svfront::macroFingerprint(it->second);
 }
 
 // The part of an inputs key a unit's macro reads make: each name and what
@@ -604,7 +604,7 @@ std::string readsKey(const std::map<std::string, std::string>& reads)
     return key;
 }
 
-std::string readsKey(const std::map<std::string, MacroRead>& reads)
+std::string readsKey(const std::map<std::string, svfront::MacroRead>& reads)
 {
     std::map<std::string, std::string> seen;
     for (const auto& [name, r] : reads) seen.emplace(name, r.seen);
@@ -613,13 +613,13 @@ std::string readsKey(const std::map<std::string, MacroRead>& reads)
 
 // The names whose meaning differs between two effects (all: an
 // `undefineall came or went).
-std::vector<std::string> changedMacroNames(const MacroEffect& a, const MacroEffect& b, bool& all)
+std::vector<std::string> changedMacroNames(const svfront::MacroEffect& a, const svfront::MacroEffect& b, bool& all)
 {
     all = a.clearAll != b.clearAll;
     std::map<std::string, std::string> ma, mb;  // name -> fingerprint, "-" = undefined
-    for (const auto& d : a.defines) ma[d.name] = macroFingerprint(d);
+    for (const auto& d : a.defines) ma[d.name] = svfront::macroFingerprint(d);
     for (const auto& u : a.undefs) ma[u] = "-";
-    for (const auto& d : b.defines) mb[d.name] = macroFingerprint(d);
+    for (const auto& d : b.defines) mb[d.name] = svfront::macroFingerprint(d);
     for (const auto& u : b.undefs) mb[u] = "-";
     std::vector<std::string> names;
     for (const auto& [n, v] : ma) {
@@ -651,7 +651,7 @@ CompilationController::CompilationController(SymbolDatabase& sdb, std::ostream* 
 {}
 
 WalkResult CompilationController::walk(const std::string& source,
-                                       const std::vector<SourceLine>& sourceMap,
+                                       const std::vector<svfront::SourceLine>& sourceMap,
                                        bool collectDocs, const std::string& initialScope) const
 {
     return m_walker ? m_walker(source, sourceMap, collectDocs, initialScope)
@@ -671,22 +671,22 @@ std::vector<TypeRefRecord> CompilationController::storedTypeRefs(const std::stri
 
 std::string CompilationController::hashContent(const std::string& text)
 {
-    return contentHash(text);
+    return svfront::contentHash(text);
 }
 
 std::string CompilationController::configFingerprint(const ProjectConfig* config) const
 {
-    return contentHash(configKey(config, m_collectDocs, bool(m_calleeResolver), bool(m_typeChecker),
+    return svfront::contentHash(configKey(config, m_collectDocs, bool(m_calleeResolver), bool(m_typeChecker),
                      m_sdb.protectedNotes()));
 }
 
-std::optional<std::map<std::string, MacroRecord>> CompilationController::inheritedMacros(
+std::optional<std::map<std::string, svfront::MacroRecord>> CompilationController::inheritedMacros(
     const std::string& path, const ProjectConfig* config) const
 {
     const auto pos = listPosition(config, path);
     if (!pos) return std::nullopt;
-    std::map<std::string, MacroRecord> macros;
-    for (const auto& [name, value] : config->defines) macros[name] = MacroRecord{name, value, 0};
+    std::map<std::string, svfront::MacroRecord> macros;
+    for (const auto& [name, value] : config->defines) macros[name] = svfront::MacroRecord{name, value, 0};
     for (size_t i = 0; i < *pos; ++i) {
         const int64_t fid = m_sdb.fileIdFor(config->files[i]);
         if (fid < 0) continue;
@@ -753,7 +753,7 @@ std::string CompilationController::inputsKeyFor(const std::string& path,
 std::vector<std::string> CompilationController::macroEffectNames(const std::string& stored,
                                                                  bool& all)
 {
-    return changedMacroNames(MacroEffect{}, parseEffect(stored), all);
+    return changedMacroNames(svfront::MacroEffect{}, parseEffect(stored), all);
 }
 
 std::vector<std::string> CompilationController::takeMacroDependents()
@@ -773,7 +773,7 @@ bool CompilationController::isUpToDate(const std::string& path, const ProjectCon
                            config ? config->includeDirs : kNoDirs);
 }
 
-std::vector<ParseError> CompilationController::compile(const std::string& path,
+std::vector<svfront::ParseError> CompilationController::compile(const std::string& path,
                                                         const std::string& text,
                                                         const ProjectConfig* config,
                                                         std::vector<std::string>* includedFiles,
@@ -793,7 +793,7 @@ CompilationController::Prepared CompilationController::prepare(const std::string
                                                                bool forceRecompile)
 {
     Prepared job{.path = path, .text = text, .hash = hashContent(text),
-                 .preprocessor = config ? SvPreprocessor(config->includeDirs) : SvPreprocessor()};
+                 .preprocessor = config ? svfront::SvPreprocessor(config->includeDirs) : svfront::SvPreprocessor()};
     job.checkTypes = config != nullptr;
     if (config)
         for (const auto& h : config->preincludes) job.preprocessor.preinclude(h);
@@ -827,7 +827,7 @@ CompilationController::Prepared CompilationController::prepare(const std::string
                                            config ? config->includeDirs : kNoDirs)) {
         if (m_log) { *m_log << "[parsed] " << path << " (cached)\n"; m_log->flush(); }
         auto rows = m_sdb.diagnosticsForFile(path);
-        std::vector<ParseError> errs;
+        std::vector<svfront::ParseError> errs;
         errs.reserve(rows.size());
         for (const auto& r : rows) {
             errs.push_back({r.line, r.col, r.message, {}, r.severity, r.endCol});
@@ -846,7 +846,7 @@ CompilationController::Prepared CompilationController::prepare(const std::string
     // Cache miss: the full pipeline runs in parse().
     if (job.macroOrder) {
         // The config's defines are among the inherited macros (plan.md §6.43).
-        std::vector<MacroRecord> inherited;
+        std::vector<svfront::MacroRecord> inherited;
         inherited.reserve(parts.inherited.size());
         for (auto& [name, m] : parts.inherited) inherited.push_back(std::move(m));
         job.preprocessor.inherit(std::move(inherited));
@@ -855,7 +855,7 @@ CompilationController::Prepared CompilationController::prepare(const std::string
     }
     if (context) {
         for (const auto& m : contextMacros)
-            job.preprocessor.define(MacroRecord{m.name, m.body, m.line, m.col, m.filePath,
+            job.preprocessor.define(svfront::MacroRecord{m.name, m.body, m.line, m.col, m.filePath,
                                                 m.isFunctionLike, m.params, m.defaults});
         if (m_log) {
             *m_log << "[context]  " << path << ": scope '" << context->scope << "' from "
@@ -901,21 +901,21 @@ CompilationController::Parsed CompilationController::parseTo(Prepared&& job,
     // The primary file's stat data, when the text compiled is the file's
     // (not an unsaved buffer): stat first, as the preprocessor does for the
     // files it reads.
-    const int64_t statNs = nowNs();
+    const int64_t statNs = svfront::nowNs();
     SymbolDatabase::StoredFile primary{job.hash, -1, 0, 0, ""};
-    if (const auto st = statFile(job.path);
+    if (const auto st = svfront::statFile(job.path);
         st && st->size == static_cast<int64_t>(job.text.size())) {
-        if (const auto disk = readFile(job.path); disk && *disk == job.text)
+        if (const auto disk = svfront::readFile(job.path); disk && *disk == job.text)
             primary = {job.hash, st->size, st->mtimeNs, statNs, ""};
     }
 
-    auto stripped = CompilerDirectiveStripper::strip(job.text, job.path);
+    auto stripped = svfront::CompilerDirectiveStripper::strip(job.text, job.path);
     auto preprocessed = job.preprocessor.process(stripped.source, job.path, log);
     // The compiled file's own protected envelopes (plan.md §6.41), before
     // its included files'.
     for (const auto& r : stripped.protectedRegions)
         if (!r.closed)
-            preprocessed.errors.push_back({unclosedProtectedMessage(), "", r.line, 0, 0});
+            preprocessed.errors.push_back({svfront::unclosedProtectedMessage(), "", r.line, 0, 0});
     preprocessed.protectedRegions.insert(preprocessed.protectedRegions.begin(),
                                          stripped.protectedRegions.begin(),
                                          stripped.protectedRegions.end());
@@ -932,7 +932,7 @@ CompilationController::Parsed CompilationController::parseTo(Prepared&& job,
     return parsed;
 }
 
-std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
+std::vector<svfront::ParseError> CompilationController::commit(Parsed&& parsed,
                                                       std::vector<std::string>* includedFiles,
                                                       std::vector<std::string>* refreshedFiles,
                                                       bool deferRefresh)
@@ -955,7 +955,7 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
     // original source file. An empty `file` field means the record belongs
     // to the primary compiled file.
     std::unordered_map<std::string, std::vector<ParseRecord>>  recsByFile;
-    std::unordered_map<std::string, std::vector<ParseError>>   errsByFile;
+    std::unordered_map<std::string, std::vector<svfront::ParseError>>   errsByFile;
     std::unordered_map<std::string, std::vector<ImportRecord>> importsByFile;
     std::unordered_map<std::string, std::vector<InstantiationRecord>> instsByFile;
 
@@ -963,7 +963,7 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
     // The walker's own checks, `coverage` (plan.md §6.72 S5) and `return`
     // (§6.73 S3), are stored each under its own source, next to the
     // preprocessor's below.
-    std::unordered_map<std::string, std::vector<ParseError>> coverageErrsByFile,
+    std::unordered_map<std::string, std::vector<svfront::ParseError>> coverageErrsByFile,
         returnErrsByFile;
     for (const auto& err : walked.parseErrors)
         (err.code == "coverage" ? coverageErrsByFile
@@ -973,7 +973,7 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
     for (const auto& inst : walked.instantiations) instsByFile[inst.file].push_back(inst);
     std::unordered_map<std::string, std::vector<BindRecord>> bindsByFile; // plan.md §6.74 S1
     for (const auto& b : walked.binds) bindsByFile[b.file].push_back(b);
-    std::unordered_map<std::string, std::vector<MacroRecord>> macrosByFile;
+    std::unordered_map<std::string, std::vector<svfront::MacroRecord>> macrosByFile;
     for (const auto& mac : preprocessed.macros) macrosByFile[mac.file].push_back(mac);
 
     // What the unit declared before this commit, when another unit's checks
@@ -1054,7 +1054,7 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
     // every file this unit read, so one that no longer fails is cleared,
     // and a file whose rows came or went is reported for republishing even
     // when it has no rows of its own (a wrapper of `include's).
-    std::unordered_map<std::string, std::vector<ParseError>> includeErrsByFile, ppErrsByFile;
+    std::unordered_map<std::string, std::vector<svfront::ParseError>> includeErrsByFile, ppErrsByFile;
     if (parsed.checkTypes)
         for (const auto& e : preprocessed.errors)
             (e.isInclude() ? includeErrsByFile : ppErrsByFile)[e.file].push_back(
@@ -1079,7 +1079,7 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
             const bool has = it != byFile->end();
             if (!had && !has) continue;
             m_sdb.replaceDiagnostics(m_sdb.upsertFile(s.file, ""),
-                                     has ? it->second : std::vector<ParseError>{}, src);
+                                     has ? it->second : std::vector<svfront::ParseError>{}, src);
             changed = true;
         }
         if (changed && std::find(allIncluded.begin(), allIncluded.end(), s.file) == allIncluded.end())
@@ -1090,7 +1090,7 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
     // (unresolved instantiations); re-anchor them to the instantiations just recorded -- after every
     // file of this unit is persisted, so a module it now declares clears
     // them. The primary's are part of the return value, as below.
-    std::vector<ParseError> primaryUnresolvedDiags = m_sdb.refreshLibraryDiagnostics(fid);
+    std::vector<svfront::ParseError> primaryUnresolvedDiags = m_sdb.refreshLibraryDiagnostics(fid);
     for (int64_t incFid : recompiledIncFids) m_sdb.refreshLibraryDiagnostics(incFid);
 
     // Missing-required-argument check (plan.md §6.23) -- run only once every
@@ -1114,7 +1114,7 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
         if (std::find(unitFiles.begin(), unitFiles.end(), f) == unitFiles.end())
             unitFiles.push_back(f);
     std::vector<bool> resolvedCalls;
-    const std::vector<ParseError> primaryCallDiags =
+    const std::vector<svfront::ParseError> primaryCallDiags =
         runCallCheck(path, fid, text, walked.calls, unitFiles, resolvedCalls, nullptr);
     m_sdb.replaceUnitChecks(fid, "calls", serializeCalls(walked.calls, resolvedCalls));
     m_sdb.replaceUnitChecks(fid, "types",
@@ -1215,9 +1215,9 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
     // Declared types (plan.md §6.21 step 3), once the include sites above
     // are persisted: an included file's package-level positions are in the
     // scope it is `include'd in only through them.
-    const std::vector<ParseError> primaryTypeDiags =
+    const std::vector<svfront::ParseError> primaryTypeDiags =
         parsed.checkTypes ? runTypeCheck(path, fid, text, walked.typeRefs, unitFiles)
-                          : std::vector<ParseError>{};
+                          : std::vector<svfront::ParseError>{};
     // Another file's warning can only clear when this unit declares the
     // name it is about -- or, through an `export`, makes a name visible it
     // doesn't declare (plan.md §6.40 D9: re-checking every warning at every
@@ -1238,13 +1238,13 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
     }
     // Imports (plan.md §6.37), the same way: this unit's checked, then the
     // other files' warnings this commit may have cleared.
-    const std::vector<ParseError> primaryImportDiags =
+    const std::vector<svfront::ParseError> primaryImportDiags =
         parsed.checkTypes ? runImportCheck(fid, walked.imports, unitFiles)
-                          : std::vector<ParseError>{};
+                          : std::vector<svfront::ParseError>{};
     if (!deferRefresh) refreshImportDiagnostics(fid, allIncluded, refreshedFiles, declared);
     // The binds' checks (plan.md §6.74 S6), all of them: a commit can add
     // or remove a target, a bound type or a clashing name.
-    std::vector<ParseError> primaryBindDiags;
+    std::vector<svfront::ParseError> primaryBindDiags;
     if (!deferRefresh && bindCheckNeeded())
         primaryBindDiags = refreshBindDiagnostics(fid, refreshedFiles);
     if (declaredBefore) {
@@ -1300,7 +1300,7 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
     // them (plan.md §6.43). The units that read a name whose meaning
     // changed are re-checked by the caller (takeMacroDependents).
     {
-        MacroEffect effect;
+        svfront::MacroEffect effect;
         const bool inOrder = parsed.macroOrder && parsed.macroScope;
         if (inOrder) {
             effect = parsed.macroScope->effect;
@@ -1310,7 +1310,7 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
         const std::string blob = inOrder ? serializeEffect(effect) : std::string{};
         const std::string oldBlob = m_sdb.unitChecks(fid, "macro_effect");
         m_sdb.replaceMacroReads(fid, inOrder ? parsed.macroScope->inheritedReads
-                                             : std::map<std::string, MacroRead>{});
+                                             : std::map<std::string, svfront::MacroRead>{});
         if (blob != oldBlob) {
             m_sdb.replaceUnitChecks(fid, "macro_effect", blob);
             bool all = false;
@@ -1335,8 +1335,8 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
 
     // Each with its check's public name as its code (plan.md §6.55 S0;
     // lint's publicSourceName: 'compile' is "syntax").
-    std::vector<ParseError> result;
-    auto add = [&](const std::vector<ParseError>& diags, const char* code) {
+    std::vector<svfront::ParseError> result;
+    auto add = [&](const std::vector<svfront::ParseError>& diags, const char* code) {
         for (auto e : diags) {
             e.code = code;
             result.push_back(std::move(e));
@@ -1362,7 +1362,7 @@ std::vector<ParseError> CompilationController::commit(Parsed&& parsed,
 // Warnings with the written name as subject. Every file in `unitFiles` has
 // its old rows replaced, even with no references left. Returns the
 // primary's.
-std::vector<ParseError> CompilationController::runTypeCheck(
+std::vector<svfront::ParseError> CompilationController::runTypeCheck(
     const std::string& path, int64_t fid, const std::string& text,
     const std::vector<TypeRefRecord>& refs, const std::vector<std::string>& unitFiles)
 {
@@ -1374,10 +1374,10 @@ std::vector<ParseError> CompilationController::runTypeCheck(
     std::unordered_map<std::string, std::string> texts{{path, text}};
     for (const auto& ref : refs)
         if (!ref.file.empty() && !texts.count(ref.file))
-            if (auto t = readFile(ref.file)) texts.emplace(ref.file, std::move(*t));
+            if (auto t = svfront::readFile(ref.file)) texts.emplace(ref.file, std::move(*t));
     const auto problems = m_typeChecker(m_sdb, path, texts, refs);
 
-    std::unordered_map<std::string, std::vector<ParseError>> warningsByFile;
+    std::unordered_map<std::string, std::vector<svfront::ParseError>> warningsByFile;
     std::unordered_map<std::string, std::vector<std::string>> subjectsByFile;
     std::optional<std::vector<ProtectedRegionRow>> regions;
     for (size_t i = 0; i < refs.size() && i < problems.size(); ++i) {
@@ -1411,12 +1411,12 @@ std::vector<ParseError> CompilationController::runTypeCheck(
 // `fid`: every `import` / `export` of a package, checked once the whole unit
 // is persisted, as 'import' Warnings with "pkg::item" as subject. Every
 // file in `unitFiles` has its old rows replaced. Returns the primary's.
-std::vector<ParseError> CompilationController::runImportCheck(
+std::vector<svfront::ParseError> CompilationController::runImportCheck(
     int64_t fid, const std::vector<ImportRecord>& imports, const std::vector<std::string>& unitFiles)
 {
     if (!m_typeChecker) return {};
     m_sdb.clearDiagnostics("import", unitFiles);
-    std::vector<ParseError> primary;
+    std::vector<svfront::ParseError> primary;
     std::optional<std::vector<ProtectedRegionRow>> regions;
     for (const auto& imp : imports) {
         auto diag = importDiagnostic(imp, regions);
@@ -1478,7 +1478,7 @@ void CompilationController::refreshImportDiagnostics(int64_t fid,
 // otherwise every file in `unitFiles` has its 'call' rows replaced.
 // `resolved[i]` is set to whether calls[i]'s callee resolved (when
 // checked). Returns the primary's new rows.
-std::vector<ParseError> CompilationController::runCallCheck(
+std::vector<svfront::ParseError> CompilationController::runCallCheck(
     const std::string& path, int64_t fid, const std::string& text,
     const std::vector<CallRecord>& calls, const std::vector<std::string>& unitFiles,
     std::vector<bool>& resolved, const std::vector<size_t>* only,
@@ -1492,10 +1492,10 @@ std::vector<ParseError> CompilationController::runCallCheck(
         for (size_t i : *only) byFile[calls[i].file].push_back(i);
     else
         for (size_t i = 0; i < calls.size(); ++i) byFile[calls[i].file].push_back(i);
-    std::vector<ParseError> primaryDiags;
+    std::vector<svfront::ParseError> primaryDiags;
     for (const auto& [filePath, indices] : byFile) {
         std::optional<std::string> incText;
-        if (!filePath.empty() && !(incText = readFile(filePath))) continue;
+        if (!filePath.empty() && !(incText = svfront::readFile(filePath))) continue;
         const int64_t fileId = filePath.empty() ? fid : knownFileId(m_sdb, filePath);
         std::vector<CallRecord> fileCalls;
         size_t deleted = 0;
@@ -1593,7 +1593,7 @@ void CompilationController::recheckUnits(const std::vector<std::string>& units,
         }
         if (callIdx.empty() && unitRefs.empty()) continue;
 
-        const auto text = readFile(unit);
+        const auto text = svfront::readFile(unit);
         if (!text) continue;
         std::vector<std::string> unitFiles{unit};
         for (auto& f : m_sdb.includedFilesOf(unit)) unitFiles.push_back(std::move(f));
@@ -1607,7 +1607,7 @@ void CompilationController::recheckUnits(const std::vector<std::string>& units,
             std::unordered_map<std::string, std::string> texts{{unit, *text}};
             for (const auto& ref : unitRefs)
                 if (!ref.file.empty() && !texts.count(ref.file))
-                    if (auto t = readFile(ref.file)) texts.emplace(ref.file, std::move(*t));
+                    if (auto t = svfront::readFile(ref.file)) texts.emplace(ref.file, std::move(*t));
             const auto problems = m_typeChecker(m_sdb, unit, texts, unitRefs);
             std::optional<std::vector<ProtectedRegionRow>> regions;
             for (size_t i = 0; i < unitRefs.size() && i < problems.size(); ++i) {
@@ -1699,7 +1699,7 @@ bool CompilationController::bindCheckNeeded()
     return *m_bindDiagsStored;
 }
 
-std::vector<ParseError> CompilationController::refreshBindDiagnostics(
+std::vector<svfront::ParseError> CompilationController::refreshBindDiagnostics(
     int64_t primaryFid, std::vector<std::string>* refreshedFiles)
 {
     struct Key {
@@ -1714,7 +1714,7 @@ std::vector<ParseError> CompilationController::refreshBindDiagnostics(
             before[d.fileId].insert({d.line, d.col, d.message});
             paths[d.fileId] = d.filePath;
         }
-    std::map<int64_t, std::vector<ParseError>> now;
+    std::map<int64_t, std::vector<svfront::ParseError>> now;
     const auto binds = m_sdb.allBinds();
     for (const auto& row : binds) {
         const auto& b = row.bind;
@@ -1808,12 +1808,12 @@ void CompilationController::refreshDeferred(std::vector<std::string>* refreshedF
 // unit whose primary is `unitPath`: a Warning, or -- when protected code in
 // reach may declare the name (plan.md §6.41) -- an Information note, or
 // nothing when notes are off. `regions` is fetched on first use.
-std::optional<ParseError> CompilationController::typeRefDiagnostic(
+std::optional<svfront::ParseError> CompilationController::typeRefDiagnostic(
     const TypeRefRecord& ref, const std::string& unitPath, const std::string& message,
     std::optional<std::vector<ProtectedRegionRow>>& regions) const
 {
     // Over the type's own name (plan.md §6.48 S1).
-    ParseError diag{ref.line, ref.column, message, {}, 2,
+    svfront::ParseError diag{ref.line, ref.column, message, {}, 2,
                     ref.column + static_cast<int>(ref.name.size())};
     if (!regions) regions = m_sdb.protectedRegions();
     if (const auto region = m_sdb.protectedRegionReaching(
@@ -1826,7 +1826,7 @@ std::optional<ParseError> CompilationController::typeRefDiagnostic(
 // importProblem, with protected code in reach (plan.md §6.41): an unknown
 // package may be one at compilation-unit level, a missing item one in the
 // package.
-std::optional<ParseError> CompilationController::importDiagnostic(
+std::optional<svfront::ParseError> CompilationController::importDiagnostic(
     const ImportRecord& imp, std::optional<std::vector<ProtectedRegionRow>>& regions) const
 {
     auto diag = importProblem(m_sdb, imp);

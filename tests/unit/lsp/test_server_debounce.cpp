@@ -450,7 +450,7 @@ public:
 
     CompilationController::Walker walker()
     {
-        return [this](const std::string& source, const std::vector<SourceLine>& sourceMap,
+        return [this](const std::string& source, const std::vector<svfront::SourceLine>& sourceMap,
                       bool collectDocs, const std::string& initialScope) {
             pass();
             return SvTreeWalker::walk(source, sourceMap, collectDocs, initialScope);
@@ -475,7 +475,7 @@ public:
     void release() { std::lock_guard l{m_mutex}; m_released = true; m_cv.notify_all(); }
     CompilationController::Walker walker()
     {
-        return [this](const std::string& source, const std::vector<SourceLine>& sourceMap,
+        return [this](const std::string& source, const std::vector<svfront::SourceLine>& sourceMap,
                       bool collectDocs, const std::string& initialScope) {
             if (source.find(m_marker) != std::string::npos) {
                 std::unique_lock l{m_mutex};

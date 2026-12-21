@@ -1,6 +1,8 @@
-#include "compiler/doc_comment.h"
+#include <svfront/doc_comment.h>
 #include <algorithm>
 #include <sstream>
+
+namespace svfront {
 
 namespace {
 
@@ -85,3 +87,5 @@ std::string cleanDocComment(const std::vector<std::string>& comments) {
     }
     return doc;
 }
+
+} // namespace svfront

@@ -1207,7 +1207,7 @@ TEST_CASE("walk with source map translates record line numbers",
         "\n"
         "module translated; endmodule\n";
 
-    std::vector<SourceLine> smap = {
+    std::vector<svfront::SourceLine> smap = {
         {"real.sv", 11},
         {"real.sv", 12},
         {"real.sv", 13},
@@ -1225,7 +1225,7 @@ TEST_CASE("walk with source map translates error line numbers",
           "[compiler][listener][sourcemap]") {
     std::string src = "module bad { endmodule\n";
 
-    std::vector<SourceLine> smap = {
+    std::vector<svfront::SourceLine> smap = {
         {"original.sv", 42},
     };
 
@@ -1244,7 +1244,7 @@ TEST_CASE("walk with source map translates endLine on scope-defining records",
         "  logic sig;\n"
         "endmodule\n";
 
-    std::vector<SourceLine> smap = {
+    std::vector<svfront::SourceLine> smap = {
         {"src.sv", 10},
         {"src.sv", 11},
         {"src.sv", 12},
@@ -1266,7 +1266,7 @@ TEST_CASE("walk with source map translates column via colShifts",
     // a mid-line macro invocation that shrank text earlier on the line.
     std::string src = "module m;\n  logic sig;\nendmodule\n";
 
-    std::vector<SourceLine> smap = {
+    std::vector<svfront::SourceLine> smap = {
         {"", 1},
         {"", 2, {{8, 5}}},
         {"", 3},
@@ -1283,7 +1283,7 @@ TEST_CASE("walk with source map leaves column unchanged when no colShifts presen
           "[compiler][listener][sourcemap]") {
     std::string src = "module m;\n  logic sig;\nendmodule\n";
 
-    std::vector<SourceLine> smap = {
+    std::vector<svfront::SourceLine> smap = {
         {"", 1},
         {"", 2},
         {"", 3},
@@ -1754,7 +1754,7 @@ TEST_CASE("the two-stage parse reports exactly the errors and records of an LL p
         "  endfunction\n"
         "endmodule\n";
     const auto two = SvTreeWalker::walk(src);
-    const auto ll = SvTreeWalker::walk(src, {}, true, "", ParsePrediction::LL);
+    const auto ll = SvTreeWalker::walk(src, {}, true, "", svfront::ParsePrediction::LL);
     REQUIRE_FALSE(ll.parseErrors.empty());
     REQUIRE(two.parseErrors.size() == ll.parseErrors.size());
     for (size_t i = 0; i < ll.parseErrors.size(); ++i) {
@@ -3237,8 +3237,8 @@ TEST_CASE("typedefs, struct members and enums carry their built-in tags; rand pr
 // plan.md §6.72: coverpoint / cross rows and the `coverage` check
 // ---------------------------------------------------------------------------
 
-static std::vector<ParseError> coverageErrors(const WalkResult& w) {
-    std::vector<ParseError> out;
+static std::vector<svfront::ParseError> coverageErrors(const WalkResult& w) {
+    std::vector<svfront::ParseError> out;
     for (const auto& e : w.parseErrors)
         if (e.code == "coverage") out.push_back(e);
     return out;
@@ -3393,7 +3393,7 @@ TEST_CASE("the return check: a value where none goes, none where one must (§6.7
     CHECK(got[4] == std::pair<int, std::string>{18, "a constructor's return has no value (LRM 8.7)"});
     // Over the `return` keyword.
     const auto it = std::find_if(w.parseErrors.begin(), w.parseErrors.end(),
-                                 [](const ParseError& e) { return e.code == "return"; });
+                                 [](const svfront::ParseError& e) { return e.code == "return"; });
     CHECK(it->column == 29);
     CHECK(it->endColumn == 35);
 }

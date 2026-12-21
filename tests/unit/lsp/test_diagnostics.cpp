@@ -101,7 +101,7 @@ TEST_CASE("DiagnosticsPublisher: buildDiagnostic maps each ParseError severity",
           "[diagnostics][phase6.21]")
 {
     auto severityOf = [](int s) {
-        ParseError e{3, 4, "m"};
+        svfront::ParseError e{3, 4, "m"};
         e.severity = s;
         return DiagnosticsPublisher::buildDiagnostic(e).severity.value();
     };
@@ -115,7 +115,7 @@ TEST_CASE("DiagnosticsPublisher: buildDiagnostic maps each ParseError severity",
 TEST_CASE("DiagnosticsPublisher: buildDiagnostic spans to endColumn when it has one",
           "[diagnostics][include-diags]")
 {
-    ParseError e{3, 4, "m"};
+    svfront::ParseError e{3, 4, "m"};
     auto d = DiagnosticsPublisher::buildDiagnostic(e);
     CHECK(d.range.end.character == 5); // no end column: one character
     e.endColumn = 20;
@@ -129,7 +129,7 @@ TEST_CASE("DiagnosticsPublisher: buildDiagnostic spans to endColumn when it has 
 TEST_CASE("DiagnosticsPublisher: a diagnostic says which check made it (plan.md §6.55 S0)",
           "[diagnostics][code_actions]")
 {
-    ParseError e{3, 4, "m"};
+    svfront::ParseError e{3, 4, "m"};
     auto d = DiagnosticsPublisher::buildDiagnostic(e);
     CHECK(d.source == std::optional<std::string>{"svlsp"});
     CHECK_FALSE(d.code);
@@ -144,7 +144,7 @@ TEST_CASE("DiagnosticsPublisher: a diagnostic says which check made it (plan.md 
 // ---------------------------------------------------------------------------
 
 TEST_CASE("ParseError converts to lsp::Diagnostic with correct range", "[diagnostics]") {
-    ParseError err{2, 5, "test error"};
+    svfront::ParseError err{2, 5, "test error"};
     auto diag = DiagnosticsPublisher::buildDiagnostic(err);
     // ANTLR4 lines are 1-based; LSP lines are 0-based
     CHECK(diag.range.start.line      == 1u);
@@ -154,13 +154,13 @@ TEST_CASE("ParseError converts to lsp::Diagnostic with correct range", "[diagnos
 }
 
 TEST_CASE("ParseError converts to lsp::Diagnostic with error message", "[diagnostics]") {
-    ParseError err{1, 0, "syntax error: unexpected token"};
+    svfront::ParseError err{1, 0, "syntax error: unexpected token"};
     auto diag = DiagnosticsPublisher::buildDiagnostic(err);
     CHECK(diag.message == "syntax error: unexpected token");
 }
 
 TEST_CASE("ParseError diagnostic has Error severity", "[diagnostics]") {
-    ParseError err{1, 0, "msg"};
+    svfront::ParseError err{1, 0, "msg"};
     auto diag = DiagnosticsPublisher::buildDiagnostic(err);
     REQUIRE(diag.severity.has_value());
     CHECK(*diag.severity == lsp::DiagnosticSeverity::Error);

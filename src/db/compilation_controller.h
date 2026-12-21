@@ -2,7 +2,7 @@
 #include "db/symbol_database.h"
 #include "compiler/parse_record.h"
 #include "compiler/project_config.h"
-#include "compiler/sv_preprocessor.h"
+#include <svfront/sv_preprocessor.h>
 #include "compiler/sv_tree_walker.h"
 #include <functional>
 #include <iosfwd>
@@ -73,7 +73,7 @@ public:
     // changed, so the ordinary hash comparison alone would wrongly treat it
     // as a cache hit and skip re-parsing it — the plain compile() path where
     // the caller's own text really did change never needs this.
-    std::vector<ParseError> compile(const std::string& path,
+    std::vector<svfront::ParseError> compile(const std::string& path,
                                     const std::string& text,
                                     const ProjectConfig* config = nullptr,
                                     std::vector<std::string>* includedFiles = nullptr,
@@ -89,8 +89,8 @@ public:
         std::string path;
         std::string text;
         std::string hash;
-        std::optional<std::vector<ParseError>> cached{}; // a cache hit: compile()'s result
-        SvPreprocessor preprocessor;                     // seeded with config + include context
+        std::optional<std::vector<svfront::ParseError>> cached{}; // a cache hit: compile()'s result
+        svfront::SvPreprocessor preprocessor;                     // seeded with config + include context
         std::string initialScope{};
         bool checkTypes{false}; // compiled under a project config (plan.md §6.21 step 3)
         // What the result depends on besides the files' contents: the
@@ -106,7 +106,7 @@ public:
         std::string path;
         std::string text;
         std::string hash;
-        PreprocessorResult preprocessed;
+        svfront::PreprocessorResult preprocessed;
         WalkResult walked;
         bool checkTypes{false};
         std::string inputsKey{};
@@ -118,7 +118,7 @@ public:
         std::string bufferedLog{};
         bool macroOrder{false}; // as Prepared's
         std::string baseKey{};
-        std::optional<MacroScopeResult> macroScope{}; // with macroOrder
+        std::optional<svfront::MacroScopeResult> macroScope{}; // with macroOrder
     };
     Prepared prepare(const std::string& path, const std::string& text,
                      const ProjectConfig* config = nullptr, bool forceRecompile = false);
@@ -140,7 +140,7 @@ public:
     // `deferRefresh`: a project load's commit (plan.md §6.40 D9). The other
     // files' warnings are not re-checked here; the names are kept until
     // refreshDeferred(), which ProjectRefresher::finish calls once.
-    std::vector<ParseError> commit(Parsed&& parsed,
+    std::vector<svfront::ParseError> commit(Parsed&& parsed,
                                    std::vector<std::string>* includedFiles = nullptr,
                                    std::vector<std::string>* refreshedFiles = nullptr,
                                    bool deferRefresh = false);
@@ -158,7 +158,7 @@ public:
     // §6.43): the config's defines, then what each file before it left, in
     // order -- without those `path` defines itself. nullopt for a file not
     // in the list.
-    std::optional<std::map<std::string, MacroRecord>> inheritedMacros(
+    std::optional<std::map<std::string, svfront::MacroRecord>> inheritedMacros(
         const std::string& path, const ProjectConfig* config) const;
 
     // Re-checks, once, the other files' 'reference' / 'import' warnings that
@@ -172,7 +172,7 @@ public:
     // (Errors). Binds are few: all are checked. Files whose 'bind' rows
     // changed go to `refreshedFiles` (all but `primaryFid`'s); the result
     // is `primaryFid`'s rows.
-    std::vector<ParseError> refreshBindDiagnostics(int64_t primaryFid,
+    std::vector<svfront::ParseError> refreshBindDiagnostics(int64_t primaryFid,
                                                    std::vector<std::string>* refreshedFiles);
 
     // Whether doc comments (plan.md §6.31) are extracted and stored; on by
@@ -213,14 +213,14 @@ public:
     // in this process; the server sets a ParseWorker's (plan.md §6.33 C1,
     // compiler/parse_worker.h) so ANTLR's memory lives in a child process.
     using Walker = std::function<WalkResult(const std::string& source,
-                                            const std::vector<SourceLine>& sourceMap,
+                                            const std::vector<svfront::SourceLine>& sourceMap,
                                             bool collectDocs, const std::string& initialScope)>;
     void setWalker(Walker walker) { m_walker = std::move(walker); }
     const Walker& walker() const { return m_walker; } // unset = in-process
 
     // The walk every parse of this controller goes through (also
     // LibraryResolver's pre-parse of -v files).
-    WalkResult walk(const std::string& source, const std::vector<SourceLine>& sourceMap,
+    WalkResult walk(const std::string& source, const std::vector<svfront::SourceLine>& sourceMap,
                     bool collectDocs, const std::string& initialScope) const;
 
     // --- Refresh support (plan.md §6.34 S2) ---------------------------------
@@ -281,11 +281,11 @@ private:
     std::optional<bool> m_bindDiagsStored;
     bool bindCheckNeeded();
 
-    std::vector<ParseError> runTypeCheck(const std::string& path, int64_t fid,
+    std::vector<svfront::ParseError> runTypeCheck(const std::string& path, int64_t fid,
                                          const std::string& text,
                                          const std::vector<TypeRefRecord>& refs,
                                          const std::vector<std::string>& unitFiles);
-    std::vector<ParseError> runCallCheck(const std::string& path, int64_t fid,
+    std::vector<svfront::ParseError> runCallCheck(const std::string& path, int64_t fid,
                                          const std::string& text,
                                          const std::vector<CallRecord>& calls,
                                          const std::vector<std::string>& unitFiles,
@@ -302,14 +302,14 @@ private:
     struct KeyParts {
         std::string base;
         bool macroOrder{false};
-        std::map<std::string, MacroRecord> inherited;
+        std::map<std::string, svfront::MacroRecord> inherited;
     };
     KeyParts keyParts(const std::string& path, const ProjectConfig* config,
                       std::optional<IncludeSiteRow>* context,
                       std::vector<MacroRow>* contextMacros) const;
     // What each unit's commit left of the macros (unit_checks 'macro_effect'),
     // parsed, by file id; dropped when the unit commits again.
-    mutable std::unordered_map<int64_t, MacroEffect> m_effects;
+    mutable std::unordered_map<int64_t, svfront::MacroEffect> m_effects;
     std::vector<std::string> m_macroDependents;
     // The names a commit declared, whose warnings elsewhere it may clear;
     // `all`: every warning (a unit with an `export`).
@@ -325,17 +325,17 @@ private:
     void refreshTypeRefDiagnostics(int64_t fid, const std::vector<std::string>& included,
                                    std::vector<std::string>* refreshedFiles,
                                    const DeclaredNames& declared);
-    std::vector<ParseError> runImportCheck(int64_t fid, const std::vector<ImportRecord>& imports,
+    std::vector<svfront::ParseError> runImportCheck(int64_t fid, const std::vector<ImportRecord>& imports,
                                            const std::vector<std::string>& unitFiles);
     void refreshImportDiagnostics(int64_t fid, const std::vector<std::string>& included,
                                   std::vector<std::string>* refreshedFiles,
                                   const DeclaredNames& declared);
     // A check's diagnostic with protected code in reach (plan.md §6.41): a
     // note, or nullopt when notes are off. `regions` is read on first use.
-    std::optional<ParseError> typeRefDiagnostic(
+    std::optional<svfront::ParseError> typeRefDiagnostic(
         const TypeRefRecord& ref, const std::string& unitPath, const std::string& message,
         std::optional<std::vector<ProtectedRegionRow>>& regions) const;
-    std::optional<ParseError> importDiagnostic(
+    std::optional<svfront::ParseError> importDiagnostic(
         const ImportRecord& imp, std::optional<std::vector<ProtectedRegionRow>>& regions) const;
     Walker          m_walker;
 

@@ -40,7 +40,7 @@
 #
 # All names are "fp_"-prefixed and unique across the whole fixtures tree
 # (checked against every existing tests/integration/fixtures/*.sv and
-# examples/*.sv symbol name) to avoid any cross-test collision in the
+# the examples' *.sv symbol name) to avoid any cross-test collision in the
 # single shared in-memory DB/server process the whole Emacs daemon session
 # uses -- e.g. this fixture's library-resolved module is "fp_leaf_mod", NOT
 # "leaf_mod" (already used by test_21's multifile_project fixture).

@@ -793,11 +793,11 @@ TEST_CASE("SignatureHelpProvider: a call nested in a for header gets its own hel
 
 namespace {
 
-MacroRecord fnMacro(std::string name, int line, std::vector<std::string> params,
+svfront::MacroRecord fnMacro(std::string name, int line, std::vector<std::string> params,
                     std::vector<std::optional<std::string>> defaults = {})
 {
     defaults.resize(params.size());
-    return MacroRecord{std::move(name), "", line, 8, "", true, std::move(params),
+    return svfront::MacroRecord{std::move(name), "", line, 8, "", true, std::move(params),
                        std::move(defaults)};
 }
 
@@ -866,7 +866,7 @@ TEST_CASE("SignatureHelpProvider: unknown and object-like macros stay null",
 {
     Fixture f;
     f.sdb.replaceMacros(f.sdb.upsertFile("/m.svh", "h"),
-                        {MacroRecord{"OBJ", "foo", 1, 8, "", false, {}, {}}});
+                        {svfront::MacroRecord{"OBJ", "foo", 1, 8, "", false, {}, {}}});
     CHECK(kw(f.sdb, "`nope(").first == "<null>");
     CHECK(kw(f.sdb, "`OBJ(").first == "<null>");
 }

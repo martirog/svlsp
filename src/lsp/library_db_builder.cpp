@@ -1,6 +1,6 @@
 #include "lsp/library_db_builder.h"
 #include "lint/lint_runner.h"
-#include "compiler/path_names.h"
+#include <svfront/path_names.h>
 #include "lsp/project_manifest_parser.h"
 #include "lsp/symbol_resolution.h"
 #include "compiler/filelist_parser.h"
@@ -84,21 +84,21 @@ LibraryDbBuilder::Result LibraryDbBuilder::build(
             const LibraryDbInfo info = inspectLibraryDb(lib);
             for (const auto& problem : libraryDbProblems(info))
                 result.libraryWarnings.push_back("library DB " + lib + " (listed in " +
-                                                 pathnames::canonical(configPath) + ") " +
+                                                 svfront::pathnames::canonical(configPath) + ") " +
                                                  problem);
             for (const auto& note : libraryDbNotes(info))
                 result.libraryNotes.push_back("library DB " + lib + " (listed in " +
-                                              pathnames::canonical(configPath) + ") " + note);
+                                              svfront::pathnames::canonical(configPath) + ") " + note);
         }
 
         result.fileCount = ProjectCompiler::loadProject(
             config, controller, sdb,
-            pathnames::canonical(configPath), buildVersion,
+            svfront::pathnames::canonical(configPath), buildVersion,
             &result.refresh, walker ? 1 : jobs);
         for (const auto& h : config.preincludes)  // plan.md §6.40 D8
             if (locatePreinclude(h, config.includeDirs).empty())
                 result.libraryWarnings.push_back("pre-include " + h + " (listed in " +
-                                                 pathnames::canonical(configPath) +
+                                                 svfront::pathnames::canonical(configPath) +
                                                  ") is not in any include dir");
 
         // Bake this build's own resolved includeDirs into the DB file
@@ -114,7 +114,7 @@ LibraryDbBuilder::Result LibraryDbBuilder::build(
         // The project's lint rules (plan.md §6.50), inline: no editor to wait
         // for. A file linted before with the same text and rules keeps its rows.
         {
-            const std::string canon = pathnames::canonical(configPath);
+            const std::string canon = svfront::pathnames::canonical(configPath);
             const std::string rulesPath = lintRulesPathFor(canon, config.lintRules);
             std::optional<LintRuleSet> rules;
             if (!rulesPath.empty())
@@ -253,7 +253,7 @@ LibraryDbBuilder::CheckResult LibraryDbBuilder::check(const std::string& configP
         // The plan records new stat data; roll it back.
         Database::Transaction txn(db, "dry_run");
         const auto plan = ProjectRefresher::plan(
-            pathnames::canonical(configPath), config,
+            svfront::pathnames::canonical(configPath), config,
             controller, sdb);
         if (plan.configChanged) {
             r.stale = true;

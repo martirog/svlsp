@@ -55,7 +55,7 @@ TEST_CASE("replaceSymbols replaces a file's docs", "[db][symbol-db][phase6.31]")
 
 TEST_CASE("macro docs round-trip through the macros table", "[db][symbol-db][phase6.31]") {
     Fixture f;
-    MacroRecord m{"DOC_W", "32", 3, 8};
+    svfront::MacroRecord m{"DOC_W", "32", 3, 8};
     m.doc = "Max width.";
     f.sdb.replaceMacros(f.sdb.upsertFile("/p/a.sv", "h"), {m});
     auto rows = f.sdb.findMacros("DOC_W");
@@ -75,7 +75,7 @@ TEST_CASE("docFor and macro docs read an attached library DB, with or without th
         SymbolDatabase sdb(db);
         auto fid = sdb.upsertFile(p == libPath ? "/lib/a.sv" : "/old/a.sv", "h");
         sdb.replaceSymbols(fid, {rec(p == libPath ? "lib_sym" : "old_sym", 5, 2, "Library doc.")});
-        MacroRecord m{p == libPath ? "LIB_M" : "OLD_M", "1", 1, 8};
+        svfront::MacroRecord m{p == libPath ? "LIB_M" : "OLD_M", "1", 1, 8};
         m.doc = "Macro doc.";
         sdb.replaceMacros(fid, {m});
     }

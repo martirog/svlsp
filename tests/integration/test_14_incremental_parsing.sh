@@ -12,7 +12,7 @@
 # These tests also serve as a regression guard: any crash inside parseDiagnostics
 # or the cache would surface here before integration with the LSP client.
 
-SV_VALID="${SVLSP_ROOT}/examples/module_basic.sv"
+SV_VALID="${SV_EXAMPLES_DIR}/module_basic.sv"
 SV_ERROR="${SVLSP_ROOT}/tests/integration/fixtures/syntax_error.sv"
 
 section "incremental parsing — parse cache (Phase 4.6)"

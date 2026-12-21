@@ -1,5 +1,5 @@
 #include "lsp/symbol_utils.h"
-#include "compiler/path_names.h"
+#include <svfront/path_names.h>
 #include "lsp/sv_builtin_methods.h"
 #include <lsp/fileuri.h>
 #include <algorithm>
@@ -158,7 +158,7 @@ lsp::DocumentUri pathToUri(const std::string& path)
 
 lsp::DocumentUri clientUri(const std::string& path)
 {
-    return pathToUri(pathnames::toClient(std::filesystem::absolute(path).string()));
+    return pathToUri(svfront::pathnames::toClient(std::filesystem::absolute(path).string()));
 }
 
 const SymbolRow* pickBestSymbol(const std::vector<SymbolRow>& rows, const std::string& curPath)

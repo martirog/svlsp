@@ -321,7 +321,7 @@ TEST_CASE("lint filter: overrides change or drop any source's diagnostics, the l
     REQUIRE(set.problems.empty());
     auto row = [](int line, const std::string& msg, const std::string& source,
                   const std::string& subject = "") {
-        ParseError e{line, 0, msg};
+        svfront::ParseError e{line, 0, msg};
         e.severity = 2;
         return FilterRow{e, source, subject};
     };
@@ -331,7 +331,7 @@ TEST_CASE("lint filter: overrides change or drop any source's diagnostics, the l
         row(3, "missing argument 'x' of 'f'", "call"),
         row(4, "class 'C' should end in _c", "lint", "class-name"),
         row(5, "syntax error", "compile")};
-    auto sev = [](const std::vector<ParseError>& out) {
+    auto sev = [](const std::vector<svfront::ParseError>& out) {
         std::vector<std::pair<int, int>> v;
         for (const auto& e : out) v.emplace_back(e.line, e.severity);
         return v;
@@ -362,7 +362,7 @@ TEST_CASE("lint filter: suppression comments by line, next line and region", "[l
         "// svlsp-disable syntax -- legacy parser trouble\n" // 9: to the end
         "v;\n";                                         // 10
     auto row = [](int line, const std::string& source, const std::string& subject = "") {
-        ParseError e{line, 0, "m"};
+        svfront::ParseError e{line, 0, "m"};
         return FilterRow{e, source, subject};
     };
     std::vector<FilterRow> rows;

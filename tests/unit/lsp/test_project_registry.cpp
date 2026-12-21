@@ -169,7 +169,7 @@ TEST_CASE("a project's lazily built library DB parses through the controller's w
 
     Fixture f;
     std::vector<std::string> walked;
-    f.ctrl.setWalker([&](const std::string& source, const std::vector<SourceLine>& map,
+    f.ctrl.setWalker([&](const std::string& source, const std::vector<svfront::SourceLine>& map,
                          bool docs, const std::string& scope) {
         walked.push_back(source);
         return SvTreeWalker::walk(source, map, docs, scope);

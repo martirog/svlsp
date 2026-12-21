@@ -43,13 +43,13 @@ void emit(std::vector<std::string>& lines, std::ostream& out) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    auto prediction = ParsePrediction::TwoStage;
+    auto prediction = svfront::ParsePrediction::TwoStage;
     size_t slice = 0;
     std::string file;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--sll") prediction = ParsePrediction::SLL;
-        else if (a == "--ll") prediction = ParsePrediction::LL;
+        if (a == "--sll") prediction = svfront::ParsePrediction::SLL;
+        else if (a == "--ll") prediction = svfront::ParsePrediction::LL;
         else if (a == "--slice" && i + 1 < argc) slice = std::stoul(argv[++i]);
         else if (file.empty() && a[0] != '-') file = a;
         else {

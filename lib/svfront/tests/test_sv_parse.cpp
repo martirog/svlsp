@@ -1,7 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
-#include "compiler/sv_parse.h"
+#include <svfront/sv_parse.h>
 #include <antlr4-runtime.h>
 #include <utility>
+
+using namespace svfront;
 
 // plan.md §6.47 S2: the parse apart from the walk.
 

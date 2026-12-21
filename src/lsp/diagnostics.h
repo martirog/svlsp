@@ -30,7 +30,7 @@ public:
 
     // Convert a compiler ParseError to an LSP Diagnostic.
     // ANTLR4 lines are 1-based; LSP positions are 0-based.
-    static lsp::Diagnostic buildDiagnostic(const ParseError& err);
+    static lsp::Diagnostic buildDiagnostic(const svfront::ParseError& err);
 
 private:
     lsp::MessageHandler& m_handler;

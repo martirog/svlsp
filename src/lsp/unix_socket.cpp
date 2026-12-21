@@ -1,5 +1,5 @@
 #include "lsp/unix_socket.h"
-#include "compiler/content_hash.h"
+#include <svfront/content_hash.h>
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
@@ -50,7 +50,7 @@ std::string normalizeRoot(const std::string& root)
 
 std::string defaultPath(const std::string& root)
 {
-    return defaultDirectory() + "/" + contentHash(normalizeRoot(root)).substr(0, 16) + ".sock";
+    return defaultDirectory() + "/" + svfront::contentHash(normalizeRoot(root)).substr(0, 16) + ".sock";
 }
 
 std::string ensurePrivateDirectory(const std::string& dir)

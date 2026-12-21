@@ -26,7 +26,7 @@ lsp::PublishDiagnosticsParams DiagnosticsPublisher::buildParams(
     return params;
 }
 
-lsp::Diagnostic DiagnosticsPublisher::buildDiagnostic(const ParseError& err)
+lsp::Diagnostic DiagnosticsPublisher::buildDiagnostic(const svfront::ParseError& err)
 {
     // ANTLR4 lines are 1-based; LSP positions are 0-based.
     lsp::uint lspLine = static_cast<lsp::uint>(err.line - 1);

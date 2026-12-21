@@ -1,10 +1,10 @@
 #include "db/library_resolver.h"
-#include "compiler/path_names.h"
+#include <svfront/path_names.h>
 #include "db/compilation_controller.h"
 #include "db/symbol_database.h"
-#include "compiler/compiler_directive_stripper.h"
-#include "compiler/file_utils.h"
-#include "compiler/sv_preprocessor.h"
+#include <svfront/compiler_directive_stripper.h>
+#include <svfront/file_utils.h>
+#include <svfront/sv_preprocessor.h>
 #include "compiler/sv_tree_walker.h"
 #include <optional>
 #include <unordered_map>
@@ -19,8 +19,8 @@ namespace {
 std::vector<std::string> declaredTypeNames(const std::string& text, const std::string& path,
                                             const ProjectConfig& config,
                                             const CompilationController& controller) {
-    auto stripped = CompilerDirectiveStripper::strip(text, path);
-    SvPreprocessor pp(config.includeDirs);
+    auto stripped = svfront::CompilerDirectiveStripper::strip(text, path);
+    svfront::SvPreprocessor pp(config.includeDirs);
     for (const auto& h : config.preincludes) pp.preinclude(h);  // plan.md §6.40 D8
     for (const auto& [name, value] : config.defines) pp.define(name, value);
     auto preprocessed = pp.process(stripped.source, path);
@@ -43,8 +43,8 @@ std::optional<std::pair<std::string, std::string>> searchLibraryDirs(
     for (const auto& dir : config.libraryDirs) {
         for (const auto& ext : config.libExtensions) {
             std::string candidate = dir + "/" + name + ext;
-            if (auto text = readFile(candidate)) {
-                return std::make_pair(pathnames::canonical(candidate), std::move(*text));
+            if (auto text = svfront::readFile(candidate)) {
+                return std::make_pair(svfront::pathnames::canonical(candidate), std::move(*text));
             }
         }
     }
@@ -60,7 +60,7 @@ int LibraryResolver::resolve(const ProjectConfig& config, CompilationController&
     std::unordered_map<std::string, std::string> vIndex;    // type name -> path
     std::unordered_map<std::string, std::string> vContent;  // path -> content
     for (const auto& vPath : config.libraryFiles) {
-        auto text = readFile(vPath);
+        auto text = svfront::readFile(vPath);
         if (!text) continue;
         for (const auto& name : declaredTypeNames(*text, vPath, config, controller)) {
             vIndex.try_emplace(name, vPath); // first -v file wins on a name clash
@@ -110,9 +110,9 @@ int LibraryResolver::resolve(const ProjectConfig& config, CompilationController&
                                              : sdb.protectedRegions();
     const auto hidden = sdb.protectedRegionReaching(regions, ProtectedReach::Design, "", {0, 0});
     for (const auto& name : failedNames) {
-        std::unordered_map<int64_t, std::vector<ParseError>> byFile;
+        std::unordered_map<int64_t, std::vector<svfront::ParseError>> byFile;
         for (const auto& ref : sdb.instantiationsOfType(name)) {
-            ParseError e = unresolvedInstantiationDiagnostic(name, ref.line, ref.conditional);
+            svfront::ParseError e = unresolvedInstantiationDiagnostic(name, ref.line, ref.conditional);
             if (hidden && !sdb.markProtected(e, *hidden)) continue;
             byFile[ref.fileId].push_back(std::move(e));
         }

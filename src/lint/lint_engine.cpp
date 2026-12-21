@@ -183,7 +183,7 @@ std::vector<LintFinding> lintFile(const LintRuleSet& set, const LintInput& in, L
     using M = LintRule::Match;
 
     auto emit = [&](const LintRule& rule, int line, int col, int endCol, std::string msg) {
-        ParseError d{line, col, std::move(msg)};
+        svfront::ParseError d{line, col, std::move(msg)};
         d.severity = rule.severity;
         d.endColumn = endCol;
         out.push_back({std::move(d), rule.id});
@@ -275,7 +275,7 @@ std::vector<LintFinding> lintFile(const LintRuleSet& set, const LintInput& in, L
             stats->textStopped = stopped;
         }
         if (stopped) {
-            ParseError d{1, 0,
+            svfront::ParseError d{1, 0,
                          "lint: the text rules stopped after " +
                              std::to_string(static_cast<int>(kLintTextBudgetMs)) +
                              " ms in this file; the rest of it isn't checked"};

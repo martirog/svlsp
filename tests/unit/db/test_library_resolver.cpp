@@ -165,8 +165,8 @@ std::vector<int> unresolvedLines(const SymbolDatabase& sdb, const std::string& p
     return lines;
 }
 
-bool mentions(const std::vector<ParseError>& errs, const std::string& name) {
-    return std::any_of(errs.begin(), errs.end(), [&](const ParseError& e) {
+bool mentions(const std::vector<svfront::ParseError>& errs, const std::string& name) {
+    return std::any_of(errs.begin(), errs.end(), [&](const svfront::ParseError& e) {
         return e.message.find("'" + name + "'") != std::string::npos;
     });
 }

@@ -1,6 +1,8 @@
 #pragma once
 #include <string>
 
+namespace svfront {
+
 // One name per file (plan.md §6.40 D6). Inside svlsp a file is named by its
 // canonical path: absolute, symlinks resolved (for the part of the path
 // that exists), `.` and `..` resolved as the OS would. A config, an include
@@ -32,3 +34,5 @@ std::string toClient(const std::string& path);
 void clearClientNames();
 
 } // namespace pathnames
+
+} // namespace svfront

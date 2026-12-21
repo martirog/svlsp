@@ -6,7 +6,7 @@
 #   tools/grammar_profile.sh [--grammar FILE] [--input slice|uvm|FILE] [--walk-dump]
 #                            [-- ARGS...]
 #
-#   --grammar FILE  grammar to profile (default grammar/Sv.g4); each grammar
+#   --grammar FILE  grammar to profile (default lib/svfront/grammar/Sv.g4); each grammar
 #                   file gets its own build tree, build/grammar_profile/<name>
 #   --input         slice: UVM cut after the first `endclass` at or after
 #                   line 12500 (default; the T2 slice); uvm: all of UVM;
@@ -31,7 +31,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-grammar="$root/grammar/Sv.g4"
+grammar="$root/lib/svfront/grammar/Sv.g4"
 input=slice
 tool=grammar_profile
 while [[ $# -gt 0 ]]; do
@@ -48,7 +48,7 @@ svlsp_build="${SVLSP_BUILD_DIR:-$root/build/release}"
 uvm="${SVLSP_UVM_CORPUS_DIR:-/home/martin/src/verilator_test/uvm-core/src}"
 out="$root/build/grammar_profile"
 name="$(basename "$grammar" .g4)"
-[[ "$grammar" == "$root/grammar/Sv.g4" ]] && name=main
+[[ "$grammar" == "$root/lib/svfront/grammar/Sv.g4" ]] && name=main
 build="$out/$name"
 
 # The harness links the svlsp build's static libraries, so it uses the

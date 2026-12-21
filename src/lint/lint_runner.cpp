@@ -1,6 +1,6 @@
 #include "lint/lint_runner.h"
 
-#include "compiler/file_utils.h"
+#include <svfront/file_utils.h>
 #include "db/compilation_controller.h"
 #include "db/symbol_database.h"
 
@@ -76,7 +76,7 @@ void evaluateLint(const LintRuleSet& rules, LintWork& work)
 
 void storeLint(SymbolDatabase& db, const LintRuleSet& rules, const LintWork& work)
 {
-    std::vector<ParseError> diags;
+    std::vector<svfront::ParseError> diags;
     std::vector<std::string> subjects;
     for (const auto& f : work.findings) {
         diags.push_back(f.diag);
@@ -90,7 +90,7 @@ size_t lintUnits(SymbolDatabase& db, const LintRuleSet& rules,
                  const std::vector<std::string>& units)
 {
     size_t findings = 0;
-    const LintTextReader read = [](const std::string& p) { return readFile(p); };
+    const LintTextReader read = [](const std::string& p) { return svfront::readFile(p); };
     for (const auto& unit : units)
         for (auto& w : prepareLint(db, rules, unit, read, /*force=*/false)) {
             evaluateLint(rules, w);

@@ -1,8 +1,10 @@
-#include "compiler/compiler_directive_stripper.h"
+#include <svfront/compiler_directive_stripper.h>
 #include <algorithm>
 #include <optional>
 #include <sstream>
 #include <string_view>
+
+namespace svfront {
 
 static void replaceAll(std::string& s, std::string_view from, std::string_view to) {
     size_t pos = 0;
@@ -147,3 +149,5 @@ StripResult CompilerDirectiveStripper::strip(const std::string& source,
 
     return {std::move(result), std::move(directives), std::move(regions)};
 }
+
+} // namespace svfront

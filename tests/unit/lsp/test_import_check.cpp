@@ -35,10 +35,10 @@ struct F {
 
     // compile()'s diagnostics on the primary whose message starts with one
     // of the import check's.
-    std::vector<ParseError> compile(const std::string& path, const std::string& text,
+    std::vector<svfront::ParseError> compile(const std::string& path, const std::string& text,
                                     std::vector<std::string>* refreshed = nullptr)
     {
-        std::vector<ParseError> out;
+        std::vector<svfront::ParseError> out;
         for (auto& e : ctrl.compile(path, text, &config, nullptr, false, refreshed))
             if (isImportMessage(e.message)) out.push_back(e);
         return out;
@@ -220,7 +220,7 @@ TEST_CASE("imports: no check without a project config", "[importcheck][phase6.37
     const auto diags = f.ctrl.compile("/ic7/use.sv", "module ic7_m;\n  import ic7_no::X;\nendmodule\n",
                                       nullptr);
     CHECK(std::none_of(diags.begin(), diags.end(),
-                       [](const ParseError& e) { return F::isImportMessage(e.message); }));
+                       [](const svfront::ParseError& e) { return F::isImportMessage(e.message); }));
     CHECK(f.rows().empty());
 }
 

@@ -1,8 +1,10 @@
-#include "compiler/sv_parse.h"
+#include <svfront/sv_parse.h>
 #include "SvLexer.h"
 #include "SvParser.h"
 #include <antlr4-runtime.h>
 #include <utility>
+
+namespace svfront {
 
 namespace {
 
@@ -111,3 +113,5 @@ ParsedSource parseSource(const std::string& source,
     out.parseErrors = errListener.take();
     return out;
 }
+
+} // namespace svfront

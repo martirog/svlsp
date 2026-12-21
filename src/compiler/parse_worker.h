@@ -36,7 +36,7 @@
 
 struct WalkRequest {
     std::string             source;
-    std::vector<SourceLine> sourceMap;
+    std::vector<svfront::SourceLine> sourceMap;
     bool                    collectDocs{true};
     std::string             initialScope;
 };
@@ -68,7 +68,7 @@ public:
     // SvTreeWalker::walk in the worker. A worker that dies mid-job (a
     // crash, the OOM killer) is restarted and the job retried once; if that
     // fails too, the result is a single error diagnostic on line 1.
-    WalkResult walk(const std::string& source, const std::vector<SourceLine>& sourceMap,
+    WalkResult walk(const std::string& source, const std::vector<svfront::SourceLine>& sourceMap,
                     bool collectDocs, const std::string& initialScope);
 
     // The running worker's pid, -1 when none (started lazily, by walk).

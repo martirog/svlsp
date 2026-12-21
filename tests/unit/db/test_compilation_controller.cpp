@@ -4,8 +4,8 @@
 #include "db/symbol_database.h"
 #include "db/compilation_controller.h"
 #include "compiler/project_config.h"
-#include "compiler/content_hash.h"
-#include "compiler/file_utils.h"
+#include <svfront/content_hash.h>
+#include <svfront/file_utils.h>
 #include "lsp/symbol_resolution.h"
 #include <algorithm>
 #include <chrono>
@@ -1600,14 +1600,14 @@ TEST_CASE("the files table records every file's identity", "[db][ctrl][file-iden
 
     const auto incRow = f.sdb.storedFile(inc);
     REQUIRE(incRow);
-    CHECK(incRow->hash == contentHash(incText));
+    CHECK(incRow->hash == svfront::contentHash(incText));
     CHECK(incRow->size == static_cast<int64_t>(incText.size()));
-    CHECK(incRow->mtimeNs == statFile(inc)->mtimeNs);
+    CHECK(incRow->mtimeNs == svfront::statFile(inc)->mtimeNs);
     CHECK(incRow->inputsFp.empty()); // not compiled on its own
 
     const auto topRow = f.sdb.storedFile(topPath);
     REQUIRE(topRow);
-    CHECK(topRow->hash == contentHash(top));
+    CHECK(topRow->hash == svfront::contentHash(top));
     CHECK(topRow->size == static_cast<int64_t>(top.size())); // the text is the file's
     CHECK(!topRow->inputsFp.empty());
 
@@ -1737,7 +1737,7 @@ TEST_CASE("the return check is stored and returned under its own source (§6.73 
     const std::string bad = "module rc_m;\n"
                             "  function int rc_f(); return; endfunction\n"
                             "endmodule\n";
-    auto codes = [](const std::vector<ParseError>& errs) {
+    auto codes = [](const std::vector<svfront::ParseError>& errs) {
         std::vector<std::string> out;
         for (const auto& e : errs) out.push_back(e.code);
         return out;

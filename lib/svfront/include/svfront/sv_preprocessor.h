@@ -1,12 +1,14 @@
 #pragma once
-#include "compiler/compiler_directive_stripper.h"
-#include "compiler/source_map.h"
+#include <svfront/compiler_directive_stripper.h>
+#include <svfront/source_map.h>
 #include <iosfwd>
 #include <map>
 #include <optional>
 #include <cstdint>
 #include <string>
 #include <vector>
+
+namespace svfront {
 
 struct MacroRecord {
     std::string name;
@@ -218,3 +220,5 @@ private:
     std::optional<std::vector<MacroRecord>> m_inherited;
     std::optional<MacroScopeResult> m_macroScope;
 };
+
+} // namespace svfront

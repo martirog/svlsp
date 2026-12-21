@@ -1,13 +1,13 @@
 #pragma once
 #include "compiler/parse_record.h"
-#include "compiler/sv_parse.h"
+#include <svfront/sv_parse.h>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 struct WalkResult {
     std::vector<ParseRecord>  records;
-    std::vector<ParseError>   parseErrors;
+    std::vector<svfront::ParseError>   parseErrors;
     std::vector<ImportRecord> imports;
     std::vector<InstantiationRecord> instantiations;
     std::vector<CallRecord>   calls;
@@ -45,8 +45,8 @@ struct WalkResult {
 class SvTreeWalker {
 public:
     static WalkResult walk(const std::string& source,
-                           const std::vector<SourceLine>& sourceMap = {},
+                           const std::vector<svfront::SourceLine>& sourceMap = {},
                            bool collectDocs = true,
                            const std::string& initialScope = "",
-                           ParsePrediction prediction = ParsePrediction::TwoStage);
+                           svfront::ParsePrediction prediction = svfront::ParsePrediction::TwoStage);
 };

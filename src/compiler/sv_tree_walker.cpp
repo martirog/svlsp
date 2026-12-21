@@ -1,5 +1,5 @@
 #include "compiler/sv_tree_walker.h"
-#include "compiler/doc_comment.h"
+#include <svfront/doc_comment.h>
 #include "compiler/sv_coverage_options.h"
 #include "SvBaseListener.h"
 #include "SvLexer.h"
@@ -464,7 +464,7 @@ public:
     // short single-token-ish `detail` strings populated elsewhere but not
     // for a multi-token parameter list a person reads character-by-character
     // in a signature-help popup.
-    SvRecordListener(const std::vector<SourceLine>& sourceMap,
+    SvRecordListener(const std::vector<svfront::SourceLine>& sourceMap,
                       antlr4::CommonTokenStream* tokens, bool collectDocs)
         : m_sourceMap(sourceMap), m_tokens(tokens), m_collectDocs(collectDocs) {}
 
@@ -472,7 +472,7 @@ public:
     // record): `errors` (the parse's) first, then the walker's own checks'
     // errors, each with its check's code: "coverage" (plan.md §6.72 S5),
     // "return" (§6.73 S3). The listener is spent afterwards.
-    WalkResult takeResult(std::vector<ParseError> errors) && {
+    WalkResult takeResult(std::vector<svfront::ParseError> errors) && {
         errors.insert(errors.end(), std::make_move_iterator(m_coverageErrors.begin()),
                       std::make_move_iterator(m_coverageErrors.end()));
         return {std::move(m_records),        std::move(errors),
@@ -866,8 +866,8 @@ public:
     std::tuple<std::string, int, int> tokenPos(antlr4::Token* tok) const {
         if (!tok) return {"", 0, 0};
         const int compiledLine = static_cast<int>(tok->getLine());
-        auto [file, line] = translateLine(compiledLine, m_sourceMap);
-        const int col = translateColumn(compiledLine,
+        auto [file, line] = svfront::translateLine(compiledLine, m_sourceMap);
+        const int col = svfront::translateColumn(compiledLine,
                                         static_cast<int>(tok->getCharPositionInLine()), m_sourceMap);
         return {file, line, col};
     }
@@ -1377,7 +1377,7 @@ public:
         if (auto [it, fresh] = m_cov.set.try_emplace(key, line); !fresh) {
             coverageError(memberTok->getSymbol(), member.size(),
                           headText + "." + member + " is already set on line " +
-                              std::to_string(translateLine(it->second, m_sourceMap).second) +
+                              std::to_string(svfront::translateLine(it->second, m_sourceMap).second) +
                               " (LRM 19.7)");
         }
     }
@@ -1725,8 +1725,8 @@ public:
         if (ctx->package_import_item().empty()) {
             auto* tok = ctx->getStart();
             const int compiledLine = static_cast<int>(tok->getLine());
-            auto [file, line] = translateLine(compiledLine, m_sourceMap);
-            const int col = translateColumn(compiledLine,
+            auto [file, line] = svfront::translateLine(compiledLine, m_sourceMap);
+            const int col = svfront::translateColumn(compiledLine,
                                             static_cast<int>(tok->getCharPositionInLine()),
                                             m_sourceMap);
             m_imports.push_back({"*", "*", line, file, true, currentScopeChain(), col, col});
@@ -1747,9 +1747,9 @@ public:
         std::string item = ctx->IDENTIFIER() ? ctx->IDENTIFIER()->getText() : "*";
         auto* tok = pkgId->getSymbol();
         const int compiledLine = static_cast<int>(tok->getLine());
-        auto [file, line] = translateLine(compiledLine, m_sourceMap);
+        auto [file, line] = svfront::translateLine(compiledLine, m_sourceMap);
         auto columnOf = [&](antlr4::Token* t) {
-            return translateColumn(static_cast<int>(t->getLine()),
+            return svfront::translateColumn(static_cast<int>(t->getLine()),
                                    static_cast<int>(t->getCharPositionInLine()), m_sourceMap);
         };
         const int pkgCol = columnOf(tok);
@@ -1804,13 +1804,13 @@ public:
         auto* tok = idCtx->getStart();
         int compiledLine = static_cast<int>(tok->getLine());
         int compiledCol  = static_cast<int>(tok->getCharPositionInLine());
-        auto [file, line] = translateLine(compiledLine, m_sourceMap);
-        int col = translateColumn(compiledLine, compiledCol, m_sourceMap);
+        auto [file, line] = svfront::translateLine(compiledLine, m_sourceMap);
+        int col = svfront::translateColumn(compiledLine, compiledCol, m_sourceMap);
 
         auto* nameTok = idCtx->getStop();
         int compiledNameLine = static_cast<int>(nameTok->getLine());
-        int nameLine = translateLine(compiledNameLine, m_sourceMap).second;
-        int nameCol  = translateColumn(compiledNameLine,
+        int nameLine = svfront::translateLine(compiledNameLine, m_sourceMap).second;
+        int nameCol  = svfront::translateColumn(compiledNameLine,
                                        static_cast<int>(nameTok->getCharPositionInLine()),
                                        m_sourceMap);
 
@@ -1829,8 +1829,8 @@ public:
         if (!id) return;
         auto* tok = id->getSymbol();
         const int compiledLine = static_cast<int>(tok->getLine());
-        auto [file, line] = translateLine(compiledLine, m_sourceMap);
-        const int col = translateColumn(compiledLine,
+        auto [file, line] = svfront::translateLine(compiledLine, m_sourceMap);
+        const int col = svfront::translateColumn(compiledLine,
                                         static_cast<int>(tok->getCharPositionInLine()),
                                         m_sourceMap);
         m_typeRefs.push_back({id->getText(), std::move(qualifier), line, col, file});
@@ -1912,8 +1912,8 @@ public:
         auto [tok, qualifier] = plainName(first, last);
         if (!tok) return;
         const int compiledLine = static_cast<int>(tok->getLine());
-        auto [file, line] = translateLine(compiledLine, m_sourceMap);
-        const int col = translateColumn(compiledLine,
+        auto [file, line] = svfront::translateLine(compiledLine, m_sourceMap);
+        const int col = svfront::translateColumn(compiledLine,
                                         static_cast<int>(tok->getCharPositionInLine()),
                                         m_sourceMap);
         m_typeRefs.push_back({tok->getText(), std::move(qualifier), line, col, file, true});
@@ -1998,7 +1998,7 @@ public:
     }
 
 private:
-    const std::vector<SourceLine>& m_sourceMap;
+    const std::vector<svfront::SourceLine>& m_sourceMap;
     antlr4::CommonTokenStream* m_tokens;
     bool                      m_collectDocs;
     std::vector<ParseRecord>  m_records;
@@ -2034,7 +2034,7 @@ private:
     std::vector<BindRecord>   m_binds;      // plan.md §6.74 S1
     std::string               m_bindTarget; // inside `bind <module> ...`: the module
     CovergroupState           m_cov;
-    std::vector<ParseError>   m_coverageErrors; // the walker's checks (coverage, return)
+    std::vector<svfront::ParseError>   m_coverageErrors; // the walker's checks (coverage, return)
     // The subroutine (or randsequence) each open `return` belongs to
     // (plan.md §6.73 S3).
     enum class ReturnFrame { Function, VoidFunction, Constructor, Task, Randsequence };
@@ -2116,8 +2116,8 @@ private:
     EndPos translatedEnd(antlr4::Token* stop) const {
         if (!stop) return {};
         const int compiledLine = static_cast<int>(stop->getLine());
-        auto [f, line] = translateLine(compiledLine, m_sourceMap);
-        const int col = translateColumn(compiledLine,
+        auto [f, line] = svfront::translateLine(compiledLine, m_sourceMap);
+        const int col = svfront::translateColumn(compiledLine,
                                         static_cast<int>(stop->getCharPositionInLine()),
                                         m_sourceMap);
         return {line, col + static_cast<int>(stop->getText().size())};
@@ -2308,8 +2308,8 @@ private:
         auto* tok = label ? label->getSymbol() : ctx->getStart();
         int compiledLine = static_cast<int>(tok->getLine());
         int compiledCol  = static_cast<int>(tok->getCharPositionInLine());
-        auto [file, line] = translateLine(compiledLine, m_sourceMap);
-        int col = translateColumn(compiledLine, compiledCol, m_sourceMap);
+        auto [file, line] = svfront::translateLine(compiledLine, m_sourceMap);
+        int col = svfront::translateColumn(compiledLine, compiledCol, m_sourceMap);
         const std::string name =
             label ? label->getText() : "@" + std::to_string(line) + "." + std::to_string(col);
         const EndPos end = translatedEnd(ctx->stop);
@@ -2361,8 +2361,8 @@ private:
         auto* tok = id->getSymbol();
         int compiledLine = static_cast<int>(tok->getLine());
         int compiledCol  = static_cast<int>(tok->getCharPositionInLine());
-        auto [file, line] = translateLine(compiledLine, m_sourceMap);
-        int col = translateColumn(compiledLine, compiledCol, m_sourceMap);
+        auto [file, line] = svfront::translateLine(compiledLine, m_sourceMap);
+        int col = svfront::translateColumn(compiledLine, compiledCol, m_sourceMap);
         const bool inItem = scope == m_itemAccessScope;
         m_records.push_back({kind, id->getText(), line, col, parent, detail, 0, scope, file,
                              ctx && m_collectDocs ? docFor(ctx) : std::string{},
@@ -2379,11 +2379,11 @@ private:
     void walkerCheckError(antlr4::Token* tok, size_t len, std::string message,
                           const char* code) {
         const int compiledLine = static_cast<int>(tok->getLine());
-        auto [file, line] = translateLine(compiledLine, m_sourceMap);
-        const int col = translateColumn(compiledLine,
+        auto [file, line] = svfront::translateLine(compiledLine, m_sourceMap);
+        const int col = svfront::translateColumn(compiledLine,
                                         static_cast<int>(tok->getCharPositionInLine()),
                                         m_sourceMap);
-        ParseError e{line, col, std::move(message), file, 1, col + static_cast<int>(len)};
+        svfront::ParseError e{line, col, std::move(message), file, 1, col + static_cast<int>(len)};
         e.code = code;
         m_coverageErrors.push_back(std::move(e));
     }
@@ -2447,9 +2447,9 @@ private:
     // boundary between them breaks the block.
     std::string docAbove(const antlr4::Token* anchor) const {
         const int anchorLine = static_cast<int>(anchor->getLine());
-        const auto [file, origLine] = translateLine(anchorLine, m_sourceMap);
+        const auto [file, origLine] = svfront::translateLine(anchorLine, m_sourceMap);
         auto inPlace = [&](int l) {
-            auto [f, o] = translateLine(l, m_sourceMap);
+            auto [f, o] = svfront::translateLine(l, m_sourceMap);
             return f == file && o == origLine - (anchorLine - l);
         };
         std::vector<std::string> comments;
@@ -2467,7 +2467,7 @@ private:
             expected = static_cast<int>(t->getLine()) - 1;
         }
         std::reverse(comments.begin(), comments.end());
-        return cleanDocComment(comments);
+        return svfront::cleanDocComment(comments);
     }
 
     // A comment following a one-line declaration on its line, after at most
@@ -2480,7 +2480,7 @@ private:
             antlr4::Token* t = m_tokens->get(i);
             if (t->getType() == antlr4::Token::EOF) break;
             if (isComment(t))
-                return t->getLine() == stop->getLine() ? cleanDocComment({t->getText()}) : "";
+                return t->getLine() == stop->getLine() ? svfront::cleanDocComment({t->getText()}) : "";
             if (t->getType() == SvLexer::WHITE_SPACE) {
                 if (t->getText().find('\n') != std::string::npos) break;
                 continue;
@@ -2562,7 +2562,7 @@ private:
                     }
                 }
             }
-            auto [file, origLine] = translateLine(line, m_sourceMap);
+            auto [file, origLine] = svfront::translateLine(line, m_sourceMap);
             m_instantiations.push_back({type, instName, origLine, file, m_conditionalGenerate > 0});
         }
     }
@@ -2573,13 +2573,13 @@ private:
 // ---------------------------------------------------------------------------
 
 WalkResult SvTreeWalker::walk(const std::string& source,
-                               const std::vector<SourceLine>& sourceMap,
+                               const std::vector<svfront::SourceLine>& sourceMap,
                                bool collectDocs,
                                const std::string& initialScope,
-                               ParsePrediction prediction) {
+                               svfront::ParsePrediction prediction) {
     // The parse (plan.md §6.47 S2): lexer, parser, the two-stage
     // prediction and the syntax errors, mapped through the source map.
-    ParsedSource parsed = parseSource(source, sourceMap, prediction);
+    svfront::ParsedSource parsed = svfront::parseSource(source, sourceMap, prediction);
 
     SvRecordListener listener(sourceMap, parsed.tokens.get(), collectDocs);
     for (size_t start = 0; !initialScope.empty();) {

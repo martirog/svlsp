@@ -1,9 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
-#include "compiler/content_hash.h"
-#include "compiler/file_utils.h"
+#include <svfront/content_hash.h>
+#include <svfront/file_utils.h>
 #include <filesystem>
 #include <fstream>
 #include <string>
+
+using namespace svfront;
 
 // plan.md §6.34 S1: a content hash that is the same in every process and
 // every build (std::hash promises neither), so a stored hash still means

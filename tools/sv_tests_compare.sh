@@ -7,9 +7,9 @@
 #   tools/sv_tests_compare.sh [--old GRAMMAR] [--new GRAMMAR] [--sll]
 #                             [--sv-tests DIR]
 #
-#   --old       the grammar to compare against (default: grammar/Sv.g4 at
+#   --old       the grammar to compare against (default: lib/svfront/grammar/Sv.g4 at
 #               git HEAD)
-#   --new       the grammar under test (default: grammar/Sv.g4 as it is)
+#   --new       the grammar under test (default: lib/svfront/grammar/Sv.g4 as it is)
 #   --sll       parse with SLL prediction only (svlsp's fast first stage);
 #               default LL, what decides svlsp's diagnostics
 #   --sv-tests  the sv-tests checkout (default: $SVLSP_SV_TESTS_DIR or
@@ -29,7 +29,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 sv_tests="${SVLSP_SV_TESTS_DIR:-$HOME/src/sv-tests}"
 uvm="${SVLSP_UVM_CORPUS_DIR:-/home/martin/src/verilator_test/uvm-core/src}"
 out="$root/build/sv_tests"
-old="" new="$root/grammar/Sv.g4" mode=()
+old="" new="$root/lib/svfront/grammar/Sv.g4" mode=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --old)      old="$(realpath "$2")"; shift 2 ;;
@@ -46,7 +46,7 @@ done
 mkdir -p "$out"
 if [[ -z "$old" ]]; then
     old="$out/Sv_HEAD.g4"
-    git -C "$root" show HEAD:grammar/Sv.g4 > "$old"
+    git -C "$root" show HEAD:lib/svfront/grammar/Sv.g4 > "$old"
 fi
 
 # Build both parsers (and pp_dump) up front: an empty list parses nothing.

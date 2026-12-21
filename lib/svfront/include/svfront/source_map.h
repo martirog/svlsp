@@ -3,6 +3,8 @@
 #include <utility>
 #include <vector>
 
+namespace svfront {
+
 // The preprocessor's source map and the parse's errors (plan.md §6.47 S1):
 // what the preprocessor and the parser share, apart from svlsp's records
 // (parse_record.h). ParseError lines and columns are in original source
@@ -69,3 +71,5 @@ inline int translateColumn(int compiledLine, int compiledCol,
     }
     return compiledCol + delta;
 }
+
+} // namespace svfront

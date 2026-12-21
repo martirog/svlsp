@@ -256,26 +256,26 @@ TEST_CASE("The coverage check is stored and returned under its own source",
                             "  endgroup\n"
                             "endmodule\n";
     const auto errs = f.ctrl.compile("/cov_d.sv", src);
-    std::vector<ParseError> cov;
+    std::vector<svfront::ParseError> cov;
     for (const auto& e : errs)
         if (e.code == "coverage") cov.push_back(e);
     REQUIRE(cov.size() == 2);
     CHECK(cov[0].line == 3);
     CHECK(cov[1].line == 4);
     CHECK(std::none_of(errs.begin(), errs.end(),
-                       [](const ParseError& e) { return e.code == "syntax"; }));
+                       [](const svfront::ParseError& e) { return e.code == "syntax"; }));
     const auto rows = f.sdb.diagnosticsForFile("/cov_d.sv");
     CHECK(std::count_if(rows.begin(), rows.end(),
                         [](const auto& r) { return r.source == "coverage"; }) == 2);
     // Cached: the same diagnostics, with the same code.
     const auto again = f.ctrl.compile("/cov_d.sv", src);
     CHECK(std::count_if(again.begin(), again.end(),
-                        [](const ParseError& e) { return e.code == "coverage"; }) == 2);
+                        [](const svfront::ParseError& e) { return e.code == "coverage"; }) == 2);
     // Fixed: gone.
     const auto fixed = f.ctrl.compile(
         "/cov_d.sv", "module cov_d(input logic clk); int v;\n"
                      "  covergroup g @(posedge clk); option.weight = 1; endgroup\n"
                      "endmodule\n");
     CHECK(std::none_of(fixed.begin(), fixed.end(),
-                       [](const ParseError& e) { return e.code == "coverage"; }));
+                       [](const svfront::ParseError& e) { return e.code == "coverage"; }));
 }

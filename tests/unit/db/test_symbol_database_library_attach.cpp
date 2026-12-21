@@ -208,7 +208,7 @@ TEST_CASE("attachLibraryDbs: findMacros sees an attached DB's macros, and skips 
         Database db(libPath);
         SymbolDatabase sdb(db);
         sdb.replaceMacros(sdb.upsertFile("/lib/uvm_macros.svh", "h"),
-                          {MacroRecord{"uvm_info", "", 155, 8, "", true,
+                          {svfront::MacroRecord{"uvm_info", "", 155, 8, "", true,
                                        {"ID", "MSG", "VERBOSITY"}, {std::nullopt, std::nullopt,
                                                                     std::nullopt}}});
     }
@@ -219,7 +219,7 @@ TEST_CASE("attachLibraryDbs: findMacros sees an attached DB's macros, and skips 
     }
 
     ProjectFixture f;
-    f.sdb.replaceMacros(f.sdb.upsertFile("/p/top.sv", "h"), {MacroRecord{"TOP", "1", 1, 8}});
+    f.sdb.replaceMacros(f.sdb.upsertFile("/p/top.sv", "h"), {svfront::MacroRecord{"TOP", "1", 1, 8}});
     f.sdb.attachLibraryDbs({oldLibPath, libPath});
 
     auto rows = f.sdb.findMacros("uvm_info");
@@ -238,7 +238,7 @@ TEST_CASE("attachLibraryDbs: findMacros reads a schema-v9 library's macros with 
         Database db(libPath);
         SymbolDatabase sdb(db);
         sdb.replaceMacros(sdb.upsertFile("/lib/m.svh", "h"),
-                          {MacroRecord{"V9M", "body", 3, 8, "", true, {"A"}, {std::nullopt}}});
+                          {svfront::MacroRecord{"V9M", "body", 3, 8, "", true, {"A"}, {std::nullopt}}});
         // Reshape into v9: macros without a body column.
         db.execute("CREATE TABLE m9 AS SELECT id, file_id, name, line, col, is_function_like, "
                    "params FROM macros; DROP TABLE macros; ALTER TABLE m9 RENAME TO macros;");
@@ -261,10 +261,10 @@ TEST_CASE("attachLibraryDbs: findMacrosByNamePrefix sees an attached DB's macros
         Database db(libPath);
         SymbolDatabase sdb(db);
         sdb.replaceMacros(sdb.upsertFile("/lib/uvm_macros.svh", "h"),
-                          {MacroRecord{"uvm_info", "", 155, 8}});
+                          {svfront::MacroRecord{"uvm_info", "", 155, 8}});
     }
     ProjectFixture f;
-    f.sdb.replaceMacros(f.sdb.upsertFile("/p/top.sv", "h"), {MacroRecord{"uvm_top_m", "1", 1, 8}});
+    f.sdb.replaceMacros(f.sdb.upsertFile("/p/top.sv", "h"), {svfront::MacroRecord{"uvm_top_m", "1", 1, 8}});
     f.sdb.attachLibraryDbs({libPath});
 
     auto rows = f.sdb.findMacrosByNamePrefix("uvm_");

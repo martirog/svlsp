@@ -35,10 +35,10 @@ struct F {
 
     // compile()'s Warnings (the primary file's 'reference' diagnostics; not
     // the import check's, plan.md §6.37).
-    std::vector<ParseError> compile(const std::string& path, const std::string& text,
+    std::vector<svfront::ParseError> compile(const std::string& path, const std::string& text,
                                     std::vector<std::string>* refreshed = nullptr)
     {
-        std::vector<ParseError> warnings;
+        std::vector<svfront::ParseError> warnings;
         for (auto& e : ctrl.compile(path, text, &config, nullptr, false, refreshed))
             if (e.severity == 2 && e.message.rfind("unknown package '", 0) != 0 &&
                 e.message.find("is not declared in package") == std::string::npos)

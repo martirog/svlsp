@@ -1,5 +1,5 @@
 #include "call_hierarchy.h"
-#include "compiler/path_names.h"
+#include <svfront/path_names.h>
 #include "lsp/macro_resolution.h"
 #include "lsp/references.h"
 #include "lsp/sv_keywords.h"
@@ -70,7 +70,7 @@ lsp::CallHierarchyItem itemOf(SymbolDatabase& db, const SymbolRow& row)
 // The row an item names: by its data, else by its uri and selection range.
 std::optional<SymbolRow> rowOfItem(SymbolDatabase& db, const lsp::CallHierarchyItem& item)
 {
-    std::string path = pathnames::fromClient(std::string{item.uri.path()});
+    std::string path = svfront::pathnames::fromClient(std::string{item.uri.path()});
     int line = static_cast<int>(item.selectionRange.start.line) + 1;
     int col  = static_cast<int>(item.selectionRange.start.character);
     if (item.data && item.data->isObject()) {

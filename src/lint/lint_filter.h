@@ -19,7 +19,7 @@
 #include <vector>
 
 struct FilterRow {
-    ParseError  diag;
+    svfront::ParseError  diag;
     std::string source;  // as stored: 'compile', 'call', 'lint', ...
     std::string subject; // a lint row's rule id
 };
@@ -30,7 +30,7 @@ bool lintFilterApplies(const LintRuleSet* rules, const std::string* text);
 
 // `rows` with the overrides of `rules` (may be null) and the suppression
 // comments of `text` (may be null) applied.
-std::vector<ParseError> filterDiagnostics(const LintRuleSet* rules, const std::string& path,
+std::vector<svfront::ParseError> filterDiagnostics(const LintRuleSet* rules, const std::string& path,
                                           const std::string* text, std::vector<FilterRow> rows);
 
 // The id a diagnostic is printed and suppressed by: a lint row's rule id,

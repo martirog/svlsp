@@ -1,7 +1,7 @@
 #include "lsp/lint_report.h"
 
-#include "compiler/file_utils.h"
-#include "compiler/path_names.h"
+#include <svfront/file_utils.h>
+#include <svfront/path_names.h>
 #include "db/database.h"
 #include "lint/lint_filter.h"
 #include "lint/lint_rules.h"
@@ -18,7 +18,7 @@ LintReport lintReport(const std::string& configPath, const std::string& dbPath)
     namespace fs = std::filesystem;
     LintReport report;
     try {
-        const std::string canon = pathnames::canonical(configPath);
+        const std::string canon = svfront::pathnames::canonical(configPath);
         const std::string baseDir = fs::path(canon).parent_path().string();
         const ProjectConfig config = ProjectRegistry::parseConfig(canon);
         std::optional<LintRuleSet> rules;
@@ -49,7 +49,7 @@ LintReport lintReport(const std::string& configPath, const std::string& dbPath)
                 ids.push_back(diagnosticId(r.source, r.subject));
                 r.diag.file = ids.back(); // carried through the filter
             }
-            const auto text = readFile(path);
+            const auto text = svfront::readFile(path);
             for (const auto& d : filterDiagnostics(rules ? &*rules : nullptr, path,
                                                    text ? &*text : nullptr, std::move(rows))) {
                 const int sev = std::clamp(d.severity, 1, 4);

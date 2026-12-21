@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # find-cxx20.sh — pick a C++ compiler that builds svlsp (C++20, checked by
-# compiling and linking cmake/cxx20_probe.cpp) and its matching C compiler.
+# compiling and linking lib/svfront/cmake/cxx20_probe.cpp) and its matching C compiler.
 #
 # Usage: tools/find-cxx20.sh
 #   Prints the CMake arguments for the chosen pair on stdout, one per line:
@@ -15,7 +15,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PROBE="${ROOT_DIR}/cmake/cxx20_probe.cpp"
+PROBE="${ROOT_DIR}/lib/svfront/cmake/cxx20_probe.cpp"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 

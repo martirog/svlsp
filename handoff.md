@@ -1,6 +1,6 @@
 # svlsp — Handoff Document
 
-**Last updated:** 2026-12-20 (§6.75 done: LL type-or-value ties narrowed out of the grammar -- LL on UVM warm 1.9 -> 0.85 s, walker dumps identical; 2026-12-19: §6.47 S0-S2 done: the parse apart from the walk; perf fix 80d4bf3 for a §6.72 lookup on every `A::B`, baselines `gen_tb`/`uvm_src_db`/`refresh_gen`/`refresh_uvm` refreshed; §6.74 done: `bind` -- connections resolve in the target, the `bind` checks, schema v30 `binds`; §6.73 done: implicit return types shown as `logic`, the `return` check; 2026-12-18: §6.72 done: covergroup `option`/`type_option` -- grammar, completion, hover, the `coverage` check, Coverpoint/Cross rows; 2026-12-08: §6.67-§6.70 done: re-exports, class-scoped lvalues, library/project duplicate rows, `--build-db --log-files`, built-in completion; 2026-12-07: §6.51-§6.66 done: every LSP request in plan.md's "LSP Coverage Review"; 2026-12-05: §6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
+**Last updated:** 2026-12-20 (§6.47 S3 done: `lib/svfront/` in-tree -- own CMake, `namespace svfront`, `<svfront/...>` headers, `svfront_tests`, builds alone; §6.75 done: LL type-or-value ties narrowed out of the grammar -- LL on UVM warm 1.9 -> 0.85 s, walker dumps identical; 2026-12-19: §6.47 S0-S2 done: the parse apart from the walk; perf fix 80d4bf3 for a §6.72 lookup on every `A::B`, baselines `gen_tb`/`uvm_src_db`/`refresh_gen`/`refresh_uvm` refreshed; §6.74 done: `bind` -- connections resolve in the target, the `bind` checks, schema v30 `binds`; §6.73 done: implicit return types shown as `logic`, the `return` check; 2026-12-18: §6.72 done: covergroup `option`/`type_option` -- grammar, completion, hover, the `coverage` check, Coverpoint/Cross rows; 2026-12-08: §6.67-§6.70 done: re-exports, class-scoped lvalues, library/project duplicate rows, `--build-db --log-files`, built-in completion; 2026-12-07: §6.51-§6.66 done: every LSP request in plan.md's "LSP Coverage Review"; 2026-12-05: §6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
 
 This file covers only **current state, what's next, and what you need to know
 to work in the repo**. The full design and implementation history of every
@@ -10,6 +10,13 @@ write-up) — read the relevant section there rather than looking for it here.
 ---
 
 ## Current state
+
+**§6.47 S3 is done** (2026-12-20; plan.md §6.47 "S3 outcome"). The
+preprocessor, grammar and parse live in `lib/svfront/` with their own
+CMake project, `namespace svfront`, `<svfront/...>` includes and
+`svfront_tests` (`ctest -R svfront`); svlsp takes it through
+`add_subdirectory`. Fixtures moved to `lib/svfront/tests/examples/`
+(`SV_EXAMPLES_DIR` in the Emacs scripts).
 
 **§6.75 is done** (2026-12-20; plan.md §6.75 has the write-up). §6.42's
 LL type-or-value ties, done before §6.47 S3 because they needed the walker
@@ -1164,8 +1171,11 @@ What §6.29 changed that other work must know about:
   submodule) -- planned 2026-12-03, re-read 2026-12-19; **S0-S2 done
   2026-12-19** (`ParseCache` gone, one antlr4 version, SQLite >= 3.35,
   `compiler/source_map.h`, `compiler/sv_parse.{h,cpp}`: `parseSource` /
-  `ParsedSource` apart from the walk; plan.md "S0-S2 outcome"), S3-S7 not
-  started;
+  `ParsedSource` apart from the walk; plan.md "S0-S2 outcome"); **S3 done
+  2026-12-20** (`lib/svfront/`: grammar, preprocessor, parse, their tests
+  and `tests/examples/`; `svfront::svfront` / `svfront::parser`,
+  `svfront_generate_parser()`, builds and tests alone; plan.md "S3
+  outcome"), S4-S7 not started;
   D1-D4/D6 taken (walker stays, `svfront`, keep history, S0-S2 next,
   svfront owns antlr4), D5 license open (S5 needs it). S0 clean-up
   (dead `ParseCache`, a compiler test using `lsp/`, one antlr4 version,
@@ -1234,7 +1244,7 @@ What §6.29 changed that other work must know about:
 ## What this project is
 
 A SystemVerilog LSP server in C++20: lsp-framework protocol layer, ANTLR4
-front-end (`grammar/Sv.g4`), SQLite symbol DB, and an Emacs daemon +
+front-end (`lib/svfront/grammar/Sv.g4`), SQLite symbol DB, and an Emacs daemon +
 lsp-mode as the automated functional-test client. `plan.md` is the full
 phased plan.
 
@@ -1248,8 +1258,13 @@ src/lsp/           server, server_state, document_store, diagnostics, change_deb
                    sv_keywords.h, sv_builtin_methods.h, sv_system_tasks.h,
                    sv_keyword_signatures.h, project_manifest_parser,
                    project_registry, library_db_builder
-src/compiler/      compiler_directive_stripper, sv_preprocessor, sv_tree_walker,
-                   parse_record, filelist_parser, project_config, file_utils
+src/compiler/      sv_tree_walker, parse_record, parse_worker, filelist_parser,
+                   project_config, sv_coverage_options (svlsp's side of the parse)
+lib/svfront/       svfront (plan.md §6.47): preprocessor, grammar/Sv.g4 and the
+                   generated parser, parseSource, source map, file/path helpers;
+                   namespace svfront, <svfront/...> headers, its own CMake and
+                   svfront_tests (tests/), the .sv examples (tests/examples/);
+                   builds on its own (`cmake -S lib/svfront -B ...`)
 src/db/            database, symbol_database, compilation_controller,
                    library_resolver, project_compiler, schema (v14)
 src/main.cpp       entry point (--version, --log-files, --build-db/--output)
@@ -1257,7 +1272,6 @@ tests/unit/        Catch2 unit tests
 tests/integration/ Emacs functional tests + fixtures/
 tests/uvm_corpus/  opt-in suite against an external UVM checkout (not in ctest)
 tools/             build.sh, emacs-test-daemon.sh, emacs-test-init.el, emacs-test-lib.sh
-examples/          .sv example files (also loaded by functional tests)
 docs/              per-phase docs, usage.md (end-user config/CLI), decisions/
 ```
 
@@ -1268,7 +1282,8 @@ cmake --preset debug && cmake --build --preset debug     # or: make configure bu
 tools/build.sh [debug|release] [--target NAME] [--output-dir DIR]   # from-scratch build
 tools/build.sh --check                        # prerequisites only (CMake, git, submodules, ANTLR/Java, C++20 compiler)
 
-build/debug/unit_tests                        # unit tests
+build/debug/unit_tests                        # unit tests (svlsp)
+build/debug/lib/svfront/svfront_tests         # svfront's unit tests (also in ctest)
 build/debug/unit_tests "[compiler][parser]"   # subset by tag
 
 DISPLAY=:99 make test-integration             # Emacs functional suite (needs Xvfb :99)
@@ -1290,7 +1305,7 @@ build/release/svlsp --log-files /path/to/log.txt
 build/release/svlsp --log-requests /path/to/requests.log   # per-request server time
 ```
 
-Compiler: any with C++20 (`cmake/cxx20_probe.cpp` must compile; GCC >= 10,
+Compiler: any with C++20 (`lib/svfront/cmake/cxx20_probe.cpp` must compile; GCC >= 10,
 Clang >= 14). Nothing pins it: `tools/find-cxx20.sh` picks one (`$CXX`/`$CC`
 if set, else g++, g++-NN, clang++, clang++-NN) for `tools/build.sh` and a
 fresh `make configure`; CMakeLists.txt rejects one that fails the probe.
@@ -1455,7 +1470,7 @@ macro's result. Macros are not expanded inside string literals.
 - **One svlsp process and one growing in-memory DB are shared across every test
   file** — give fixture symbols a unique prefix (`rrsh_`, `gapb_`, `diagvis_`,
   …) and check for collisions across `tests/integration/fixtures/**` and
-  `examples/**`.
+  `lib/svfront/tests/examples/**` (`$SV_EXAMPLES_DIR`).
 - Append new signature-help fixtures to the **end** of
   `fixtures/ref_rename_sighelp.sv` so existing hardcoded line numbers stay valid.
 - Completion probes (`probe: w.` text at a fixed position) go on lines
@@ -1477,7 +1492,7 @@ so every file is stored absolute; tests name files corpus-relative and
 convert with `uriForRelPath`/`expectedUriPath` from
 `tests/uvm_corpus/uvm_corpus_fixture.h`.
 
-## Grammar quirks still open (`grammar/Sv.g4`)
+## Grammar quirks still open (`lib/svfront/grammar/Sv.g4`)
 
 | Construct | Status |
 |---|---|
