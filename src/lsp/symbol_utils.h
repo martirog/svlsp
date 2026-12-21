@@ -253,6 +253,14 @@ bool isContainerDimensionTag(const std::string& layer);
 // is one layer. A single-layer detail is returned unchanged.
 std::string firstTypeLayer(const std::string& detail);
 
+// True when a receiver's type text (ReceiverType::builtin) is a language
+// type -- a `$` container/type tag, a built-in class (mailbox, semaphore,
+// process) or a scalar/string/event keyword -- rather than a type name that
+// resolved to nothing. Its members come from the built-in tables, so a
+// member name on it is never looked for among the project's declarations
+// (plan.md §6.76 S2).
+bool isBuiltinType(const std::string& typeText);
+
 // A lexical hit for a whole-identifier text search (findIdentifierOccurrences
 // below) -- 0-based LSP line/character of the occurrence's first character.
 struct TextOccurrence {

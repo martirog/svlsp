@@ -65,7 +65,7 @@ lsp::TextDocument_InlayHintResult InlayHintsProvider::getHints(const lsp::InlayH
     size_t nextCallee = 0;
     for (auto& [p, f] : parens) {
         if (f.callName) {
-            auto names = SignatureHelpProvider::formalsOfCallee(db, callees[nextCallee++]);
+            auto names = SignatureHelpProvider::formalsOfCall(db, path, text, f, callees[nextCallee++]);
             if (!names) continue;
             f.names = std::move(*names);
         }

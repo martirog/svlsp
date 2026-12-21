@@ -21,6 +21,14 @@ bool isValidSvIdentifier(const std::string& name)
     }
     return true;
 }
+
+// Why a name found only by the name-only fallback isn't renamed.
+std::string notResolved(const std::string& word)
+{
+    return "'" + word + "' could not be resolved here (an unknown type, package or "
+           "class on the way to it), so a rename can't tell its uses from other '" +
+           word + "'s";
+}
 } // namespace
 
 lsp::TextDocument_RenameResult RenameProvider::getRename(
@@ -34,11 +42,16 @@ lsp::TextDocument_RenameResult RenameProvider::getRename(
     }
 
     std::string word, libraryDecl;
+    bool exact = true;
     const auto occurrences = ReferencesProvider::findOccurrences(
         db, std::string{params.textDocument.uri.path()}, params.position.line,
         params.position.character, docText, textForPath, &word,
-        /*includeLibraries=*/false, &libraryDecl); // a library is never edited
+        /*includeLibraries=*/false, &libraryDecl, // a library is never edited
+        /*onlyCurrentFile=*/false, &exact);
     if (!occurrences) return nullptr; // not a known symbol
+    // A rename edits only what the resolver proved (plan.md §6.76 S1): not
+    // a symbol found by its name alone, and not a use found that way.
+    if (!exact) throw lsp::RequestError(lsp::MessageError::RequestFailed, notResolved(word));
     if (word == "new") {
         throw lsp::RequestError(lsp::MessageError::InvalidParams,
             "a class constructor is always named 'new' and can't be renamed");
@@ -53,6 +66,7 @@ lsp::TextDocument_RenameResult RenameProvider::getRename(
 
     lsp::Map<lsp::DocumentUri, lsp::Array<lsp::TextEdit>> changes;
     for (const auto& occ : *occurrences) {
+        if (!occ.exact) continue;
         lsp::TextEdit edit;
         edit.range   = makeRange(occ.line + 1, occ.character, static_cast<int>(word.size()));
         edit.newText = params.newName;
@@ -106,9 +120,10 @@ lsp::TextDocument_PrepareRenameResult RenameProvider::prepareRename(
                 "'" + word + "' is a system task or function");
     }
     std::string name;
+    bool exact = true;
     const auto lib = ReferencesProvider::libraryDeclarationAt(
         db, std::string{params.textDocument.uri.path()}, line, static_cast<unsigned>(b - lineStart),
-        docText, &name);
+        docText, &name, &exact);
     if (!lib)
         throw lsp::RequestError(lsp::MessageError::RequestFailed,
             macro ? "no `define of '" + word + "' is known (a command-line or undefined macro)"
@@ -116,6 +131,7 @@ lsp::TextDocument_PrepareRenameResult RenameProvider::prepareRename(
     if (name == "new")
         throw lsp::RequestError(lsp::MessageError::RequestFailed,
             "a class constructor is always named 'new' and can't be renamed");
+    if (!exact) throw lsp::RequestError(lsp::MessageError::RequestFailed, notResolved(word));
     if (!lib->empty())
         throw lsp::RequestError(lsp::MessageError::RequestFailed,
             "'" + name + "' is declared in the library file " + *lib + ", which can't be edited");

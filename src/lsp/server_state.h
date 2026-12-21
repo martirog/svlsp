@@ -90,6 +90,13 @@ public:
     // `window/workDoneProgress/create` and `$/progress` (plan.md §6.34 S4).
     bool workDoneProgressSupported() const { return m_workDoneProgress; }
 
+    // The client's `workspace.{semanticTokens,inlayHint,codeLens}.
+    // refreshSupport` (plan.md §6.76 S4): it re-asks for what is on screen
+    // when the server says another file's change made it stale.
+    bool semanticTokensRefreshSupported() const { return m_semanticTokensRefresh; }
+    bool inlayHintRefreshSupported() const { return m_inlayHintRefresh; }
+    bool codeLensRefreshSupported() const { return m_codeLensRefresh; }
+
     // The client's `workspace.didChangeWatchedFiles.dynamicRegistration`:
     // the server can ask it to watch files (plan.md §6.34 S6).
     bool watchedFilesSupported() const { return m_watchedFiles; }
@@ -109,6 +116,9 @@ private:
     int                m_saveWaitTimeoutMs{1000};
     int                m_debounceMs{300};
     bool               m_workDoneProgress{false};
+    bool               m_semanticTokensRefresh{false};
+    bool               m_inlayHintRefresh{false};
+    bool               m_codeLensRefresh{false};
     bool               m_labelDetails{false};
     bool               m_lineFoldingOnly{false};
     std::string        m_databasePath;

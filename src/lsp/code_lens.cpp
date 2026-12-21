@@ -73,9 +73,12 @@ lsp::TextDocument_CodeLensResult CodeLensProvider::getLenses(const std::string& 
             if (!done.insert(m->name).second) continue;
             std::vector<SymbolRow> overrides;
             std::set<std::string> classes;
+            // Bodies only, as go-to-implementation lists them (plan.md §6.76
+            // D3): a subclass's `pure virtual` or extern prototype alone is
+            // no override to open.
             for (auto& r : db.findSymbolsByName(m->name))
-                if ((r.kind == "Function" || r.kind == "Task") && subScopes.count(r.scope) &&
-                    classes.insert(r.scope).second)
+                if ((r.kind == "Function" || r.kind == "Task") && r.endLine > 0 &&
+                    subScopes.count(r.scope) && classes.insert(r.scope).second)
                     overrides.push_back(r);
             if (overrides.empty()) continue;
             out.push_back(lens(*m, "overridden in " + std::to_string(overrides.size()), overrides));

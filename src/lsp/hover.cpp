@@ -3,6 +3,8 @@
 #include "lsp/macro_resolution.h"
 #include "lsp/symbol_resolution.h"
 #include "lsp/symbol_utils.h"
+#include "lsp/sv_system_tasks.h"
+#include <cctype>
 
 namespace {
 
@@ -154,6 +156,69 @@ bool isReturnVariableUse(const SymbolRow& fn, const std::string& path, const std
 
 } // namespace
 
+namespace {
+
+// The identifier at a 0-based position: its bounds on the line, or none.
+std::optional<std::pair<size_t, size_t>> wordBoundsAt(const std::string& text, unsigned line,
+                                                      unsigned character, size_t& lineStart)
+{
+    lineStart = 0;
+    for (unsigned l = 0; l < line; ++l) {
+        lineStart = text.find('\n', lineStart);
+        if (lineStart == std::string::npos) return std::nullopt;
+        ++lineStart;
+    }
+    size_t lineEnd = text.find('\n', lineStart);
+    if (lineEnd == std::string::npos) lineEnd = text.size();
+    const size_t at = lineStart + character;
+    if (at > lineEnd) return std::nullopt;
+    auto id = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$'; };
+    size_t b = at, e = at;
+    while (b > lineStart && id(text[b - 1])) --b;
+    while (e < lineEnd && id(text[e])) ++e;
+    if (b == e) return std::nullopt;
+    return std::pair{b, e};
+}
+
+lsp::Hover markdownHover(std::string content, unsigned line, size_t col, size_t length)
+{
+    lsp::Hover hover;
+    hover.contents = lsp::MarkupContent{lsp::MarkupKind::Markdown, std::move(content)};
+    hover.range = makeRange(static_cast<int>(line) + 1, static_cast<int>(col),
+                            static_cast<int>(length));
+    return hover;
+}
+
+// What the language defines and no declaration names (plan.md §6.76 S3):
+// a built-in type's member, a class's randomize-family method, a `$`
+// system task or function.
+lsp::TextDocument_HoverResult builtinHover(SymbolDatabase& db, const std::string& path,
+                                           const std::string& text, unsigned line,
+                                           unsigned character)
+{
+    size_t lineStart = 0;
+    const auto bounds = wordBoundsAt(text, line, character, lineStart);
+    if (!bounds || insideCommentOrString(text, bounds->first)) return nullptr;
+    const auto [b, e] = *bounds;
+    if (text[b] == '$') {
+        const SystemTask* task = findSystemTask(std::string_view(text).substr(b, e - b));
+        if (!task) return nullptr;
+        std::string content = "**System task** `" + std::string(task->name) + "(" +
+                              std::string(task->params) + ")`";
+        if (!task->doc.empty()) content += "\n\n" + std::string(task->doc);
+        return markdownHover(std::move(content), line, b - lineStart, e - b);
+    }
+    const auto member = builtinMemberAt(db, path, text, line, character);
+    if (!member) return nullptr;
+    const bool method = member->member->kind == lsp::CompletionItemKind::Method;
+    std::string content = std::string("**") + (method ? "Method" : "Property") + "** `" +
+                          std::string(member->member->detail) + "`\n\nbuilt in, of *" +
+                          member->typeName + "*";
+    return markdownHover(std::move(content), line, b - lineStart, e - b);
+}
+
+} // namespace
+
 lsp::TextDocument_HoverResult HoverProvider::getHover(
     const lsp::HoverParams& params, SymbolDatabase& db, const std::string& docText)
 {
@@ -164,9 +229,13 @@ lsp::TextDocument_HoverResult HoverProvider::getHover(
 
     const auto resolved = resolveSymbolAt(db, curPath, docText,
                                           params.position.line, params.position.character);
-    if (!resolved)
+    if (!resolved) {
+        auto builtin = builtinHover(db, curPath, docText, params.position.line,
+                                    params.position.character);
+        if (!builtin.isNull()) return builtin;
         return coverageOptionHover(db, curPath, docText, params.position.line,
                                    params.position.character);
+    }
     const SymbolRow& best = resolved->row;
 
     // A formal the specialization binds shows as its actual, and a last

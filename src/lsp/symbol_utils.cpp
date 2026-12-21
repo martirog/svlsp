@@ -1,6 +1,7 @@
 #include "lsp/symbol_utils.h"
 #include <svfront/path_names.h>
 #include "lsp/sv_builtin_methods.h"
+#include <set>
 #include <lsp/fileuri.h>
 #include <algorithm>
 #include <cctype>
@@ -536,6 +537,20 @@ std::string firstTypeLayer(const std::string& detail)
 {
     const size_t colon = nextLayerSeparator(detail, 0);
     return colon == std::string::npos ? detail : detail.substr(0, colon);
+}
+
+bool isBuiltinType(const std::string& typeText)
+{
+    const std::string first = firstTypeLayer(typeText);
+    if (first.empty()) return false;
+    if (first[0] == '$' || !builtinMethodsFor(first).empty()) return true;
+    size_t end = 0;
+    while (end < first.size() && isIdChar(first[end])) ++end;
+    static const std::set<std::string, std::less<>> kTypes = {
+        "bit",  "logic",     "reg",      "int",      "integer", "byte",   "shortint",
+        "longint", "real",   "shortreal", "realtime", "time",   "chandle", "string",
+        "event", "void",     "signed",   "unsigned", "wire",    "tri"};
+    return kTypes.count(std::string_view(first).substr(0, end)) > 0;
 }
 
 std::string peelDimensionLayers(const std::string& detail, int depth)

@@ -209,6 +209,7 @@ add_library(svlsp_lib STATIC
     src/lsp/document_store.cpp
     src/lsp/fuzzy_match.cpp
     src/lsp/hover.cpp
+    src/lsp/cancellation.cpp
     src/lsp/implementation.cpp
     src/lsp/macro_resolution.cpp
     src/lsp/references.cpp
@@ -302,6 +303,7 @@ add_executable(unit_tests
     tests/unit/lsp/test_import_check.cpp
     tests/unit/lsp/test_unix_socket.cpp
     tests/unit/lsp/test_rename.cpp
+    tests/unit/lsp/test_fallback_consistency.cpp
     tests/unit/lsp/test_prepare_rename.cpp
     tests/unit/lsp/test_signature_help.cpp
     tests/unit/lsp/test_macro_resolution.cpp

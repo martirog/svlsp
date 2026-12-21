@@ -13833,6 +13833,214 @@ unit 1514/1514 (release, and debug with ASan + UBSan), corpus 4445 / 38
 small / uvm no regression (a first run flagged incomingCalls p90 338 vs
 256 ms; the rerun 276 ms, ok -- a DB query the parse doesn't touch).
 
+### 6.76 LSP Feature Review (2026-12-20): Fallbacks, Shared Structures, Tests
+
+**Status:** S1-S5 done 2026-12-21, with D1 and D3 as recommended and D2 (b)
+(the user: "diagnostic should not guess. but if you have a file that is
+unknown the hover and hints can do the guess"). S1's rule changed while it
+was being done: see "Outcome". The review below is from 2026-12-20. It
+answered a full review of the LSP features: what is missing, whether the
+features use the same structures, how the fallbacks make them differ,
+and whether every feature has tests. Two findings were bugs, both
+confirmed with throwaway unit probes (since removed).
+
+**Outcome (2026-12-21).**
+- **Diagnostics never guess (checked, no change).** References' search
+  isn't used by any check. The missing-argument check (`resolveCallees`)
+  takes exact callees only. The type check (`checkTypeRefs`) reports
+  what isn't in scope. Its name-only searches only stay quiet for a
+  qualifier it can't follow, or add "declared in X" to a message. The
+  import check's name search only adds that hint too.
+- **S1 (rename).**
+  - Rename and prepareRename refuse a target found only by its name.
+    The error says it "could not be resolved here".
+  - `ResolvedSymbol::declaredLater` / `proven()`: a bare name with no
+    visible declaration whose declaration sits further down a scope
+    around the use (a module's signal written in an `initial` above it,
+    allowed by the declare-before-use rule) is no guess. Rename takes it,
+    and `test_50`'s "a project symbol still renames" needs it.
+  - **The rule changed while S1 was done.** Dropping every guessed use
+    made `get_full_name`'s UVM rename skip 42 of its 709 uses: macro
+    bodies (`OBJ.get_full_name()`, `RVALUE.`, `this.`), `with (item.)`
+    iterators and a few locals. The rename would have been incomplete.
+    Instead, a use goes with what go-to-definition takes it to:
+    `Occurrence::exact` (what rename edits) is set when the target is
+    `proven()` and the use is proven or its guess is in the target's
+    override family. `pa`'s rename takes `h.pcnt` when definition on it
+    lands on `pa::pcnt`, and `pb`'s rename then doesn't. The corpus's
+    "rename edits every reference" holds again (709 = 709).
+- **S2 (built-in receivers).** `isBuiltinType` (`symbol_utils`): a `$`
+  tag, a built-in class (`mailbox`, `semaphore`, `process`), or a scalar,
+  string or event keyword. The resolver's member step gives nullopt for
+  such a receiver, never `fallback`.
+- **S3 (built-in members).**
+  - `builtinMemberAt` / `builtinMemberParams` (`symbol_resolution`): a
+    built-in type's member, or a class's randomize-family method the
+    class chain doesn't declare.
+  - Hover shows "**Method** `insert(index, item)` built in, of *queue*",
+    and `$name` from `sv_system_tasks.h` ("**System task**").
+  - Signature help for `x.m(` on a built-in type; inlay hints too, via
+    `formalsOfCall`.
+- **D2 (b).** `SignatureHelpProvider::guessCallee` is signature help's
+  one name-only guess (a bare, unresolved call). `formalsOfCall` gives
+  inlay hints the same answer. A qualified or dotted call that can't be
+  followed gets no guess in either.
+- **D3 (a).** Code lens counts overriding bodies only (`endLine > 0`), as
+  implementation lists them.
+- **S4.** `ServerState` reads `workspace.{semanticTokens,inlayHint,codeLens}
+  .refreshSupport`. `LanguageServer::requestViewRefresh` sends the
+  supported refresh requests, coalesced by `m_viewRefreshDebouncer`
+  (200 ms), after a committed compile outside a load and once at a
+  load's end. lsp-mode advertises the code-lens refresh by default, the
+  semantic-tokens one only with `lsp-semantic-tokens-honor-refresh-requests`,
+  and never the inlay-hint one.
+- **S5.** `src/lsp/cancellation.{h,cpp}`: a thread-local token
+  (`cancellation::Scope`, `throwIfRequested`).
+  - `LanguageServer::answerCancellable` runs references, rename,
+    incomingCalls and workspace/symbol on their own thread under a
+    token. Before, they ran on the message thread, so a cancel couldn't
+    even be read.
+  - `$/cancelRequest` sets the token. `findOccurrences` checks it per
+    file and incomingCalls per occurrence, and the request answers
+    `RequestCancelled` (-32800). lsp-framework is unchanged.
+- **Tests.**
+  - Unit: `test_fallback_consistency.cpp`, 13 cases covering every
+    probe shape and each feature's guess rule: rename refusal and its
+    definition rule, declared-later, references and highlight, hover and
+    definition, call/type hierarchy and implementation on a guess,
+    built-in hover / definition / references / rename / signature help
+    / inlay hints, `builtinMemberParams`, the unimported call across
+    hover / signature help / inlay hints / the missing-argument check, a
+    qualified or dotted call with no guess, code lens against
+    implementation, cancellation of the search.
+  - Server: `test_server_debounce.cpp` "$/cancelRequest answers a pending
+    references request RequestCancelled" (the compile held by a
+    `SourceGate`) and the refresh requests with and without the
+    capabilities; 15 runs, no flake.
+  - Emacs: `test_90_fallbacks.sh` (9 cases, `svlsp.refresh` among them,
+    and the code-lens refresh through lsp-mode).
+- **Verified.** Unit 1295/1295 (debug; release too); corpus 38/38,
+  4445 assertions (`build/release/corpus_2026-12-21.log`); Emacs 438/438
+  with test_90 then reworded and rerun 9/9; `make perf-check` no
+  regression (inlayHint on the testbench 13.4 vs 9.0 ms, within the
+  rule: the guess's name query for unresolved bare calls).
+
+**What is answered.** 33 requests, plus `executeCommand` (`svlsp.refresh`,
+`svlsp.waitForIndexing`, `svlsp.showImplementations`), `willRenameFiles`,
+`didChangeWatchedFiles`, pushed diagnostics, and lsp-treemacs's
+pre-3.17 `textDocument/typeHierarchy`. The earlier review's "not
+planned" list still holds. Missing beyond that list:
+- `$/cancelRequest` is ignored: `third_party/lsp-framework` has no
+  handling for it, so a slow references search or incomingCalls can't
+  be cancelled.
+- No `workspace/semanticTokens/refresh`, `inlayHint/refresh` or
+  `codeLens/refresh`. Tokens, hints and lenses stay as computed until
+  the buffer is edited, even after indexing finishes or another file
+  changes.
+- Left open on purpose: §6.63 S2/S3 (semantic tokens for uses, not just
+  declarations) and §6.64 S2 (reference-count lenses).
+- No hover for a system task (`$display`) or a built-in method
+  (`s.len()`), though signature help has the `$` table
+  (`sv_system_tasks.h`) and completion has the method tables
+  (`sv_builtin_methods.h`). No signature help for a built-in method
+  call (`q.push_back(`).
+
+**One resolver, three answers to "not understood".**
+`resolveSymbolAt` returns `exact = false` (`Resolver::fallback`, the
+best same-named row anywhere) when it can't follow a qualifier, a
+receiver or a bare name (`symbol_resolution.cpp:1561-1666`). Each
+feature then takes one of three positions:
+
+| Feature | Entry point | A non-exact result |
+|---|---|---|
+| hover, definition, declaration, typeDefinition, implementation | `resolveSymbolAt` (+ `typeDefinitionOf`, `implementationsOf`) | used as if exact (by design, §6.26 / declare-before-use follow-up) |
+| prepareCallHierarchy, outgoingCalls, prepareTypeHierarchy | `resolveSymbolAt` / `resolveSymbolsAt` | used |
+| references, documentHighlight, rename, incomingCalls | `findOccurrences` | target: used; a hit: kept, and the override-family filter skipped (it runs only when both are exact) |
+| prepareRename | `libraryDeclarationAt` | not checked |
+| signature help | `resolveCallName` | refused, then its **own** name-only fallback for an unqualified call (`findSymbolsByName` + `hasSignature` + `pickBestSymbol`, `signature_help.cpp:443-447`) |
+| inlay hints | `formalsOfCallee` | refused, no fallback |
+| missing-argument check | `resolveCallees` | refused (as its header comment and handoff say) |
+| completion | `dotCompletionContext` + `resolveReceiverType`, `findSymbolsVisibleAt` | no name fallback; an unknown receiver gives nothing |
+| code lens | `allSubclasses` + a name query in subclass scopes | n/a; counts a subclass's prototype too, where implementation lists bodies only |
+| semantic tokens, folding, selection, linked editing, document links | the file's rows / text scanners | no resolution |
+
+Example (probe): with `qf` declared in a package that isn't imported,
+`n = qf(1, 2);` gets a hover and definition for `qp::qf`, signature help
+for `qp::qf`, no inlay hints, and no missing-argument check. That is
+four features giving three different answers for one call.
+
+**Bug 1: rename goes through the name-only fallback.**
+`findOccurrences` keeps non-exact hits, and rename applies every hit:
+- Renaming from `h.pcnt`, where `h`'s type is unknown, renames the
+  unrelated `pa.pcnt` and `pb.pcnt` and their declarations.
+- Renaming `pa`'s own `pcnt` declaration also edits the guessed
+  `h.pcnt`.
+- Renaming `qbag::size` (a class method) edits `q.size()` on an
+  `int q[$]` (Bug 2's fallback seen from the other side).
+
+`prepareRename` lets all three through. None of the rename or
+references tests has a non-exact target or hit.
+
+**Bug 2: a built-in receiver falls back by name.** On `q.size()` with
+`int q[$]`, hover and definition land on an unrelated
+`qbag::size`. `receiverType` understands `q` (builtin
+`$queue:int`, no owner), but `if (!type || !type->owner) return
+fallback(word);` treats an understood built-in receiver as if nothing
+was understood. Only an unresolvable type name should fall back. A
+known built-in (`$`-tag, `string`, `mailbox`, `semaphore`, `process`,
+`event`) has nothing to fall back to.
+
+**Tests per request.** Every request has at least one unit file and one
+Emacs script. Exceptions:
+- `svlsp.refresh`: unit only.
+- `svlsp.waitForIndexing`: Emacs only, but 11 scripts use it.
+
+`svlsp.showImplementations` runs from `test_84`'s lens command. The
+legacy type hierarchy and semantic tokens are covered by `test_73` and
+`test_85`. The UVM corpus covers 7 requests: completion, definition,
+hover, documentSymbol, references, rename, doc comments. Weak spots:
+- No test takes a non-exact path, in rename, references, prepareRename,
+  call or type hierarchy, or implementation. This hid Bug 1.
+- No test checks that signature help, inlay hints and the
+  missing-argument check agree on the same call.
+- Hover and definition on a built-in method call aren't tested (Bug 2).
+- Declaration, typeDefinition, implementation, documentHighlight,
+  prepareRename, codeAction and codeLens each have one unit file and one
+  Emacs script, with no corpus case.
+
+**Steps (proposed):**
+- **S1 (Bug 1).** Rename and prepareRename refuse a non-exact target.
+  Rename drops non-exact hits: a rename edits only what the resolver
+  proved. References and documentHighlight keep them (D1). Unit tests:
+  the three probe shapes, plus prepareRename on `h.pcnt`.
+- **S2 (Bug 2).** An understood built-in receiver gives nullopt, or the
+  built-in method (S3), never `fallback`. Unit tests: hover,
+  definition, references and rename on `q.size()` beside a class with
+  `size`.
+- **S3.** Hover from the built-in tables for `$name` and for a built-in
+  method. Signature help for a built-in method call, from
+  `sv_builtin_methods.h`.
+- **S4.** Send `semanticTokens/refresh`, `inlayHint/refresh` and
+  `codeLens/refresh` when indexing or a dependency's recompile finishes,
+  if the client says it supports them (`workspace.*.refreshSupport`).
+- **S5.** `$/cancelRequest`, in lsp-framework: a cancelled request
+  answers `RequestCancelled`, and the long searches check a flag
+  between files.
+
+**Decisions:**
+- **D1.** References and highlight with non-exact hits: (a) keep them,
+  as now, so a search shows guesses (recommended: a reference list is
+  read, not applied); (b) drop them, like rename; (c) list them last.
+- **D2.** Inlay hints for an unqualified call that only signature help's
+  fallback finds: (a) no hints, as now (recommended: hints show without
+  being asked, so a guessed formal would mislead); (b) match signature
+  help.
+- **D3.** Code lens's override count: (a) count bodies only, as
+  implementation does (recommended: then the lens and the list it opens
+  agree); (b) keep counting any declaration.
+
+**Recommended order:** S1, S2, S3, S4, S5.
+
 ---
 
 ## Appendix A — Technology Stack Summary

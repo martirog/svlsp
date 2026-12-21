@@ -1629,6 +1629,9 @@ std::optional<ResolvedSymbol> Resolver::resolveAt(size_t offset, int depth)
         auto type = receiverType(dotCtx->segments, at);
         // An option's member is no row, and no other `weight` (§6.72).
         if (type && parseCoverageOptionTag(type->builtin)) return std::nullopt;
+        // A language type's member (`q.size`, `s.len`) is no declaration:
+        // never a same-named method elsewhere (plan.md §6.76 S2).
+        if (type && !type->owner && isBuiltinType(type->builtin)) return std::nullopt;
         if (!type || !type->owner) return fallback(word);
         const SymbolRow& owner = *type->owner;
         const KindFilter prefer = followedByParen ? KindFilter::Callable : KindFilter::Value;
@@ -1663,6 +1666,21 @@ std::optional<ResolvedSymbol> Resolver::resolveAt(size_t offset, int depth)
     for (auto& r : m_db.findSymbolsByName(word))
         if (r.filePath == m_path && r.line == at.line && r.col == at.col)
             return ResolvedSymbol{r, true};
+    // Declared further down a scope around the use (plan.md §6.76 S1): not
+    // visible here, but the declaration the use means.
+    for (const auto& scope : scopeChain(m_path, at)) {
+        std::optional<SymbolRow> later;
+        for (auto& r : m_db.findSymbolsInScope(scope, word))
+            if (r.filePath == m_path && kindMatches(r, filter) &&
+                (r.line > at.line || (r.line == at.line && r.col > at.col)) &&
+                (!later || r.line < later->line || (r.line == later->line && r.col < later->col)))
+                later = r;
+        if (later) {
+            ResolvedSymbol s{*later, false};
+            s.declaredLater = true;
+            return s;
+        }
+    }
     return fallback(word);
 }
 
@@ -1756,6 +1774,99 @@ std::vector<std::optional<ResolvedSymbol>> resolveSymbolsAt(
         results.push_back(offset ? resolver.resolveAt(*offset, 0) : std::nullopt);
     }
     return results;
+}
+
+namespace {
+
+// A built-in type's name as a reader writes it.
+std::string builtinTypeName(const std::string& typeText)
+{
+    const std::string first = firstTypeLayer(typeText);
+    static const std::pair<const char*, const char*> kNames[] = {
+        {CONTAINER_QUEUE, "queue"},          {CONTAINER_ASSOC, "associative array"},
+        {CONTAINER_DYNAMIC_ARRAY, "dynamic array"}, {CONTAINER_FIXED_ARRAY, "array"},
+        {CONTAINER_STRING, "string"},        {CONTAINER_EVENT, "event"},
+        {CONTAINER_ENUM, "enum"},            {CONTAINER_COVERGROUP, "covergroup"},
+        {CONTAINER_RAND_VAR, "rand variable"}, {CONTAINER_CONSTRAINT, "constraint"}};
+    for (const auto& [tag, name] : kNames)
+        if (first == tag) return name;
+    return first;
+}
+
+} // namespace
+
+std::optional<BuiltinMemberAt> builtinMemberAt(SymbolDatabase& db, const std::string& path,
+                                               const std::string& text, unsigned line,
+                                               unsigned character)
+{
+    const std::string blanked = blankCommentsAndStrings(text);
+    auto offset = offsetOf(blanked, line, character);
+    if (!offset) return std::nullopt;
+    size_t b = *offset, e = *offset;
+    while (b > 0 && isIdChar(blanked[b - 1])) --b;
+    while (e < blanked.size() && isIdChar(blanked[e])) ++e;
+    if (b == e) return std::nullopt;
+    const std::string word = blanked.substr(b, e - b);
+    size_t before = b;
+    skipWsBack(blanked, before);
+    if (before == 0 || blanked[before - 1] != '.') return std::nullopt;
+
+    const lsp::Position endPos = positionForOffset(blanked, e);
+    const auto dot = dotCompletionContext(blanked, endPos.line, endPos.character);
+    if (!dot || dot->prefix != word) return std::nullopt;
+    const auto type = resolveReceiverType(db, path, blanked, dot->segments, posAt(blanked, b));
+    if (!type) return std::nullopt;
+    auto find = [&](std::span<const BuiltinMethod> table) -> const BuiltinMethod* {
+        for (const auto& m : table)
+            if (m.name == word) return &m;
+        return nullptr;
+    };
+    if (!type->owner) {
+        if (!isBuiltinType(type->builtin)) return std::nullopt;
+        if (const auto* m = find(builtinMethodsFor(firstTypeLayer(type->builtin))))
+            return BuiltinMemberAt{m, builtinTypeName(type->builtin)};
+        return std::nullopt;
+    }
+    if (type->owner->kind != "Class") return std::nullopt;
+    // Only when the class (or an ancestor) doesn't declare it.
+    const std::string scope = type->owner->scope.empty()
+                                  ? "$unit::" + type->owner->name
+                                  : type->owner->scope + "::" + type->owner->name;
+    for (const auto& cls : db.baseClassChain(scope, path))
+        if (!db.findSymbolsInScope(cls, word).empty()) return std::nullopt;
+    if (const auto* m = find(RANDOMIZE_METHODS)) return BuiltinMemberAt{m, type->owner->name};
+    return std::nullopt;
+}
+
+std::vector<std::string> builtinMemberParams(const BuiltinMethod& member)
+{
+    std::vector<std::string> out;
+    const std::string_view d = member.detail;
+    const size_t open = d.find('(');
+    if (open == std::string_view::npos) return out;
+    int depth = 0;
+    size_t start = open + 1;
+    for (size_t i = open; i < d.size(); ++i) {
+        const char c = d[i];
+        if (c == '(' || c == '[' || c == '{') {
+            if (depth++ == 0) start = i + 1;
+        } else if (c == ')' || c == ']' || c == '}') {
+            if (--depth == 0) {
+                std::string p{d.substr(start, i - start)};
+                while (!p.empty() && p.front() == ' ') p.erase(0, 1);
+                while (!p.empty() && p.back() == ' ') p.pop_back();
+                if (!p.empty()) out.push_back(p);
+                break;
+            }
+        } else if (c == ',' && depth == 1) {
+            std::string p{d.substr(start, i - start)};
+            while (!p.empty() && p.front() == ' ') p.erase(0, 1);
+            while (!p.empty() && p.back() == ' ') p.pop_back();
+            out.push_back(p);
+            start = i + 1;
+        }
+    }
+    return out;
 }
 
 std::vector<std::optional<SymbolRow>> resolveCallees(SymbolDatabase& db, const std::string& path,

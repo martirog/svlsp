@@ -43,11 +43,18 @@ public:
 
     // One kept occurrence: 0-based LSP line/character of its first
     // character, and whether a declaration of the name sits exactly there.
+    // `exact` (what rename may edit, plan.md §6.76 S1): the searched symbol
+    // resolved exactly or to a declaration further down a scope around it
+    // (ResolvedSymbol::proven), and this occurrence did too, or was found
+    // only by its name but its definition (the guess) is in the searched
+    // symbol's override family -- a use goes with what go-to-definition
+    // takes it to. References and highlight list every occurrence.
     struct Occurrence {
         std::string path;
         int         line;
         int         character;
         bool        isDeclaration;
+        bool        exact = true;
     };
 
     // The filtered occurrence set both references and rename use (rename
@@ -64,15 +71,17 @@ public:
     // (findOccurrences' `libraryDeclPath`, without searching for
     // occurrences): a method's override family root, or a macro's `define,
     // in a file only an attached library DB has. "" when the project has
-    // the declaration; nullopt when the position doesn't resolve.
+    // the declaration; nullopt when the position doesn't resolve. `*exact`
+    // is false when it resolved only through the name-only fallback (not
+    // ResolvedSymbol::proven).
     static std::optional<std::string> libraryDeclarationAt(
         SymbolDatabase& db, const std::string& curPath, unsigned line, unsigned character,
-        const std::string& docText, std::string* name);
+        const std::string& docText, std::string* name, bool* exact = nullptr);
 
     static std::optional<std::vector<Occurrence>> findOccurrences(
         SymbolDatabase& db, const std::string& curPath, unsigned line, unsigned character,
         const std::string& docText,
         const std::function<std::optional<std::string>(const std::string&)>& textForPath,
         std::string* name, bool includeLibraries, std::string* libraryDeclPath = nullptr,
-        bool onlyCurrentFile = false);
+        bool onlyCurrentFile = false, bool* targetExact = nullptr);
 };

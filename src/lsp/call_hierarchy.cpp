@@ -1,4 +1,5 @@
 #include "call_hierarchy.h"
+#include "lsp/cancellation.h"
 #include <svfront/path_names.h>
 #include "lsp/macro_resolution.h"
 #include "lsp/references.h"
@@ -198,6 +199,7 @@ lsp::CallHierarchy_IncomingCallsResult CallHierarchyProvider::incoming(
     std::map<DeclKey, size_t> index;
     lsp::Array<lsp::CallHierarchyIncomingCall> calls;
     for (const auto& occ : *occurrences) {
+        cancellation::throwIfRequested(); // plan.md §6.76 S5
         if (occ.isDeclaration) continue;
         auto it = files.find(occ.path);
         if (it == files.end()) {

@@ -7,6 +7,7 @@
 #include <lsp/messagehandler.h>
 #include <lsp/io/standardio.h>
 #include "call_hierarchy.h"
+#include "cancellation.h"
 #include "change_debouncer.h"
 #include "code_actions.h"
 #include "inlay_hints.h"
@@ -207,6 +208,42 @@ private:
         });
     }
 
+    // As answer(), but always from its own thread under a cancellation
+    // token (plan.md §6.76 S5): $/cancelRequest, read by the message thread
+    // meanwhile, sets it, and the request answers RequestCancelled -- at
+    // once if it hadn't started, else at the search's next file. For the
+    // requests that read every file (references, rename, incoming calls,
+    // workspace symbols).
+    template <typename M, typename F>
+    lsp::AsyncRequestResult<M> answerCancellable(const lsp::DocumentUri& uri, F body)
+    {
+        const std::string key = requestKey(lsp::MessageHandler::currentRequestId());
+        auto token = std::make_shared<std::atomic<bool>>(false);
+        {
+            std::lock_guard lock{m_cancelMutex};
+            m_inFlight[key] = token;
+        }
+        return std::async(std::launch::async,
+                          [this, uri, key, token, body = std::move(body)]() mutable {
+                              struct Done {
+                                  LanguageServer& server;
+                                  const std::string& key;
+                                  ~Done() { server.endCancellable(key); }
+                              } done{*this, key};
+                              cancellation::Scope scope{token};
+                              const bool stale = !uri.path().empty() && awaiting(uri) &&
+                                                 !waitForDocument(uri);
+                              cancellation::throwIfRequested();
+                              if constexpr (std::is_invocable_v<F&, bool>) return body(stale);
+                              else return body();
+                          });
+    }
+    static std::string requestKey(const lsp::MessageId& id);
+    void endCancellable(const std::string& key);
+    void cancelRequest(const std::string& key);
+    std::mutex                                 m_cancelMutex;
+    std::map<std::string, cancellation::Token> m_inFlight; // by requestKey
+
     // textDocument/formatting and rangeFormatting (plan.md §6.65).
     template <typename M>
     lsp::AsyncRequestResult<M> formatDocument(const lsp::DocumentUri& uri,
@@ -299,6 +336,12 @@ private:
     // plan.md §6.34 S6) into one refresh of every loaded project, once they
     // stop for 500 ms. Declared after m_queue, which it pushes into.
     ChangeDebouncer m_refreshDebouncer;
+
+    // Coalesces the commits after which what another open document shows
+    // (semantic tokens, inlay hints, code lenses) may be stale into one
+    // set of workspace/*/refresh requests (plan.md §6.76 S4).
+    ChangeDebouncer m_viewRefreshDebouncer;
+    void requestViewRefresh();
 
     void registerHandlers();
 

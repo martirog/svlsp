@@ -57,6 +57,8 @@ LanguageServer::LanguageServer(lsp::io::Stream& io, std::ostream* logStream,
       }}
     , m_refreshDebouncer{[this](const std::string&) { refreshAll(false); },
                          std::chrono::milliseconds{500}}
+    , m_viewRefreshDebouncer{[this](const std::string&) { requestViewRefresh(); },
+                             std::chrono::milliseconds{200}}
 {
     m_db.initSchema();
     m_compiler.setCalleeResolver(resolveCallees);
@@ -540,7 +542,42 @@ void LanguageServer::compileUnit(const CompileQueue::Job& job)
             return;
         }
     }
+    const bool committed = out->committed;
     publish(uri, std::move(*out));
+    // Another open document's tokens, hints and lenses may read this
+    // file's declarations (plan.md §6.76 S4); a load asks once, at its end.
+    if (committed && !m_indexing) m_viewRefreshDebouncer.schedule("view");
+}
+
+std::string LanguageServer::requestKey(const lsp::MessageId& id)
+{
+    if (const auto* i = std::get_if<lsp::json::Integer>(&id)) return "i" + std::to_string(*i);
+    if (const auto* t = std::get_if<lsp::json::String>(&id)) return "s" + *t;
+    return "null";
+}
+
+void LanguageServer::endCancellable(const std::string& key)
+{
+    std::lock_guard lock{m_cancelMutex};
+    m_inFlight.erase(key);
+}
+
+void LanguageServer::cancelRequest(const std::string& key)
+{
+    std::lock_guard lock{m_cancelMutex};
+    if (const auto it = m_inFlight.find(key); it != m_inFlight.end()) it->second->store(true);
+}
+
+void LanguageServer::requestViewRefresh()
+{
+    const auto ignore = [](auto&&) {};
+    const auto ignoreError = [](const lsp::ResponseError&) {};
+    if (m_state.semanticTokensRefreshSupported())
+        m_messageHandler.sendRequest<lsp::requests::Workspace_SemanticTokens_Refresh>(ignore, ignoreError);
+    if (m_state.inlayHintRefreshSupported())
+        m_messageHandler.sendRequest<lsp::requests::Workspace_InlayHint_Refresh>(ignore, ignoreError);
+    if (m_state.codeLensRefreshSupported())
+        m_messageHandler.sendRequest<lsp::requests::Workspace_CodeLens_Refresh>(ignore, ignoreError);
 }
 
 void LanguageServer::refreshAll(bool rehash)
@@ -818,6 +855,7 @@ void LanguageServer::finishProject(const std::string& configPath)
     }
     for (auto& [uri, diags] : rulesDiags) m_diagnostics.publish(uri, std::nullopt, std::move(diags));
     endProgress(token, std::to_string(units) + " units");
+    m_viewRefreshDebouncer.schedule("view");
 }
 
 std::shared_ptr<const LintRuleSet> LanguageServer::lintSetFor(const std::string& path,
@@ -1246,7 +1284,7 @@ void LanguageServer::registerHandlers()
             [this](lsp::ReferenceParams&& params) {
                 toInternal(params.textDocument.uri);
                 const auto uri = params.textDocument.uri;
-                return answer<lsp::requests::TextDocument_References>(uri, [this, params]() {
+                return answerCancellable<lsp::requests::TextDocument_References>(uri, [this, params]() {
                     Request req{*this, "textDocument/references",
                                 requestWhere(params.textDocument.uri, params.position)};
                     const auto doc = m_store.find(params.textDocument.uri);
@@ -1407,9 +1445,13 @@ void LanguageServer::registerHandlers()
             })
         .add<lsp::requests::CallHierarchy_IncomingCalls>(
             [this](lsp::CallHierarchyIncomingCallsParams&& params) {
-                Request req{*this, "callHierarchy/incomingCalls"};
-                return CallHierarchyProvider::incoming(
-                    params, req.db(), [this](const std::string& path) { return currentTextFor(path); });
+                return answerCancellable<lsp::requests::CallHierarchy_IncomingCalls>(
+                    lsp::DocumentUri{}, [this, params]() {
+                        Request req{*this, "callHierarchy/incomingCalls"};
+                        return CallHierarchyProvider::incoming(
+                            params, req.db(),
+                            [this](const std::string& path) { return currentTextFor(path); });
+                    });
             })
         .add<lsp::requests::CallHierarchy_OutgoingCalls>(
             [this](lsp::CallHierarchyOutgoingCallsParams&& params) {
@@ -1551,14 +1593,23 @@ void LanguageServer::registerHandlers()
             })
         .add<lsp::requests::Workspace_Symbol>(
             [this](lsp::WorkspaceSymbolParams&& params) {
-                Request req{*this, "workspace/symbol"};
-                return WorkspaceSymbolsProvider::getWorkspaceSymbols(params, req.db());
+                return answerCancellable<lsp::requests::Workspace_Symbol>(
+                    lsp::DocumentUri{}, [this, params]() {
+                        Request req{*this, "workspace/symbol"};
+                        return WorkspaceSymbolsProvider::getWorkspaceSymbols(params, req.db());
+                    });
             })
+        .add<lsp::notifications::CancelRequest>([this](lsp::CancelParams&& params) {
+            if (const auto* i = std::get_if<int>(&params.id))
+                cancelRequest("i" + std::to_string(*i));
+            else
+                cancelRequest("s" + std::get<lsp::String>(params.id));
+        })
         .add<lsp::requests::TextDocument_Rename>(
             [this](lsp::RenameParams&& params) {
                 toInternal(params.textDocument.uri);
                 const auto uri = params.textDocument.uri;
-                return answer<lsp::requests::TextDocument_Rename>(uri, [this, params]() {
+                return answerCancellable<lsp::requests::TextDocument_Rename>(uri, [this, params]() {
                     Request req{*this, "textDocument/rename",
                                 requestWhere(params.textDocument.uri, params.position)};
                     const auto doc = m_store.find(params.textDocument.uri);

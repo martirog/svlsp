@@ -247,6 +247,34 @@ lsp::SignatureHelp systemTaskHelp(const SystemTask& task, const std::string& tex
     return help;
 }
 
+// A built-in type's method call (`q.push_back(`, `s.substr(`, plan.md
+// §6.76 S3), from sv_builtin_methods.h.
+lsp::SignatureHelp builtinMemberHelp(const BuiltinMemberAt& m, const std::string& text,
+                                     size_t parenOffset, size_t cursorOffset)
+{
+    const std::vector<std::string> params = builtinMemberParams(*m.member);
+    const int index = computeActiveParam(text, parenOffset, cursorOffset).index;
+    lsp::SignatureInformation sig;
+    std::string label = std::string(m.member->name) + "(";
+    lsp::Array<lsp::ParameterInformation> infos;
+    for (size_t i = 0; i < params.size(); ++i) {
+        if (i > 0) label += ", ";
+        label += params[i];
+        lsp::ParameterInformation p;
+        p.label = params[i];
+        infos.push_back(std::move(p));
+    }
+    sig.label         = label + ")";
+    sig.documentation = "built in, of " + m.typeName;
+    sig.parameters    = std::move(infos);
+    if (index >= 0 && static_cast<size_t>(index) < params.size())
+        sig.activeParameter = static_cast<unsigned>(index);
+    lsp::SignatureHelp help;
+    help.signatures.push_back(std::move(sig));
+    help.activeSignature = 0u;
+    return help;
+}
+
 // A keyword construct's header (`for (`, `assert property (`, plan.md §6.29
 // part B): the identifier directly before `(` is a KEYWORD_SIGNATURES
 // keyword, and for an entry with a prefix, the identifier before it is that
@@ -443,13 +471,16 @@ lsp::TextDocument_SignatureHelpResult SignatureHelpProvider::getSignatureHelp(
             // fails closed (plan.md §6.26) -- that fallback is what made
             // `type_id::get()`-style calls resolve against an unrelated
             // same-named method elsewhere.
-            if (!resolvedCallee && !callee->qualified) {
-                for (auto& row : db.findSymbolsByName(callee->name))
-                    if (hasSignature(row)) typeRows.push_back(row);
-            }
+            if (!resolvedCallee && !callee->qualified)
+                if (auto guess = guessCallee(db, curPath, callee->name)) typeRows.push_back(*guess);
         } else if (auto dotted = dottedCallName(docText, nameEnd)) {
             calleeName     = *dotted;
             resolvedCallee = resolveCallName(db, curPath, docText, nameEnd, calleeName);
+            if (!resolvedCallee) {
+                const lsp::Position pos = positionForOffset(docText, nameEnd - calleeName.size());
+                if (auto m = builtinMemberAt(db, curPath, docText, pos.line, pos.character))
+                    return builtinMemberHelp(*m, docText, *parenOffset, *cursorOffset);
+            }
         }
     }
     if (!resolvedCallee && typeRows.empty()) {
@@ -632,10 +663,50 @@ std::optional<SignatureHelpProvider::Formals> SignatureHelpProvider::formalsAtPa
         if (std::regex_search(head, kHeader)) return std::nullopt;
     }
     const lsp::Position pos = positionForOffset(text, nameEnd - last.size());
-    if (!resolveCalls) return Formals{{}, false, pos};
-    auto names_ = formalsOfCallee(db, resolveSymbolAt(db, path, text, pos.line, pos.character));
+    size_t before = i;
+    skipWsBack(before);
+    const bool bare = before == 0 || (text[before - 1] != '.' && text[before - 1] != ':');
+    Formals call{{}, false, pos, bare};
+    if (!resolveCalls) return call;
+    auto names_ = formalsOfCall(db, path, text, call,
+                                resolveSymbolAt(db, path, text, pos.line, pos.character));
     if (!names_) return std::nullopt;
     return Formals{std::move(*names_), false};
+}
+
+std::optional<SymbolRow> SignatureHelpProvider::guessCallee(SymbolDatabase& db,
+                                                            const std::string& path,
+                                                            const std::string& name)
+{
+    std::vector<SymbolRow> rows;
+    for (auto& row : db.findSymbolsByName(name))
+        if (hasSignature(row)) rows.push_back(row);
+    if (rows.empty()) return std::nullopt;
+    return *pickBestSymbol(rows, path);
+}
+
+std::optional<std::vector<std::string>> SignatureHelpProvider::formalsOfCall(
+    SymbolDatabase& db, const std::string& path, const std::string& text, const Formals& f,
+    const std::optional<ResolvedSymbol>& callee)
+{
+    if (auto exact = formalsOfCallee(db, callee)) return exact;
+    if (!f.callName) return std::nullopt;
+    if (f.bareCall) {
+        size_t start = 0;
+        for (unsigned l = 0; l < f.callName->line && start != std::string::npos; ++l) {
+            start = text.find('\n', start);
+            if (start != std::string::npos) ++start;
+        }
+        if (start == std::string::npos) return std::nullopt;
+        size_t b = start + f.callName->character, e = b;
+        while (e < text.size() && isIdentChar(static_cast<unsigned char>(text[e]))) ++e;
+        const auto guess = guessCallee(db, path, text.substr(b, e - b));
+        if (!guess) return std::nullopt;
+        return formalsOfCallee(db, ResolvedSymbol{*guess, true});
+    }
+    if (auto m = builtinMemberAt(db, path, text, f.callName->line, f.callName->character))
+        return builtinMemberParams(*m->member);
+    return std::nullopt;
 }
 
 std::optional<std::vector<std::string>> SignatureHelpProvider::formalsOfCallee(

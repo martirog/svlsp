@@ -1,4 +1,5 @@
 #include "references.h"
+#include "lsp/cancellation.h"
 #include "lsp/macro_resolution.h"
 #include "lsp/symbol_resolution.h"
 #include "lsp/symbol_utils.h"
@@ -101,8 +102,9 @@ std::optional<std::vector<ReferencesProvider::Occurrence>> ReferencesProvider::f
     const std::string& docText,
     const std::function<std::optional<std::string>(const std::string&)>& textForPath,
     std::string* name, bool includeLibraries, std::string* libraryDeclPath,
-    bool onlyCurrentFile)
+    bool onlyCurrentFile, bool* targetExact)
 {
+    if (targetExact) *targetExact = true;
     const std::string* onlyPath = onlyCurrentFile ? &curPath : nullptr;
     if (auto macro = macroNameAt(docText, line, character))
         return findMacroOccurrences(db, macro->name, textForPath, name, includeLibraries,
@@ -110,6 +112,7 @@ std::optional<std::vector<ReferencesProvider::Occurrence>> ReferencesProvider::f
 
     const auto target = resolveSymbolAt(db, curPath, docText, line, character);
     if (!target) return std::nullopt; // not a known symbol -- fail closed
+    if (targetExact) *targetExact = target->proven();
     const std::string word = target->row.name;
     if (name) *name = word;
 
@@ -143,6 +146,7 @@ std::optional<std::vector<ReferencesProvider::Occurrence>> ReferencesProvider::f
     const auto paths = onlyPath ? std::vector<std::string>{*onlyPath}
                                 : searchedPaths(db, libPaths.empty() ? nullptr : &libPaths);
     for (const auto& path : paths) {
+        cancellation::throwIfRequested(); // plan.md §6.76 S5
         auto text = textForPath(path);
         if (!text) continue;
 
@@ -177,7 +181,12 @@ std::optional<std::vector<ReferencesProvider::Occurrence>> ReferencesProvider::f
                     break;
                 }
             }
-            result.push_back({path, occ.line, occ.character, isDeclaration});
+            // An edit may take a guessed use only where its definition
+            // lands: in the target's own override family (plan.md §6.76 S1).
+            const bool editable =
+                target->proven() &&
+                (r->proven() || keyOf(familyOf(r->row)) == targetFamily);
+            result.push_back({path, occ.line, occ.character, isDeclaration, editable});
         }
     }
     return result;
@@ -185,8 +194,9 @@ std::optional<std::vector<ReferencesProvider::Occurrence>> ReferencesProvider::f
 
 std::optional<std::string> ReferencesProvider::libraryDeclarationAt(
     SymbolDatabase& db, const std::string& curPath, unsigned line, unsigned character,
-    const std::string& docText, std::string* name)
+    const std::string& docText, std::string* name, bool* exact)
 {
+    if (exact) *exact = true;
     if (auto macro = macroNameAt(docText, line, character)) {
         const auto defs = db.findMacros(macro->name);
         if (defs.empty()) return std::nullopt;
@@ -198,6 +208,7 @@ std::optional<std::string> ReferencesProvider::libraryDeclarationAt(
     const auto target = resolveSymbolAt(db, curPath, docText, line, character);
     if (!target) return std::nullopt;
     if (name) *name = target->row.name;
+    if (exact) *exact = target->proven();
     const SymbolRow root = overrideFamilyRoot(db, target->row);
     return libraryDeclaration(db, db.libraryFilePaths(), {root.filePath}).value_or("");
 }

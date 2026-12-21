@@ -34,6 +34,14 @@ auto ServerState::handleInitialize(lsp::InitializeParams params)
     }
     m_workDoneProgress = params.capabilities.window && params.capabilities.window->workDoneProgress &&
                          *params.capabilities.window->workDoneProgress;
+    if (const auto& ws = params.capabilities.workspace) {
+        auto refresh = [](const auto& cap) {
+            return cap && cap->refreshSupport && *cap->refreshSupport;
+        };
+        m_semanticTokensRefresh = refresh(ws->semanticTokens);
+        m_inlayHintRefresh      = refresh(ws->inlayHint);
+        m_codeLensRefresh       = refresh(ws->codeLens);
+    }
     m_phase.store(Phase::Active);
 
     return {

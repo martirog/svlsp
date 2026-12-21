@@ -2,6 +2,7 @@
 #include "compiler/parse_record.h"
 #include "db/symbol_database.h"
 #include "lsp/symbol_utils.h"
+#include "lsp/sv_builtin_methods.h"
 #include <map>
 #include <memory>
 #include <optional>
@@ -69,6 +70,14 @@ struct ResolvedSymbol {
     // through a specialized class (`my_comp::type_id::create`, `req` in a
     // `uvm_driver #(my_item)` subclass; plan.md §6.45 S3); else empty.
     TypeBindings bindings{};
+    // Not exact only because the name is used above its declaration in a
+    // scope around the use (declare-before-use, a module's signal declared
+    // after the `initial` that writes it): the one declaration it can
+    // mean, not a guess. Rename takes it (plan.md §6.76 S1).
+    bool declaredLater = false;
+
+    // Exact, or declared later: what an edit may act on.
+    bool proven() const { return exact || declaredLater; }
 };
 
 std::optional<ResolvedSymbol> resolveSymbolAt(SymbolDatabase& db, const std::string& path,
@@ -128,6 +137,23 @@ struct ReceiverType {
     std::string              builtin;
     TypeBindings             bindings{}; // owner's, when it is a specialized class
 };
+
+// A language-defined member under the cursor (plan.md §6.76 S3): a method
+// or member of a built-in type (`q.size`, `s.len`, `mbx.put`, `e.name`)
+// from sv_builtin_methods.h, or a class's randomize-family method no
+// declaration of the class provides. `typeName` is what it is a member of,
+// as written for a reader (`queue`, `string`, `mailbox`, the class name).
+struct BuiltinMemberAt {
+    const BuiltinMethod* member;
+    std::string          typeName;
+};
+std::optional<BuiltinMemberAt> builtinMemberAt(SymbolDatabase& db, const std::string& path,
+                                               const std::string& text, unsigned line,
+                                               unsigned character);
+
+// A built-in member's formals, from its table signature
+// (`insert(index, item)` -> {index, item}); empty for none.
+std::vector<std::string> builtinMemberParams(const BuiltinMethod& member);
 
 // The type of the receiver chain `segments` (dotCompletionContext's) at
 // `at` (1-based line) in `path`, whose source is `text` -- what dot

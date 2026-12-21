@@ -704,6 +704,34 @@ These are reported with the diagnostic code `bind`:
 
 `.*` connections are not navigable yet.
 
+## Names svlsp can't follow
+
+Sometimes svlsp can't tell what a name refers to: the receiver's type is
+unknown (`unknown_t h; h.cnt`), the package wasn't imported, or the name is
+inside a macro body whose arguments could be anything. In that case it
+guesses: it takes the best declaration with that name anywhere. What each
+feature does with that guess:
+
+- Hover, go to definition, type definition, implementation, call and type
+  hierarchy, references, highlights, signature help and inlay hints all
+  show the guess.
+- Diagnostics never act on a guess. For example, the missing-argument
+  check skips any call whose function it can't find exactly.
+- Rename won't start from a guessed name; it says why instead. Started
+  from a real declaration, it also renames a guessed use, but only if go
+  to definition on that use lands on the symbol being renamed (or a
+  method it overrides).
+
+A member of a built-in type (`q.size()`, `s.len()`, `mbx.put(x)`) is never
+taken for a user method of the same name. Hover shows the built-in member,
+and signature help and inlay hints show its arguments. `$display` and the
+other system tasks get a hover as well.
+
+References, rename, incoming calls and workspace symbols stop if the
+editor sends `$/cancelRequest`. After a file is compiled, svlsp asks
+clients that support it to refresh semantic tokens, inlay hints and code
+lenses (`workspace/*/refresh`), so other open files catch up.
+
 ## Protected (encrypted) code: `` `pragma protect ``
 
 Vendor IP often comes encrypted (IEEE 1800 §34):

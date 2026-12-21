@@ -27,6 +27,7 @@
 #include <iostream>
 #include <condition_variable>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <poll.h>
@@ -254,6 +255,31 @@ public:
         sendRaw(R"({"jsonrpc":"2.0","id":)" + std::to_string(id) +
                 R"(,"method":"workspace/executeCommand","params":{"command":")" + command +
                 R"("}})");
+    }
+
+    void initializeWithCapabilities(const std::string& capabilities)
+    {
+        sendRaw(R"({"jsonrpc":"2.0","id":1,"method":"initialize",)"
+                R"("params":{"processId":null,"rootUri":null,"capabilities":)" + capabilities +
+                "}}");
+        auto response = recvMessage();
+        REQUIRE(response.isObject());
+        REQUIRE(response.object().find("result") != nullptr);
+        sendRaw(R"({"jsonrpc":"2.0","method":"initialized","params":{}})");
+    }
+
+    void references(int id, const std::string& uri, int line, int character)
+    {
+        sendRaw(R"({"jsonrpc":"2.0","id":)" + std::to_string(id) +
+                R"(,"method":"textDocument/references","params":{"textDocument":{"uri":")" + uri +
+                R"("},"position":{"line":)" + std::to_string(line) + R"(,"character":)" +
+                std::to_string(character) + R"(},"context":{"includeDeclaration":true}}})");
+    }
+
+    void cancel(int id)
+    {
+        sendRaw(R"({"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":)" +
+                std::to_string(id) + "}}");
     }
 
     void hover(int id, const std::string& uri, int line, int character)
@@ -1298,4 +1324,83 @@ TEST_CASE("a project's pre-includes are reported: where each is read from, or th
     REQUIRE(!diags.empty());
     CHECK(diags.back().array().empty()); // the macro is defined
     fs::remove_all(dir);
+}
+
+// plan.md §6.76 S5: $/cancelRequest. The references request waits for its
+// document's compile (held by the gate), the cancel arrives meanwhile, and
+// the answer is the RequestCancelled error, not a result.
+TEST_CASE("$/cancelRequest answers a pending references request RequestCancelled",
+          "[lsp][server][cancel]")
+{
+    SourceGate gate{"cancel_marker_m"};
+    TestClient client{gate.walker()};
+    struct ReleaseOnExit { SourceGate& g; ~ReleaseOnExit() { g.release(); } } releaseOnExit{gate};
+    client.initialize();
+
+    const std::string uri = "file:///cancel_test.sv";
+    client.didOpen(uri, "module cancel_marker_m; endmodule\n", 1);
+    REQUIRE(gate.waitEntered(5s));
+    client.references(9, uri, 0, 8);
+    client.cancel(9);
+    // A request not cancelled is answered as before.
+    client.references(10, uri, 0, 8);
+    gate.release();
+
+    std::map<int, lsp::json::Value> answers;
+    while (answers.size() < 2) {
+        REQUIRE(client.hasPendingMessage(5000));
+        auto msg = client.recvMessage();
+        if (const auto* id = msg.object().find("id"); id && id->isNumber())
+            answers.emplace(static_cast<int>(id->number()), std::move(msg));
+    }
+    const auto* error = answers.at(9).object().find("error");
+    REQUIRE(error != nullptr);
+    CHECK(error->object().get("code").number() == -32800);
+    const auto* result = answers.at(10).object().find("result");
+    REQUIRE(result != nullptr);
+    CHECK(result->isArray());
+
+    client.didClose(uri);
+    client.shutdownAndExit();
+}
+
+// plan.md §6.76 S4: after a compile, a client that supports it is asked to
+// refresh semantic tokens, inlay hints and code lenses; one that doesn't
+// is asked nothing.
+TEST_CASE("a compile asks a client that supports refresh for new tokens, hints and lenses",
+          "[lsp][server][refresh]")
+{
+    {
+        TestClient client;
+        client.initializeWithCapabilities(
+            R"({"workspace":{"semanticTokens":{"refreshSupport":true},)"
+            R"("inlayHint":{"refreshSupport":true},"codeLens":{"refreshSupport":true}}})");
+        const std::string uri = "file:///refresh_test.sv";
+        client.didOpen(uri, kValidSv, 1);
+        std::set<std::string> asked;
+        while (asked.size() < 3) {
+            REQUIRE(client.hasPendingMessage(3000));
+            auto msg = client.recvMessage();
+            const auto* method = msg.object().find("method");
+            if (!method || method->string().find("/refresh") == std::string::npos) continue;
+            asked.insert(method->string());
+            client.sendRaw(R"({"jsonrpc":"2.0","id":)" +
+                           lsp::json::stringify(msg.object().get("id")) + R"(,"result":null})");
+        }
+        CHECK(asked == std::set<std::string>{"workspace/semanticTokens/refresh",
+                                             "workspace/inlayHint/refresh",
+                                             "workspace/codeLens/refresh"});
+        client.didClose(uri);
+        client.shutdownAndExit();
+    }
+    {
+        TestClient client;
+        client.initialize();
+        const std::string uri = "file:///refresh_test_none.sv";
+        client.didOpen(uri, kValidSv, 1);
+        CHECK(asPublishDiagnostics(client.recvMessage()).first == 1);
+        CHECK_FALSE(client.hasPendingMessage(800));
+        client.didClose(uri);
+        client.shutdownAndExit();
+    }
 }

@@ -50,10 +50,14 @@ public:
     // false, a function or task call comes back unresolved: `names` empty,
     // `callName` the name's position, for the caller to resolve many at
     // once (resolveSymbolsAt) and pass to formalsOfCallee.
+    // `callName`'s call is a bare name (not `a.f(`, not `P::f(`) when
+    // `bareCall` is set: only that shape takes signature help's name-only
+    // guess (plan.md §6.76 D2).
     struct Formals {
         std::vector<std::string> names;
         bool macro{false};
         std::optional<lsp::Position> callName{};
+        bool bareCall{false};
     };
     static std::optional<Formals> formalsAtParen(SymbolDatabase& db, const std::string& path,
                                                  const std::string& text, size_t parenOffset,
@@ -62,6 +66,19 @@ public:
     // property or let; nullopt otherwise.
     static std::optional<std::vector<std::string>> formalsOfCallee(
         SymbolDatabase& db, const std::optional<ResolvedSymbol>& callee);
+    // The formals of the call at `f.callName`, as signature help finds
+    // them (plan.md §6.76 D2): the exactly resolved callee; else, for a
+    // bare call, the best same-named function or task anywhere (the guess
+    // signature help shows, for a file whose imports aren't known); else,
+    // for `x.m(`, a built-in type's method. nullopt when none.
+    static std::optional<std::vector<std::string>> formalsOfCall(
+        SymbolDatabase& db, const std::string& path, const std::string& text, const Formals& f,
+        const std::optional<ResolvedSymbol>& callee);
+    // The callable a bare, unresolved call `name(` most likely means: the
+    // best same-named function, task, sequence, property or let
+    // (pickBestSymbol). Signature help's and inlay hints' one guess.
+    static std::optional<SymbolRow> guessCallee(SymbolDatabase& db, const std::string& path,
+                                                const std::string& name);
 
     static lsp::TextDocument_SignatureHelpResult getSignatureHelp(
         const lsp::SignatureHelpParams& params, SymbolDatabase& db,
