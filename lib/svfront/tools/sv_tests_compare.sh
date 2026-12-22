@@ -7,29 +7,31 @@
 #   tools/sv_tests_compare.sh [--old GRAMMAR] [--new GRAMMAR] [--sll]
 #                             [--sv-tests DIR]
 #
-#   --old       the grammar to compare against (default: lib/svfront/grammar/Sv.g4 at
+#   --old       the grammar to compare against (default: grammar/Sv.g4 at
 #               git HEAD)
-#   --new       the grammar under test (default: lib/svfront/grammar/Sv.g4 as it is)
+#   --new       the grammar under test (default: grammar/Sv.g4 as it is)
 #   --sll       parse with SLL prediction only (svlsp's fast first stage);
 #               default LL, what decides svlsp's diagnostics
-#   --sv-tests  the sv-tests checkout (default: $SVLSP_SV_TESTS_DIR or
-#               ~/src/sv-tests; `git clone --depth 1` is enough -- the
+#   --sv-tests  the sv-tests checkout (default: $SVFRONT_SV_TESTS_DIR,
+#               $SVLSP_SV_TESTS_DIR or ~/src/sv-tests; `git clone --depth 1` is enough -- the
 #               hand-written tests/ need no submodules)
 #
-# Each tests/**/*.sv is preprocessed once with svlsp's preprocessor (pp_dump,
-# -I its own directory and UVM's src/, as grammar_profile.sh finds it) and parsed by both grammars (grammar_profile --list,
-# one process per grammar). Files the preprocessor rejects (missing
-# includes) are skipped and counted. Files
-# marked `:should_fail_because:` are reported apart: for them a new syntax
-# error is not a regression unless the old grammar parsed them too.
-# Output and per-file results: build/sv_tests/.
+# Each tests/**/*.sv is preprocessed once with svfront's preprocessor
+# (pp_dump, -I its own directory and UVM's src/, as grammar_profile.sh finds
+# it) and parsed by both grammars (grammar_profile --list, one process per
+# grammar). Files the preprocessor rejects (missing includes) are skipped and
+# counted. Files marked `:should_fail_because:` are reported apart: for them
+# a new syntax error is not a regression unless the old grammar parsed them
+# too. Output and per-file results: $SVFRONT_OUT_DIR/sv_tests/ (default
+# build/sv_tests/); SVFRONT_BUILD_DIR as for grammar_profile.sh.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-sv_tests="${SVLSP_SV_TESTS_DIR:-$HOME/src/sv-tests}"
-uvm="${SVLSP_UVM_CORPUS_DIR:-/home/martin/src/verilator_test/uvm-core/src}"
-out="$root/build/sv_tests"
-old="" new="$root/lib/svfront/grammar/Sv.g4" mode=()
+sv_tests="${SVFRONT_SV_TESTS_DIR:-${SVLSP_SV_TESTS_DIR:-$HOME/src/sv-tests}}"
+uvm="${SVFRONT_UVM_CORPUS_DIR:-${SVLSP_UVM_CORPUS_DIR:-/home/martin/src/verilator_test/uvm-core/src}}"
+out_root="${SVFRONT_OUT_DIR:-$root/build}"
+out="$out_root/sv_tests"
+old="" new="$root/grammar/Sv.g4" mode=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --old)      old="$(realpath "$2")"; shift 2 ;;
@@ -46,15 +48,18 @@ done
 mkdir -p "$out"
 if [[ -z "$old" ]]; then
     old="$out/Sv_HEAD.g4"
-    git -C "$root" show HEAD:lib/svfront/grammar/Sv.g4 > "$old"
+    # ./ -- relative to -C: the same in svlsp's tree and in svfront's own repo.
+    git -C "$root" show HEAD:./grammar/Sv.g4 > "$old"
 fi
 
-# Build both parsers (and pp_dump) up front: an empty list parses nothing.
-: > "$out/empty.list"
+# Build both parsers (and pp_dump) up front.
 for g in "$old" "$new"; do
-    "$root/tools/grammar_profile.sh" --grammar "$g" --input "$out/empty.list" -- --list >/dev/null
+    "$root/tools/grammar_profile.sh" --grammar "$g" --input "$out/pp.list" --prepare >/dev/null
 done
-pp_dump="$root/build/grammar_profile/main/pp_dump"
+# Every tree builds pp_dump; take the one built for --new.
+new_name="$(basename "$new" .g4)"
+[[ "$new" == "$root/grammar/Sv.g4" ]] && new_name=main
+pp_dump="$out_root/grammar_profile/$new_name/pp_dump"
 
 # Preprocess once per sv-tests checkout state.
 rev="$(git -C "$sv_tests" rev-parse HEAD 2>/dev/null || echo unknown) $uvm"
@@ -87,7 +92,7 @@ def load(name):
 old, new = load("old.tsv"), load("new.tsv")
 should_fail = set(l.strip() for l in open(f"{out}/should_fail.list"))
 skipped = sum(1 for _ in open(f"{out}/pp_failed.list"))
-short = lambda p: p.split("/build/sv_tests/pp/", 1)[-1][:-len(".pp.sv")]
+short = lambda p: p.split("/sv_tests/pp/", 1)[-1][:-len(".pp.sv")]
 groups = {"regressions": [], "fixed": [], "both pass": [], "both fail": []}
 for p in sorted(old):
     o, n = old[p] == 0, new.get(p, 1) == 0

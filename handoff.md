@@ -630,7 +630,9 @@ What C2 changes for other work:
 - **Grammar edits are checked with the harness**: `tools/grammar_profile.sh
   [--grammar FILE] [--input slice|uvm|FILE] [-- --sll --profile --sort ctx
   --where D]` (time, errors, decision table with context sensitivities)
-  and `--walk-dump` (svlsp's walker on that grammar; diff two dumps). A
+  and `tools/walk_dump.sh` (svlsp's walker on that grammar; diff two
+  dumps; was `--walk-dump` before §6.47 S4). The scripts live in
+  `lib/svfront/tools/`; svlsp's `tools/` ones are wrappers. A
   grammar change must stay SLL-clean: under SLL a tie goes to the lowest
   alternative and a rule end assumes the global FOLLOW, so the greedy
   alternative goes first and must be able to finish what it starts (plan.md
@@ -1182,7 +1184,10 @@ What §6.29 changed that other work must know about:
   2026-12-20** (`lib/svfront/`: grammar, preprocessor, parse, their tests
   and `tests/examples/`; `svfront::svfront` / `svfront::parser`,
   `svfront_generate_parser()`, builds and tests alone; plan.md "S3
-  outcome"), S4-S7 not started;
+  outcome"); **S4 done 2026-12-21** (`lib/svfront/tools/`:
+  `grammar_profile`, `pp_dump`, the two scripts, no path into svlsp;
+  svlsp keeps wrappers of the same names and `tools/walk_dump.sh`;
+  plan.md "S4 outcome"), S5-S7 not started;
   D1-D4/D6 taken (walker stays, `svfront`, keep history, S0-S2 next,
   svfront owns antlr4), D5 license open (S5 needs it). S0 clean-up
   (dead `ParseCache`, a compiler test using `lsp/`, one antlr4 version,
@@ -1345,7 +1350,7 @@ ASan+UBSan (10-100x slower) — use release for anything corpus-sized.
 - A grammar change gets three checks before commit: a targeted parser test
   of the constructs around the changed rules (under LL and SLL),
   `tools/sv_tests_compare.sh` (0 regressions on sv-tests), and walk_dump
-  diffs on UVM and ibex (`tools/grammar_profile.sh --walk-dump`, stdout
+  diffs on UVM and ibex (`tools/walk_dump.sh`, stdout
   only -- don't grep the dump). sv-tests alone missed six forms in §6.39.
 
 ## Key decisions

@@ -1,4 +1,4 @@
-// pp_dump -- preprocess one SystemVerilog file the way CompilationController
+// pp_dump -- preprocess one SystemVerilog file the way a compile
 // does (CompilerDirectiveStripper, then SvPreprocessor) and write the result,
 // the exact text the parser sees, to stdout.
 //

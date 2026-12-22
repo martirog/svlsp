@@ -69,35 +69,13 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(FetchContent)
 include(ANTLR4Tool)
 include(SvfrontGenerateParser)
+include(SvfrontAntlrRuntime)
 
-# A vendored target's include directories become system include directories
-# for its consumers, so warnings in its headers (e.g. ANTLR's hidden
-# ParseTree::operator==) don't land in svfront's translation units.
-function(svfront_system_includes target)
-    get_target_property(_dirs ${target} INTERFACE_INCLUDE_DIRECTORIES)
-    set_property(TARGET ${target} APPEND PROPERTY
-        INTERFACE_SYSTEM_INCLUDE_DIRECTORIES ${_dirs})
-endfunction()
-
-# The ANTLR4 C++ runtime, the tool's version (cmake/ANTLR4Tool.cmake), so
-# generated code and runtime are one version by construction. A parent that
-# already has the target keeps its own. The name antlr4_runtime is what
-# tools/grammar_profile finds under <build>/_deps.
+# The ANTLR4 C++ runtime, the tool's version (cmake/SvfrontAntlrRuntime.cmake).
+# A parent that already has the target keeps its own. The standalone tools
+# (tools/CMakeLists.txt) reuse the one this fetches, from <build>/_deps.
 if(NOT TARGET antlr4_static)
-    FetchContent_Declare(
-        antlr4_runtime
-        GIT_REPOSITORY https://github.com/antlr/antlr4.git
-        GIT_TAG        ${ANTLR4_TOOL_VERSION}
-        GIT_SHALLOW    TRUE
-        SOURCE_SUBDIR  runtime/Cpp
-    )
-    set(ANTLR_BUILD_CPP_TESTS  OFF CACHE BOOL "" FORCE) # else it fetches and builds googletest
-    set(ANTLR4_INSTALL         OFF CACHE BOOL "" FORCE)
-    set(WITH_DEMO              FALSE CACHE BOOL "" FORCE)
-    set(ANTLR_BUILD_SHARED     OFF CACHE BOOL "" FORCE) # only antlr4_static is linked
-    set(DISABLE_WARNINGS       ON  CACHE BOOL "" FORCE) # vendored
-    FetchContent_MakeAvailable(antlr4_runtime)
-    svfront_system_includes(antlr4_static)
+    svfront_fetch_antlr_runtime()
 endif()
 
 # ---------------------------------------------------------------------------

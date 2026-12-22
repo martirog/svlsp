@@ -10,7 +10,7 @@
 # The generated classes are named after the grammar (`grammar Sv;`), and
 # ANTLR wants the file name to match, so the grammar is copied to Sv.g4 in
 # the output directory first; configure_file makes an edit re-run the
-# generation. A tool that profiles an edited copy (tools/grammar_profile)
+# generation. A tool that profiles an edited copy (tools/CMakeLists.txt)
 # calls this with its own GRAMMAR, so both build the parser one way.
 #
 # Needs ANTLR4_TOOL_COMMAND (cmake/ANTLR4Tool.cmake) and the antlr4_static

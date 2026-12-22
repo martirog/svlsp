@@ -10588,7 +10588,8 @@ SCENARIO=uvm`) on the commit this lands on.
 **Status:** planned 2026-12-03, re-read against the code 2026-12-19
 (see "Re-read 2026-12-19" below; S0 added); **S0-S2 done 2026-12-19**
 (see "S0-S2 outcome" below); **S3 done 2026-12-20** (see "S3
-outcome"), S4-S7 not started. Decisions
+outcome"), **S4 done 2026-12-21** (see "S4 outcome"), S5-S7 not
+started. Decisions
 taken 2026-12-19: D1 walker stays in svlsp, D2 `svfront`, D3 keep
 history, D4 S0-S2 now and S3-S6 later (§6.39's rewrites then go into
 svfront), D6 svfront owns the antlr4 version; S0 keeps the SQLite fix.
@@ -10938,6 +10939,68 @@ repo.**
 - Check: `sv_tests_compare.sh` against HEAD gives "no regressions" and
   the same counts as before the move; `grammar_profile.sh --input
   slice` runs; `walk_dump.sh` output identical to S2's.
+
+*S4 outcome (2026-12-21).*
+- `git mv` into `lib/svfront/tools/`: `profile_main.cpp`, `slice.h`,
+  `pp_dump.cpp` (from `tools/grammar_profile/`), `grammar_profile.sh`
+  and `sv_tests_compare.sh` (from `tools/`). `walk_dump.cpp` to
+  `tools/walk_dump/`. `tools/grammar_profile/CMakeLists.txt` deleted.
+- `lib/svfront/cmake/SvfrontAntlrRuntime.cmake`:
+  `svfront_fetch_antlr_runtime()` (the FetchContent block, cut out of
+  svfront's `CMakeLists.txt`, which now calls it: one copy of the pin) and
+  `svfront_use_antlr_runtime(BUILD_DIR dir)` (an imported `antlr4_static`
+  from `dir/_deps/antlr4_runtime-{src,build}` if built there, else the
+  fetch).
+- `lib/svfront/tools/CMakeLists.txt` (standalone, one tree per grammar):
+  `svfront_generate_parser` for `SV_GRAMMAR` + `grammar_profile`,
+  `pp_dump`; `SVFRONT_BUILD_DIR` (default `<svfront>/build/release`). No
+  path into svlsp. `tools/walk_dump/CMakeLists.txt` the same for
+  `walk_dump`, compiling `sv_parse.cpp` and `doc_comment.cpp` itself
+  (the S4 "either": no new svfront API).
+- The library scripts: root is svfront's, `SVFRONT_BUILD_DIR`,
+  `SVFRONT_OUT_DIR` (trees and results, default `<svfront>/build`),
+  `SVFRONT_UVM_CORPUS_DIR` / `SVFRONT_SV_TESTS_DIR` (the `SVLSP_` names
+  still read). `grammar_profile.sh` loses `--walk-dump` and gains
+  `--prepare` (build, preprocess, print the input, exit), which
+  `sv_tests_compare.sh` uses instead of the empty-list run;
+  `sv_tests_compare.sh` takes HEAD's grammar with `git show
+  HEAD:./grammar/Sv.g4` (relative to `-C`: the same after S5). A tree
+  configured from another source directory (every pre-S4 tree in
+  `build/grammar_profile/`) is wiped and configured again.
+- svlsp: `tools/grammar_profile.sh` and `tools/sv_tests_compare.sh` are
+  wrappers (`--walk-dump` exits with a pointer to `tools/walk_dump.sh`),
+  all three sourcing `tools/svfront-tools-env.sh`: `SVFRONT_DIR`
+  (`lib/svfront`, the one line S6 changes), `SVFRONT_BUILD_DIR` from
+  `SVLSP_BUILD_DIR` or `build/release`, `SVFRONT_OUT_DIR=build` (the old
+  output directories), `CXX` from `find-cxx20.sh` when that build has no
+  cache. `tools/walk_dump.sh [--grammar F] [--input ...] [-- --ll|--sll]`
+  builds in `build/walk_dump/<name>`.
+- `lib/svfront/.gitignore` (`build/`).
+- For S5: from S4 on, `tools/grammar_profile.sh` and
+  `tools/sv_tests_compare.sh` are svlsp's wrappers, so the filter must
+  keep those two old paths only up to the S4 commit (their history
+  before it is svfront's). `tools/grammar_profile/walk_dump.cpp` and
+  `tools/grammar_profile/CMakeLists.txt` are not svfront's: keep
+  `profile_main.cpp`, `slice.h` and `pp_dump.cpp` by name, not the
+  directory.
+- Checks: baselines taken on HEAD before the move. `walk_dump.sh` on the
+  UVM slice (`--ll`, `--sll`) and all of UVM (`--ll`, two-stage)
+  byte-identical to `grammar_profile.sh --walk-dump`'s; `grammar_profile.sh
+  -- --profile --top 5` the same decision rows, `--input uvm -- --sll`
+  0 errors, 808605 tokens as before; `sv_tests_compare.sh` the same
+  1020 parsed / 8 skipped / 1007 both pass / 13 both fail / 0 fixed /
+  0 regressions. `lib/svfront` copied alone to a scratch directory:
+  `tools/grammar_profile.sh` with svlsp's runtime reused and with an
+  empty `SVFRONT_BUILD_DIR` (the fetch: 2.5 min), and
+  `tools/sv_tests_compare.sh --old <copy>` there, preprocessing afresh:
+  the same 1020 / 8 / 1007 / 13 / 0 / 0; and its Debug configure, build and `ctest` (svfront 234 cases), with the runtime-fetch move. `tools/build.sh debug` and `release` from scratch +
+  ctest: unit 1295 cases, svfront 234, both pass
+  (debug ASan + UBSan, release). Not from S4: ctest's per-case entries
+  (`catch_discover_tests`) fail for the 18 TEST_CASEs whose names start
+  with `-` (`--build-db ...`, `-v resolution ...`, filelist `-sv`, ...):
+  Catch2 reads the name as an option ("Error(s) in input"). `ctest -j`
+  also runs those per-case entries beside the `unit` entry, and they
+  collide on shared fixtures -- run ctest serially, or the binaries.
 
 **S5 -- the repo.**
 - From a fresh clone: `git filter-repo` keeping `lib/svfront/` and the

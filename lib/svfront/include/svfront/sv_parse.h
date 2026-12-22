@@ -25,7 +25,7 @@ namespace svfront {
 // and if that finds a syntax error, a full LL parse from the start -- the
 // grammar is SLL-clean, so a file without errors never pays for LL, and a
 // file with errors gets LL's error recovery and messages. LL and SLL alone
-// are for tools/grammar_profile and tests.
+// are for the grammar tools (tools/) and tests.
 enum class ParsePrediction { TwoStage, LL, SLL };
 
 // A parsed source: the ANTLR objects the tree lives in, and the errors.

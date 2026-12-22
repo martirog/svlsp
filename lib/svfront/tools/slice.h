@@ -1,4 +1,5 @@
-// The UVM slice both harness tools cut (see --slice in profile_main.cpp).
+// The UVM slice the harness tools cut (see --slice in profile_main.cpp; svlsp's
+// walk_dump includes it too).
 #pragma once
 #include <string>
 
