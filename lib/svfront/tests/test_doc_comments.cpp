@@ -43,7 +43,7 @@ TEST_CASE("cleanDocComment trims leading and trailing empty lines",
 }
 
 // ---------------------------------------------------------------------------
-// Walker: comment above
+// Preprocessor: the comment above (or after) a `define
 // ---------------------------------------------------------------------------
 
 TEST_CASE("a `define gets the comment block above it",

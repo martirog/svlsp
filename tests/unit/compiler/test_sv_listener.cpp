@@ -133,15 +133,6 @@ TEST_CASE("function and task records from functions_tasks.sv", "[compiler][liste
     REQUIRE(findRecord(recs, ParseRecordKind::Task, "wait_cycles") != nullptr);
 }
 
-TEST_CASE("function record emitted for inline source", "[compiler][listener]") {
-    auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource(
-        "module m;\n"
-        "  function automatic int add(input int a, b); return a+b; endfunction\n"
-        "endmodule\n");
-    REQUIRE(errs.empty());
-    REQUIRE(findRecord(recs, ParseRecordKind::Function, "add") != nullptr);
-}
-
 TEST_CASE("task record emitted for inline source", "[compiler][listener]") {
     auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource(
         "module m;\n"
@@ -169,35 +160,17 @@ TEST_CASE("ANSI port records emitted", "[compiler][listener]") {
 TEST_CASE("port records from module_basic.sv", "[compiler][listener]") {
     auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkFile(SV_EXAMPLES_DIR "/module_basic.sv");
     REQUIRE(errs.empty());
-    CHECK(countKind(recs, ParseRecordKind::Port) > 0);
-}
-
-// ---------------------------------------------------------------------------
-// Parse errors
-// ---------------------------------------------------------------------------
-
-TEST_CASE("parse errors reported for malformed source", "[compiler][listener]") {
-    auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource("module bad { endmodule\n");
-    CHECK(!errs.empty());
-}
-
-TEST_CASE("zero parse errors for valid source", "[compiler][listener]") {
-    auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource("module ok; endmodule\n");
-    CHECK(errs.empty());
+    CHECK(countKind(recs, ParseRecordKind::Port) == 3);
+    for (const char* name : {"a", "b", "sum"}) {
+        const auto* r = findRecord(recs, ParseRecordKind::Port, name);
+        REQUIRE(r != nullptr);
+        CHECK(r->parent == "adder");
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Signal declarations — data_declaration
 // ---------------------------------------------------------------------------
-
-TEST_CASE("signal record from data_declaration inside module", "[compiler][listener][phase44]") {
-    auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource(
-        "module m;\n"
-        "  logic [7:0] data;\n"
-        "endmodule\n");
-    REQUIRE(errs.empty());
-    REQUIRE(findRecord(recs, ParseRecordKind::Signal, "data") != nullptr);
-}
 
 TEST_CASE("multiple signals from comma-separated data_declaration", "[compiler][listener][phase44]") {
     auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource(
@@ -261,6 +234,9 @@ TEST_CASE("built-in-typed signal leaves detail empty", "[compiler][listener][pha
 // ---------------------------------------------------------------------------
 
 TEST_CASE("queue-typed signal is tagged $queue", "[compiler][listener][phase6.13]") {
+    // Also the §6.15 regression: a built-in scalar element type has no tag,
+    // so the detail stays exactly the single container tag, with no element
+    // layer after it.
     auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource(
         "module m;\n"
         "  int q[$];\n"
@@ -407,21 +383,6 @@ TEST_CASE("string-element queue is tagged $queue:$string (container wins, elemen
     auto* r = findRecord(recs, ParseRecordKind::Signal, "s");
     REQUIRE(r != nullptr);
     CHECK(r->detail == std::string(CONTAINER_QUEUE) + ":" + CONTAINER_STRING);
-}
-
-TEST_CASE("int-element queue has no trailing element layer (unchanged from §6.13)",
-          "[compiler][listener][phase6.15]") {
-    // Regression: a built-in scalar element type has no tag, so the detail
-    // stays exactly the single container tag, matching §6.13's original
-    // (pre-§6.15) behavior for this case.
-    auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource(
-        "module m;\n"
-        "  int q[$];\n"
-        "endmodule\n");
-    REQUIRE(errs.empty());
-    auto* r = findRecord(recs, ParseRecordKind::Signal, "q");
-    REQUIRE(r != nullptr);
-    CHECK(r->detail == CONTAINER_QUEUE);
 }
 
 TEST_CASE("a fixed array of queues of a class records all three layers, outermost first",
@@ -1046,7 +1007,7 @@ TEST_CASE("function detail contains return type text", "[compiler][listener][pha
     REQUIRE(errs.empty());
     auto* r = findRecord(recs, ParseRecordKind::Function, "add");
     REQUIRE(r != nullptr);
-    CHECK(!r->detail.empty());
+    CHECK(r->detail == "int");
 }
 
 // ---------------------------------------------------------------------------

@@ -63,12 +63,6 @@ TEST_CASE("compile of valid source returns no errors", "[db][ctrl]") {
     CHECK(errs.empty());
 }
 
-TEST_CASE("compile of malformed source returns parse errors", "[db][ctrl]") {
-    Fixture f;
-    auto errs = f.ctrl.compile("/a.sv", "module bad { endmodule\n");
-    CHECK(!errs.empty());
-}
-
 TEST_CASE("compile stores diagnostics in DB", "[db][ctrl]") {
     Fixture f;
     f.ctrl.compile("/a.sv", "module bad { endmodule\n");

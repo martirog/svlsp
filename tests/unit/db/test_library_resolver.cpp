@@ -133,22 +133,6 @@ TEST_CASE("a name with no -v/-y match stays unresolved and compiles nothing",
     CHECK(contains(unresolved, "ghost_mod"));
 }
 
-TEST_CASE("an unresolved instantiation gets a diagnostic on the referencing file",
-          "[db][library-resolver]") {
-    Fixture f;
-    f.ctrl.compile("/top.sv", "module top; ghost_mod u0(); endmodule\n");
-
-    ProjectConfig config;
-    LibraryResolver::resolve(config, f.ctrl, f.sdb);
-
-    auto diags = f.sdb.diagnosticsForFile("/top.sv");
-    bool found = false;
-    for (const auto& d : diags) {
-        if (d.message.find("ghost_mod") != std::string::npos) { found = true; break; }
-    }
-    CHECK(found);
-}
-
 // ---------------------------------------------------------------------------
 // A recompile keeps LibraryResolver's diagnostics (one diagnostics table,
 // rows tagged with the unresolved module name), re-anchored to the file's
@@ -236,11 +220,13 @@ TEST_CASE("a recompile still replaces the compiler's own diagnostics",
     CHECK(rows[0].message.find("ghost_mod") != std::string::npos);
 }
 
-TEST_CASE("resolving twice leaves one unresolved-instantiation diagnostic",
+TEST_CASE("an unresolved instantiation gets one diagnostic on the referencing file, "
+          "also after resolving again",
           "[db][library-resolver]") {
     Fixture f;
     f.ctrl.compile("/top.sv", "module top; ghost_mod u0(); endmodule\n");
     LibraryResolver::resolve(ProjectConfig{}, f.ctrl, f.sdb);
+    CHECK(unresolvedLines(f.sdb, "/top.sv", "ghost_mod") == std::vector<int>{1});
     LibraryResolver::resolve(ProjectConfig{}, f.ctrl, f.sdb);
 
     CHECK(unresolvedLines(f.sdb, "/top.sv", "ghost_mod") == std::vector<int>{1});

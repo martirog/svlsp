@@ -495,8 +495,8 @@ TEST_CASE("References: result is the same whichever occurrence the cursor starts
 }
 
 // ===========================================================================
-// Part 2 -- scope-correct results, and kinds recorded since step C (the
-// macro case is still a known gap, [!shouldfail])
+// Part 2 -- scope-correct results, and kinds recorded since step C (macros
+// too, since §6.29)
 // ===========================================================================
 
 TEST_CASE("References: a signal's uses do not include a same-named signal in another module",
