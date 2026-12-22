@@ -144,6 +144,7 @@ if(SVFRONT_BUILD_TESTS)
         tests/test_content_hash.cpp
         tests/test_path_names.cpp
         tests/test_doc_comments.cpp
+        tests/test_identifiers.cpp
     )
     target_compile_definitions(svfront_tests PRIVATE
         SV_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/examples")

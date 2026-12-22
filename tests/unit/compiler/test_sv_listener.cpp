@@ -3413,3 +3413,99 @@ TEST_CASE("bind directives: target, instance list, instance path, and the bound 
     CHECK(scopeOf("u1") == "cpu");
     CHECK(scopeOf("u2") == "tb");
 }
+
+// ---------------------------------------------------------------------------
+// Escaped identifiers (IEEE 1800-2017 §5.6.1, plan.md §6.77). The backslash
+// and the terminating white space are not part of the name: `\cpu3 ` is
+// cpu3, so it is recorded -- and found by references, hover, completion --
+// as cpu3. A name only an escape can spell (`\a+b `) keeps its escape, the
+// way a user writes it. [!shouldfail]: known gap (escaped identifiers don't
+// lex); when a case starts passing, drop the tag.
+// ---------------------------------------------------------------------------
+
+TEST_CASE("an escaped simple identifier is recorded under its plain name",
+          "[compiler][listener][escaped][!shouldfail]") {
+    auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource(
+        "module m;\n"
+        "  logic \\cpu3 ;\n"
+        "  assign cpu3 = 1'b0;\n"
+        "endmodule\n");
+    CHECK(errs.empty());
+    CHECK(findRecord(recs, ParseRecordKind::Signal, "cpu3") != nullptr);
+}
+
+TEST_CASE("an escaped keyword is recorded as a name",
+          "[compiler][listener][escaped][!shouldfail]") {
+    auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource(
+        "module \\module (input logic \\input );\n"
+        "  logic \\logic ;\n"
+        "endmodule\n");
+    CHECK(errs.empty());
+    CHECK(findRecord(recs, ParseRecordKind::Module, "\\module") != nullptr);
+    CHECK(findRecord(recs, ParseRecordKind::Port, "\\input") != nullptr);
+    CHECK(findRecord(recs, ParseRecordKind::Signal, "\\logic") != nullptr);
+}
+
+TEST_CASE("an escaped name only an escape can spell keeps its escape",
+          "[compiler][listener][escaped][!shouldfail]") {
+    auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource(
+        "module m;\n"
+        "  wire \\bus[0] ;\n"
+        "  logic \\a+b ;\n"
+        "endmodule\n");
+    CHECK(errs.empty());
+    CHECK(findRecord(recs, ParseRecordKind::Signal, "\\bus[0]") != nullptr);
+    CHECK(findRecord(recs, ParseRecordKind::Signal, "\\a+b") != nullptr);
+}
+
+TEST_CASE("a variable named std is recorded", "[compiler][listener][identifiers][!shouldfail]") {
+    auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource(
+        "module m;\n"
+        "  int std;\n"
+        "endmodule\n");
+    CHECK(errs.empty());
+    CHECK(findRecord(recs, ParseRecordKind::Signal, "std") != nullptr);
+}
+
+// ---------------------------------------------------------------------------
+// plan.md §6.78 S4 (D3, decided 2026-12-22): a function prototype without a
+// return type. The LRM requires one there (A.2.6 function_prototype:
+// data_type_or_void), but like a function with a body (§13.4) it is taken
+// as implicit `logic`, with a Warning on the prototype -- not a syntax error.
+// [!shouldfail]: known gap (today a syntax error, and `pure virtual` lands
+// on a later line). When a case starts passing, drop the tag.
+// ---------------------------------------------------------------------------
+
+TEST_CASE("the prototype-type check: a prototype without a return type is a warning",
+          "[compiler][listener][prototype][!shouldfail]") {
+    auto w = walkSource(
+        "virtual class k;\n"
+        "  pure virtual function f1();\n"                          // 2
+        "  extern function f2(int x);\n"                           // 3
+        "  pure virtual function void f3();\n"                     // ok
+        "  extern function int f4();\n"                            // ok
+        "  int b;\n"
+        "endclass\n"
+        "function k::f2(int x); return x; endfunction\n"            // ok: a body
+        "function int k::f4(); return 1; endfunction\n"
+        "module m;\n"
+        "  import \"DPI-C\" function f5();\n"                       // 11
+        "endmodule\n");
+    std::vector<int> lines;
+    for (const auto& e : w.parseErrors) {
+        UNSCOPED_INFO(e.line << ": " << e.message << " [" << e.code << "] severity " << e.severity);
+        CHECK(e.code == "prototype-type");  // no syntax error
+        CHECK(e.severity == 2);             // Warning
+        CHECK(e.message.find("logic") != std::string::npos);
+        lines.push_back(e.line);
+    }
+    CHECK(lines == std::vector<int>{2, 3, 11});
+    for (const char* name : {"f1", "f2", "f3", "f4"}) {
+        INFO(name);
+        CHECK(findRecord(w.records, ParseRecordKind::Function, name) != nullptr);
+    }
+    CHECK(findRecord(w.records, ParseRecordKind::Function, "f5") != nullptr);
+    const auto* b = findRecord(w.records, ParseRecordKind::Signal, "b");
+    REQUIRE(b != nullptr);
+    CHECK(b->parent == "k");
+}

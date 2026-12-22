@@ -14106,6 +14106,295 @@ hover, documentSymbol, references, rename, doc comments. Weak spots:
 
 ---
 
+### 6.77 Names the LRM Allows: Escaped Identifiers, `std`, `begin_keywords (LRM 5.6, 22.14)
+
+**Status:** planned 2026-12-22, not started. Tests are in (tagged
+`[!shouldfail]` until fixed): `lib/svfront/tests/test_identifiers.cpp`,
+the `[escaped]` / `[identifiers]` cases at the end of
+`tests/unit/compiler/test_sv_listener.cpp`, and the `[begin-keywords]`
+cases at the end of `tests/unit/db/test_compilation_controller.cpp`.
+Asked for by the user: "check the systemverilog LRM for variable names
+that matches systemverilog defined names. at least the big simulators
+allow this. make a tests that tests this case. then plan a fix for it."
+
+**What the LRM says.**
+- Only the reserved keywords of Annex B (Table B.1) are off limits (§5.6.2).
+  Everything else the LRM gives a meaning to is an ordinary identifier:
+  built-in method names (`size`, `delete`, `randomize`, `sample`, `find`,
+  `sum`, ...), built-in classes (`process`, `semaphore`, `mailbox`),
+  covergroup `option` / `type_option`, the `std` package name, time units,
+  and the letters used inside number, edge and UDP-table literals.
+- An escaped identifier (§5.6.1) starts with `\`, holds any printable
+  characters, and ends at white space. The backslash and the terminating
+  white space are not part of the name, so `\cpu3 ` is the identifier
+  `cpu3`.
+- A keyword written with an escape is not a keyword (§5.6.2): `\logic ` is a
+  name. This is how a design uses a reserved word as a name, and every
+  simulator accepts it.
+- `` `begin_keywords "<version>" `` / `` `end_keywords `` (§22.14) select the
+  reserved words of an older version for a region. So `soft`, `checker` and
+  `let` (1800-2009 keywords) are names under `"1800-2005"`, and `logic` and
+  `bit` are names under `"1364-2001"`. Simulators also offer a
+  command-line language version that does the same for whole files.
+
+**What svlsp does (checked 2026-12-22).**
+- The grammar's reserved words match Annex B exactly (all 248, `incdir`
+  aside), and every non-keyword name in the first group above already
+  parses. The single letters and time units are tokens only inside
+  literals. That stays true, and `test_identifiers.cpp` keeps it so.
+- **Escaped identifiers don't lex.** `fragment ESCAPED_IDENTIFIER : '\\'
+  [^ \t\n\r] ;` (`grammar/Sv.g4:4088`) is not a negated set in ANTLR. It is
+  the set {`^`, space, tab, CR, LF}. So `\cpu3 `, `\a+b `, `\bus[0] ` and
+  every escaped keyword are a lexer error followed by a parse error, and
+  the declaration's record is lost or wrong (`\abc ` is recorded as `abc`
+  only by accident of the recovery).
+- **`std` is reserved.** The three `('std' '::')? randomize_call`
+  alternatives (`Sv.g4:3240`, `3468`, `3523`) make it a literal token, so
+  `int std;` is a syntax error.
+- **`begin_keywords is ignored.** `CompilerDirectiveStripper` records it
+  (`DirectiveKind::BeginKeywords`, with the version and the line) and blanks
+  it. Nothing reads the record, and included files' records are dropped
+  (`sv_preprocessor.cpp:830`). The parse always uses 1800-2017's keywords.
+
+#### Steps
+
+**S1 -- escaped identifiers lex.**
+- `fragment ESCAPED_IDENTIFIER : '\\' ~[ \t\n\r\f\u000B]+ ;`. The white
+  space stays outside the token, as §5.6.1 says.
+- The preprocessor must not split one: check that macro argument
+  splitting, `` `" `` stringification and the line-continuation `\` at the
+  end of a `` `define `` line leave `\name ` alone. Add a
+  `test_sv_preprocessor` case for an escaped name in a macro body and in an
+  argument.
+- Checks: the `[escaped]` cases in `test_identifiers.cpp` pass, plus the
+  grammar checks every lexer or grammar change gets (handoff "grammar
+  edits"): `tools/sv_tests_compare.sh` (sv-tests has escaped-identifier
+  tests in chapter 5; expect *fixed*, no regressions), and `walk_dump`
+  identical on UVM and ibex.
+
+**S2 -- names: one function for a token's name.**
+- `svfront::identifierName(std::string_view tokenText)`, beside the parse:
+  - for `\` + a simple identifier that is not a keyword, strip the `\`
+    (`\cpu3` -> `cpu3`);
+  - otherwise keep the text as written (`\a+b`, `\logic`, `\bus[0]`). Those
+    names can only be spelled with the escape, so the escape is part of how
+    a user finds them.
+- The walker takes every name through it: its ~100 `IDENTIFIER()` /
+  `getText()` sites, best behind one local helper. So does the text side
+  of references and rename (`symbol_resolution`, `block_scanner`, the
+  word-at-cursor scan, `semantic_tokens`), where a word may start with `\`
+  and runs to white space.
+- Rename to or from an escaped name writes `\name` plus a space.
+- Checks: the `[escaped]` cases in `test_sv_listener.cpp`; a references /
+  rename case with `\cpu3 ` and `cpu3` used interchangeably; hover on
+  `\a+b `.
+
+**S3 -- `std` is an identifier.**
+- Replace `'std'` in the three alternatives with the predicate the grammar
+  already uses for `randomize`: `({_input->LT(1)->getText() == "std"}?
+  IDENTIFIER '::')? randomize_call`.
+- `std::randomize(...)` now also fits the `(package_scope | class_qualifier)
+  dotted_identifier ...` alternative. The randomize alternative is listed
+  first, so it should win, but check for an LL tie the §6.75 way
+  (`grammar_profile.sh -- --profile --sort ctx`), under LL and SLL.
+- Checks: "std is an identifier outside std::" and "std::randomize still
+  parses" (`test_identifiers.cpp`), "a variable named std is recorded", then
+  sv-tests and walk_dump.
+
+**S4 -- `begin_keywords.**
+- *Regions.* The preprocessor already walks the compiled file and its
+  includes in output order. It keeps the `begin_keywords stack (§22.14:
+  nested, each `end_keywords pops one, and a stack still open at the end of
+  the compilation unit closes there). It returns `keywordRegions`
+  (output-line ranges with a version) in `PreprocessorResult`. Inputs:
+  - the compiled file's `StripResult::directives`;
+  - each included file's, which `sv_preprocessor.cpp:830` drops today.
+
+  A directive at (file, line) takes effect from the next output line of
+  that file.
+- *Keywords per version.* A table in svfront: for each word of Annex B,
+  the first version that reserves it. The versions are 1364-1995,
+  1364-2001, 1364-2001-noconfig, 1364-2005, 1800-2005, 1800-2009, 1800-2012
+  and 1800-2017; 1800-2023 adds none. Source: §22.14's tables (22-2 to
+  22-9).
+- *Parse.* `parseSource` takes the regions. After `CommonTokenStream::fill()`
+  and before the parse, it rewrites the type of every keyword token inside
+  a region whose version doesn't reserve that word to `SvLexer::IDENTIFIER`.
+  The parser then sees a name. This costs nothing outside regions, and
+  neither the grammar nor SLL changes.
+- An unknown version string is a preprocessor diagnostic (§22.14 says it is
+  an error), and the region then keeps the default keywords.
+- Checks: the `[begin-keywords]` cases (`test_compilation_controller.cpp`),
+  a nested-region case and an included-file case.
+
+**S6 -- the config words are names outside a `config` block (D2).**
+`cell config design endconfig include instance liblist library use` are
+reserved (Annex B, from Verilog-2001's configurations, §33) but mean
+something only in a `config` block or a library map file. The user found
+`instance` as a variable name in a design their simulator accepts. The way
+to do it is the same token rewrite as S4: outside `config ... endconfig`,
+retype these to IDENTIFIER. `parseSource` knows the regions from the
+tokens themselves: a `config` token at the top level, up to `endconfig`.
+`config` itself stays a keyword where a top-level item starts. Test:
+"the config and library-map words are names outside a config block"
+(`test_identifiers.cpp`); the guard is "a config block still parses".
+
+**S5 (optional, D1) -- a project default version.** A project option
+(`"keywordVersion": "1800-2005"`) or filelist flag that sets the region for
+files without their own `begin_keywords. This matches a simulator's
+language-version switch, and goes through the same token rewrite.
+
+**Decisions.**
+- D1: S5 -- whether projects need it. It is cheap after S4.
+- D2: the config/library-map words. Recommended: lenient (S6), because a
+  real design uses `instance` as a name and its simulator accepts it. Under
+  `"1364-2001-noconfig"` they are names anyway (S4).
+
+**Order:** S1, S2 (S1 alone records `\cpu3` under the wrong name), S3, S6
+(the case found in a real design), S4, then S5 if D1 says so.
+
+### 6.78 A Syntax Error Stays on Its Line, and Says What Is Wrong
+
+**Status:** planned 2026-12-22, not started. Tests are in (tagged
+`[!shouldfail]` until fixed): the `[error-lines]` cases at the end of
+`lib/svfront/tests/test_sv_parse.cpp` and of
+`tests/unit/compiler/test_sv_error_recovery.cpp`. The guard case "other
+errors before ';' stay on their own line" passes today and must keep
+passing. Asked for by the user: "if an error exists in a line that is
+concluded by a semicolon, make a test to check if the following lines also
+show an error even if there is none. plan a way to fix this or give a good
+error message pointing to the line with the actual error".
+
+**What happens (checked 2026-12-22).**
+- The pattern is a missing operand before the `;`: `logic d = 1 +;`,
+  `assign a = b & ;`, `a = b + ;`, in a module, a class or a procedural
+  block.
+- ANTLR's `DefaultErrorStrategy` repairs it with *single-token deletion*:
+  it deletes the `;` ("extraneous input ';' expecting {...}"). The
+  expression then continues into the next line.
+- So the next, correct line gets a second error ("mismatched input 'b'
+  expecting SINGLE_QUOTE", "no viable alternative at input 'int b'"), and
+  the declaration on it is swallowed: its record is lost, so outline,
+  hover and completion lose a symbol that is fine.
+- Other errors already stay on their line: a missing `)` or `]`, an extra
+  token, a bad identifier, unknown words, `x = ;`.
+- The message is useless too: the expected set lists a few hundred tokens
+  (554 characters for `1 +;`).
+
+**The case found in a real design: a prototype without a return type.**
+`pure virtual function name_func();` (the user's case, "missing void").
+- A function *with a body* may leave the type out (§13.4, implicit
+  `logic`; plan.md §6.73), and `function name_func();` followed by a body
+  parses cleanly in a module, class or package.
+- A prototype may not (A.2.6 `function_prototype ::= function
+  data_type_or_void function_identifier ...`).
+- For `pure virtual`, A.1.9's `method_qualifier ::= [pure] virtual` makes
+  the line also the start of a function *with a body*. When the prototype
+  alternative fails, that one is still viable, so the parser reads the next
+  lines as the body up to the next `function` keyword. The error lands
+  there (line 5 for a prototype on line 3), and the correct `int b;` in
+  between is recorded as a local of `name_func`, not a member of the class.
+- `extern`, interface-class, DPI-import and modport-import prototypes
+  report on the right line, but as "missing IDENTIFIER at '('", and they
+  record a function named `<missing IDENTIFIER>`.
+- S1 does not change this case (tried); S4 is its fix.
+
+**Tried (2026-12-22, a scratch build against the generated parser).** A
+`DefaultErrorStrategy` subclass whose `singleTokenDeletion` returns null
+when the current token is `;`. With it, all five missing-operand cases give
+exactly one error, on the right line. The rest of the recovery
+(`recoverInline` -> mismatch -> `recover`, which resyncs at the `;`) does
+the rest.
+
+#### Steps
+
+**S1 -- never delete a `;` to repair the input.**
+- `svfront::SvErrorStrategy : antlr4::DefaultErrorStrategy` in
+  `sv_parse.cpp`. Its `singleTokenDeletion` returns null when the current
+  token is `;`, which ends the construct the error is in.
+- `parseSource`'s LL stage (`sv_parse.cpp:97`) and `ParsePrediction::LL` /
+  `SLL` use it. The SLL first stage keeps `BailErrorStrategy`, so a file
+  without errors costs the same as now.
+- Whether other closers (`end`, `endmodule`, `endclass`, `endfunction`,
+  `join`, ...) should get the same rule (D1): measure first. Deleting a
+  stray `end` is sometimes the right repair. Use the cases below plus a
+  sweep: break each UVM file at every `;` with `1 +`, then count errors not
+  on the broken line before and after.
+- Checks: the two `[!shouldfail]` parse cases and the two record cases
+  pass. The guard keeps passing. The unit suite has error-position cases
+  (`test_sv_error_recovery`, the diagnostics tests): their lines stay, and
+  their messages may change in S2. Also `sv_tests_compare.sh` (it counts
+  errors per file; a file's errors may drop), and walk_dump on UVM (no
+  errors there, so identical).
+
+**S2 -- a message that says what is wrong.**
+- `SvErrorStrategy` overrides `reportUnwantedToken`, `reportInputMismatch`,
+  `reportNoViableAlternative` and `reportMissingToken`:
+  - With a small expected set (8 tokens or fewer), keep ANTLR's text
+    ("missing ')' at ';'" is already good).
+  - With a large set, name the category. If the set holds the tokens that
+    start an expression (IDENTIFIER, the number literals, `(`): "expected an
+    expression before ';'". If it holds IDENTIFIER and the type keywords: "expected
+    a type or a name". Otherwise: "unexpected '<token>'".
+  - "no viable alternative at input 'module bad {'" becomes "syntax error
+    at '{'". The input text of the whole decision is noise; the column
+    already points at the token.
+- Checks: "the error for a missing operand says what is missing, not every
+  token" (`test_sv_parse.cpp`), and the unit cases that match message text,
+  updated.
+
+**S4 -- a prototype without a return type: parse it, then say so.**
+- Grammar: `function_prototype : 'function' data_type_or_void?
+  function_identifier ('(' tf_port_list ')')? ;` -- the same leniency as
+  §6.73 gave function bodies. Then `pure virtual function f();` parses as
+  the prototype, the next lines are members again, and the name is
+  recorded (no `<missing IDENTIFIER>`).
+- `function IDENTIFIER (` vs `function type IDENTIFIER`: two tokens of
+  lookahead tell them apart. Check for an LL tie the §6.75 way, and with
+  sv-tests and walk_dump, as for any grammar change.
+- The prototype's return type is then implicit `logic`, as for a function
+  with a body (§13.4, plan.md §6.73): its stored detail, hover and
+  signature help show `logic`, and an out-of-block body without a type
+  matches it.
+- A check reports, as a **Warning**, on the prototype's line, that the LRM
+  requires the type here (A.2.6 `function_prototype` has
+  `data_type_or_void`, not §13.4's implicit form): "a function prototype
+  should have a return type: `logic` is assumed; add `void` or a type
+  before 'name_func'". It goes beside §6.73's `return` check (`source/code`
+  `prototype-type`).
+- Checks (all in, `[!shouldfail]`): the `[prototype]` cases in
+  `test_sv_error_recovery.cpp`, "the prototype-type check: a prototype
+  without a return type is a warning" (`test_sv_listener.cpp`: Warning,
+  code `prototype-type`, lines of `pure virtual`, `extern` and DPI
+  prototypes, no syntax error) and "Hover: a prototype without a return
+  type shows as logic" (`test_hover.cpp`, an `extern` prototype -- a
+  `pure virtual` one hovers right today by accident of the misparse). The
+  guard "a function with a body may leave out its return type" passes
+  today.
+
+**S3 (if a cascade is left) -- point at the real error.**
+- If the sweep in S1 finds patterns that still put an error on a later,
+  correct line, give the second error a note instead of hiding it. The
+  strategy knows when it repaired by deleting or inserting a token. An
+  error reported after such a repair, on a later line and within the same
+  statement, gets "(after the error on line N)" and the LSP
+  `relatedInformation` to that position.
+- A per-line "first error only" filter was considered and is not
+  recommended: a later line can have its own real error.
+
+**Decisions.**
+- D1: the closer keywords in S1, decided by the sweep.
+- D2: S2's message wording -- the user's call once examples are in front of
+  them.
+- D3 (decided 2026-12-22 by the user): S4's check is a Warning, and the
+  type is implicit `logic` as for a function with a body. "since no type
+  equals logic in functions ... make it a warning".
+
+**Order:** S4 first (the case found in a real design), then S1, S2, and S3
+only if S1's sweep shows a remaining cascade.
+
+---
+
 ## Appendix A — Technology Stack Summary
 
 | Concern | Choice | Rationale |

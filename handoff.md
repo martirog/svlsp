@@ -1,6 +1,6 @@
 # svlsp — Handoff Document
 
-**Last updated:** 2026-12-20 (§6.47 S3 done: `lib/svfront/` in-tree -- own CMake, `namespace svfront`, `<svfront/...>` headers, `svfront_tests`, builds alone; §6.76 done: rename no longer follows a guess (a use goes with what definition takes it to), built-in members never a same-named method, built-in/system-task hover and signature help, inlay hints guess as signature help does, workspace/*/refresh, `$/cancelRequest`; §6.75 done: LL type-or-value ties narrowed out of the grammar -- LL on UVM warm 1.9 -> 0.85 s, walker dumps identical; 2026-12-19: §6.47 S0-S2 done: the parse apart from the walk; perf fix 80d4bf3 for a §6.72 lookup on every `A::B`, baselines `gen_tb`/`uvm_src_db`/`refresh_gen`/`refresh_uvm` refreshed; §6.74 done: `bind` -- connections resolve in the target, the `bind` checks, schema v30 `binds`; §6.73 done: implicit return types shown as `logic`, the `return` check; 2026-12-18: §6.72 done: covergroup `option`/`type_option` -- grammar, completion, hover, the `coverage` check, Coverpoint/Cross rows; 2026-12-08: §6.67-§6.70 done: re-exports, class-scoped lvalues, library/project duplicate rows, `--build-db --log-files`, built-in completion; 2026-12-07: §6.51-§6.66 done: every LSP request in plan.md's "LSP Coverage Review"; 2026-12-05: §6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
+**Last updated:** 2026-12-22 (§6.77, §6.78 planned with their tests; 2026-12-21: §6.47 S4 done: the grammar tools in `lib/svfront/tools/`, svlsp wrappers, `tools/walk_dump.sh`; 2026-12-20: §6.47 S3 done: `lib/svfront/` in-tree -- own CMake, `namespace svfront`, `<svfront/...>` headers, `svfront_tests`, builds alone; §6.76 done: rename no longer follows a guess (a use goes with what definition takes it to), built-in members never a same-named method, built-in/system-task hover and signature help, inlay hints guess as signature help does, workspace/*/refresh, `$/cancelRequest`; §6.75 done: LL type-or-value ties narrowed out of the grammar -- LL on UVM warm 1.9 -> 0.85 s, walker dumps identical; 2026-12-19: §6.47 S0-S2 done: the parse apart from the walk; perf fix 80d4bf3 for a §6.72 lookup on every `A::B`, baselines `gen_tb`/`uvm_src_db`/`refresh_gen`/`refresh_uvm` refreshed; §6.74 done: `bind` -- connections resolve in the target, the `bind` checks, schema v30 `binds`; §6.73 done: implicit return types shown as `logic`, the `return` check; 2026-12-18: §6.72 done: covergroup `option`/`type_option` -- grammar, completion, hover, the `coverage` check, Coverpoint/Cross rows; 2026-12-08: §6.67-§6.70 done: re-exports, class-scoped lvalues, library/project duplicate rows, `--build-db --log-files`, built-in completion; 2026-12-07: §6.51-§6.66 done: every LSP request in plan.md's "LSP Coverage Review"; 2026-12-05: §6.49 done: completion inside `with` blocks, constraints and assertions; §6.48 done: §6.21 leftovers -- name ranges, `#(...)`/cast names, re-flagging at a live compile (schema v26 `unit_check_names`) -- with §6.12 `debounceMs` and the §6.22 rename corpus tests; 2026-12-04: §6.46 done: function/task signatures in hover, completion `labelDetails` and document symbols, plus §6.45's leftover, bound types in completion items; 2026-12-03: §6.45; 2026-11-30: §6.44 done: completion after `::`, `static` (v24), trigger characters, qualified dot heads, out-of-block bodies, class type parameters bound from `#(...)` (v25); 2026-11-29: §6.20, §6.43).
 
 This file covers only **current state, what's next, and what you need to know
 to work in the repo**. The full design and implementation history of every
@@ -24,6 +24,22 @@ same-named user method; hover, signature help and inlay hints cover
 built-in members and system tasks; workspace/*/refresh after a compile;
 `$/cancelRequest` for references, rename, incomingCalls, workspace/symbol
 (`answerCancellable`, `src/lsp/cancellation.h`).
+
+**Planned 2026-12-22, tests in (`[!shouldfail]`), not started:**
+**§6.77** names the LRM allows -- escaped identifiers don't lex at all
+(`ESCAPED_IDENTIFIER`'s `[^ ...]` is no negated set in ANTLR), `std` is
+reserved by the grammar, `begin_keywords is ignored, and the config words
+(`instance`, found in a real design) are reserved outside `config` blocks;
+built-in method and class names, `option`, time units and literal letters
+already parse.
+**§6.78** an error stays on its line -- `x = y + ;` gets its `;` deleted by
+ANTLR's single-token deletion, so the next, correct line gets a second
+error and loses its record; S1 (never delete a `;`) was tried in a scratch
+build and fixes all five cases. The case found in a real design is a
+prototype without a return type (`pure virtual function f();`): the
+parser takes it as the start of a function with a body, so the error lands
+on the next `function` line -- S4 (parse it as implicit `logic`, then a Warning says "add `void` or a type"; decided 2026-12-22). When a `[!shouldfail]` case starts passing,
+Catch fails it: drop the tag.
 
 **§6.75 is done** (2026-12-20; plan.md §6.75 has the write-up). §6.42's
 LL type-or-value ties, done before §6.47 S3 because they needed the walker

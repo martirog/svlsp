@@ -1747,3 +1747,70 @@ TEST_CASE("the return check is stored and returned under its own source (§6.73 
                                    "endmodule\n").empty());
     CHECK(f.sdb.diagnosticsForFile("/rc.sv").empty());
 }
+
+// ---------------------------------------------------------------------------
+// `begin_keywords / `end_keywords (IEEE 1800-2017 §22.14, plan.md §6.77):
+// inside a region, only the named version's reserved words are keywords, so
+// a word a later standard reserved is a name there -- how older code that
+// uses `soft` or `checker` as names keeps compiling. [!shouldfail]: known
+// gap -- the directive is stripped and the parse always uses 1800-2017's
+// keywords. When a case starts passing, drop the tag.
+// ---------------------------------------------------------------------------
+
+namespace {
+bool hasSymbol(SymbolDatabase& sdb, const std::string& path, const std::string& name) {
+    for (const auto& s : sdb.symbolsForFile(path))
+        if (s.name == name) return true;
+    return false;
+}
+} // namespace
+
+TEST_CASE("`begin_keywords \"1800-2005\" makes a later keyword a name",
+          "[db][ctrl][begin-keywords][!shouldfail]") {
+    Fixture f;
+    auto errs = f.ctrl.compile("/a.sv",
+                               "`begin_keywords \"1800-2005\"\n"
+                               "module m;\n"
+                               "  int soft;\n"      // 1800-2009 keyword
+                               "  int checker;\n"   // 1800-2009 keyword
+                               "  int nettype;\n"   // 1800-2012 keyword
+                               "endmodule\n"
+                               "`end_keywords\n");
+    CHECK(errs.empty());
+    for (const char* name : {"soft", "checker", "nettype"}) {
+        INFO(name);
+        CHECK(hasSymbol(f.sdb, "/a.sv", name));
+    }
+}
+
+TEST_CASE("`begin_keywords \"1364-2001\" makes SystemVerilog keywords names",
+          "[db][ctrl][begin-keywords][!shouldfail]") {
+    Fixture f;
+    auto errs = f.ctrl.compile("/a.sv",
+                               "`begin_keywords \"1364-2001\"\n"
+                               "module m;\n"
+                               "  reg logic;\n"
+                               "  wire bit;\n"
+                               "  reg [7:0] int;\n"
+                               "endmodule\n"
+                               "`end_keywords\n");
+    CHECK(errs.empty());
+    for (const char* name : {"logic", "bit", "int"}) {
+        INFO(name);
+        CHECK(hasSymbol(f.sdb, "/a.sv", name));
+    }
+}
+
+TEST_CASE("`end_keywords restores the keywords", "[db][ctrl][begin-keywords]") {
+    // The guard: outside a region (here: after it), `soft` is a keyword again.
+    Fixture f;
+    auto errs = f.ctrl.compile("/a.sv",
+                               "`begin_keywords \"1800-2005\"\n"
+                               "module m1;\nendmodule\n"
+                               "`end_keywords\n"
+                               "module m2;\n"
+                               "  int soft;\n"
+                               "endmodule\n");
+    REQUIRE(!errs.empty());
+    CHECK(errs[0].line == 6);
+}
