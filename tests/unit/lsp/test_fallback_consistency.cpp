@@ -506,3 +506,34 @@ TEST_CASE("a use above its declaration renames with it: declared later is no gue
     CHECK(renameEdits(f, path, decl) == both);
     CHECK_FALSE(RenameProvider::prepareRename(prepareAt(path, use), f.sdb, text).isNull());
 }
+
+TEST_CASE("a use above its declaration never renames another module's same-named symbol",
+          "[fallback][rename]")
+{
+    Fx f;
+    const std::string path = "/later2.sv";
+    const std::string text =
+        "module la;\n"                    // 0
+        "  initial lx = 1;\n"             // 1: above la's declaration
+        "  int lx;\n"                     // 2
+        "endmodule\n"                     // 3
+        "module lb;\n"                    // 4
+        "  int lx;\n"                     // 5
+        "  initial lx = 2;\n"             // 6
+        "endmodule\n";
+    f.add(path, text);
+    const auto aUse = posOf(text, "lx");
+    const auto aDecl = posOf(text, "lx", 0, 1);
+    const auto bDecl = posOf(text, "lx", 0, 2);
+    const auto bUse = posOf(text, "lx", 0, 3);
+    const std::set<Pos> a{{aUse.line, aUse.character}, {aDecl.line, aDecl.character}};
+    const std::set<Pos> b{{bDecl.line, bDecl.character}, {bUse.line, bUse.character}};
+    // From a declared-later target: lb's exact hits are not its own.
+    CHECK(renameEdits(f, path, aUse) == a);
+    CHECK(renameEdits(f, path, aDecl) == a);
+    // From an exact target: la's declared-later use is not lb's.
+    CHECK(renameEdits(f, path, bDecl) == b);
+    CHECK(renameEdits(f, path, bUse) == b);
+    CHECK(references(f, path, aUse) == a);
+    CHECK(references(f, path, bDecl) == b);
+}

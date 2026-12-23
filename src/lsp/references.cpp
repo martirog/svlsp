@@ -170,8 +170,10 @@ std::optional<std::vector<ReferencesProvider::Occurrence>> ReferencesProvider::f
             const auto& r = resolved[i];
             if (!r) continue;
             // A fallback target is only a name-only guess, so it can't rule
-            // out an exactly-resolved hit either.
-            if (target->exact && r->exact && keyOf(familyOf(r->row)) != targetFamily) continue;
+            // out an exactly-resolved hit either. A use above its
+            // declaration (declaredLater) is as proven as an exact one.
+            const bool sameFamily = keyOf(familyOf(r->row)) == targetFamily;
+            if (target->proven() && r->proven() && !sameFamily) continue;
 
             const auto& occ = hits[i];
             bool isDeclaration = false;
@@ -183,9 +185,7 @@ std::optional<std::vector<ReferencesProvider::Occurrence>> ReferencesProvider::f
             }
             // An edit may take a guessed use only where its definition
             // lands: in the target's own override family (plan.md §6.76 S1).
-            const bool editable =
-                target->proven() &&
-                (r->proven() || keyOf(familyOf(r->row)) == targetFamily);
+            const bool editable = target->proven() && sameFamily;
             result.push_back({path, occ.line, occ.character, isDeclaration, editable});
         }
     }
