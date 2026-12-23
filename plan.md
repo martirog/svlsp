@@ -14108,11 +14108,13 @@ hover, documentSymbol, references, rename, doc comments. Weak spots:
 
 ### 6.77 Names the LRM Allows: Escaped Identifiers, `std`, `begin_keywords (LRM 5.6, 22.14)
 
-**Status:** planned 2026-12-22, not started. Tests are in (tagged
-`[!shouldfail]` until fixed): `lib/svfront/tests/test_identifiers.cpp`,
+**Status:** S1-S4 and S6 done 2026-12-22 (outcome at the end of this
+section); S5 waits on D1. Tests: `lib/svfront/tests/test_identifiers.cpp`,
 the `[escaped]` / `[identifiers]` cases at the end of
-`tests/unit/compiler/test_sv_listener.cpp`, and the `[begin-keywords]`
-cases at the end of `tests/unit/db/test_compilation_controller.cpp`.
+`tests/unit/compiler/test_sv_listener.cpp`, the `[begin-keywords]` cases
+in `tests/unit/db/test_compilation_controller.cpp` and
+`test_include_diagnostics.cpp`, `[escaped]` in `test_sv_preprocessor.cpp`,
+`test_rename.cpp` and `test_hover.cpp`.
 Asked for by the user: "check the systemverilog LRM for variable names
 that matches systemverilog defined names. at least the big simulators
 allow this. make a tests that tests this case. then plan a fix for it."
@@ -14252,6 +14254,73 @@ language-version switch, and goes through the same token rewrite.
 
 **Order:** S1, S2 (S1 alone records `\cpu3` under the wrong name), S3, S6
 (the case found in a real design), S4, then S5 if D1 says so.
+
+#### Outcome (2026-12-22)
+
+- **S1.** `ESCAPED_IDENTIFIER : '\\' ~[ \t\n\r\f\u000B]+`. In the
+  preprocessor, a macro argument keeps an escaped name whole (its `,` `(`
+  `)` are part of it) and keeps the space that ends it when trimmed
+  (`` `M(\a+b )`` into `wire n;` is `wire \a+b ;`, not the name `\a+b;`).
+- **S2.** Not ~100 walker sites: one token pass in `parseSource`
+  (`retypeTokens`, `lib/svfront/src/sv_parse.cpp`), after `fill()` and
+  before the parse. An escaped token whose text after the `\` is a simple
+  name that is not a keyword (`svfront::plainEscapedName`,
+  `<svfront/keywords.h>`) gets that text, and its start and column move
+  past the `\`. So the walker, the DB and every lookup see `cpu3` at the
+  `c`, and the text side needs nothing for it: an identifier scan already
+  finds `cpu3` inside `\cpu3`. A name only an escape can spell (`\a+b`,
+  `\logic`) keeps its escape. The text side covers those:
+  `escapedSpanAt` (`src/lsp/symbol_utils.cpp`) in `wordAtPosition` and
+  `Resolver::resolveAt`, and `findIdentifierOccurrences` takes `\...` as one
+  name. Rename accepts an escaped new name (`\cpu3` is written `cpu3`),
+  replaces a written `\` with the old name, and adds the space that ends
+  the new one when the next character isn't white space. A keyword as the
+  new name is refused with "write \\logic to use it as a name".
+- **S3.** Not the predicate: it was planned, and it worked, but at the
+  start of an alternative a predicate is evaluated in every prediction of
+  a primary that starts with a name -- SLL on UVM went 1.72 -> 1.88 s
+  (+9%, measured head to head). The grammar keeps its `'std'` token, and
+  the token pass retypes it to IDENTIFIER unless `:: randomize` follows,
+  which costs the parse nothing. `packageScopeName` drops the `std`
+  qualifier, so `std::mailbox` is recorded as the built-in `mailbox` (it
+  was a syntax error before, which the recovery happened to record that
+  way).
+- **S4.** The regions are not passed as line ranges. The stripper keeps
+  `` `begin_keywords``/`` `end_keywords`` lines, the preprocessor keeps
+  them in its output (checking the version and the nesting there, with
+  `` `ifdef`` honoured and across includes), and a hidden-channel lexer
+  token `KEYWORDS_DIRECTIVE` carries them to the token pass, which keeps
+  the stack. No plumbing through the walker, the parse worker or the
+  library resolver. An unknown version and an unmatched `` `end_keywords``
+  are 'preprocess' Errors on their line (under a project, like the other
+  preprocess rows); the region keeps the default keywords. The keyword
+  table (`lib/svfront/src/keywords.cpp`): each of Annex B's 248 words with
+  the first version that reserves it, plus the ten config words that
+  `"1364-2001-noconfig"` leaves out; checked against Table 22-2 to 22-9
+  (102, 123, 124, 221, 244, 248 words).
+- **S6.** In the same pass: `cell config design endconfig include instance
+  liblist library use` are identifiers outside a `config <name> ;` ...
+  `endconfig` block. "a config block still parses" guards it. One fixture
+  changed with it: `test_symbol_resolution.cpp`'s `kCtorCtx` has a method
+  `use`, which was a syntax error while `use` was a keyword, and the test
+  passed through that recovery; it also declared `CxW w = new(new(4));`
+  after statements in a body, which the LRM doesn't allow. It now declares
+  `w` first.
+- **Checks.** `tools/sv_tests_compare.sh`: 2 fixed
+  (`5.6.1--escaped-identifiers`, 11 -> 0 errors; `5.6.1--nonescaped-access`,
+  4 -> 0), 0 regressions (the grammar tools use the generated parser
+  without `parseSource`, so this covers the lexer and grammar, not the
+  token pass). walk_dump on the UVM slice (LL, SLL) and the whole UVM (LL,
+  two-stage): identical. Profile: 0 context sensitivities.
+- **Performance.** Head to head with HEAD's grammar: SLL on UVM 1.72-1.75
+  s against 1.75-1.76, LL on the slice 0.41-0.42 against 0.41-0.43, LL on
+  UVM the same. `make perf-check` (small, uvm): no regression. One fix on
+  the way: `escapedSpanAt` in `Resolver::resolveAt`, run on every lookup,
+  cost references / incomingCalls on a UVM library method +4% / +6% (head
+  to head, 248 -> 259 ms); it now runs only on a `\` or on a word with
+  something other than white space before it, and they are back at 250 /
+  264 ms (HEAD 248 / 260).
+- **S5** waits on D1.
 
 ### 6.78 A Syntax Error Stays on Its Line, and Says What Is Wrong
 

@@ -1,5 +1,6 @@
 #include "lsp/symbol_utils.h"
 #include <svfront/path_names.h>
+#include <svfront/keywords.h>
 #include "lsp/sv_builtin_methods.h"
 #include <set>
 #include <lsp/fileuri.h>
@@ -112,12 +113,33 @@ lsp::CompletionItemKind completionKindFor(const SymbolRow& row)
     return completionKindFor(row.kind);
 }
 
+std::optional<std::pair<size_t, size_t>> escapedSpanAt(const std::string& text, size_t offset)
+{
+    auto space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; };
+    if (offset > text.size()) return std::nullopt;
+    // The white-space-free run around `offset`; an escape in it runs to its
+    // end, so the first `\` at or before `offset` is the one.
+    size_t b = offset;
+    while (b > 0 && !space(text[b - 1])) --b;
+    size_t start = std::string::npos;
+    for (size_t i = b; i <= offset && i < text.size(); ++i)
+        if (text[i] == '\\') { start = i; break; }
+    if (start == std::string::npos) return std::nullopt;
+    size_t end = start + 1;
+    while (end < text.size() && !space(text[end])) ++end;
+    if (end == start + 1) return std::nullopt;
+    if (!svfront::plainEscapedName(std::string_view(text).substr(start, end - start)).empty())
+        return std::nullopt;
+    return std::pair{start, end};
+}
+
 std::string wordAtPosition(const std::string& text, unsigned line, unsigned character)
 {
     size_t lineStart, lineEnd;
     if (!findLineBounds(text, line, lineStart, lineEnd)) return "";
     if (lineStart + character > lineEnd) return "";
     const size_t pos = lineStart + character;
+    if (auto esc = escapedSpanAt(text, pos)) return text.substr(esc->first, esc->second - esc->first);
 
     size_t start = pos;
     while (start > lineStart && isIdChar(text[start - 1])) --start;
@@ -448,6 +470,18 @@ std::vector<TextOccurrence> findIdentifierOccurrences(
                     else ++i;
                 }
                 if (i < lineEnd) ++i; // closing quote
+                continue;
+            }
+            if (text[i] == '\\') {
+                // An escaped identifier, to white space (LRM 5.6.1): `\cpu3`
+                // is cpu3, found where its record is (after the `\`);
+                // `\a+b` is a name as written.
+                const size_t start = i;
+                while (i < lineEnd && !std::isspace(static_cast<unsigned char>(text[i]))) ++i;
+                const std::string_view esc(text.data() + start, i - start);
+                const std::string_view plain = svfront::plainEscapedName(esc);
+                if (!plain.empty() ? plain == name : esc == name)
+                    result.push_back({lineNo, static_cast<int>(start - pos + (plain.empty() ? 0 : 1))});
                 continue;
             }
             if (isIdChar(text[i]) && !std::isdigit(static_cast<unsigned char>(text[i]))) {

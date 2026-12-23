@@ -1,7 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
-#include <antlr4-runtime.h>
-#include "SvLexer.h"
-#include "SvParser.h"
+#include <svfront/sv_parse.h>
 #include <string>
 #include <vector>
 
@@ -16,22 +14,18 @@
 // that is how a design uses a reserved word as a name, and every simulator
 // accepts it.
 //
-// Cases tagged [!shouldfail] are known gaps: the plan is in plan.md §6.77.
-// When one starts passing, Catch reports it as a failure -- drop the tag.
+// plan.md §6.77: the lexer's escaped identifiers, `std` and the token pass
+// in parseSource (escaped names, `begin_keywords, the configuration words).
 
 namespace {
 
+// Through parseSource, as svlsp parses: its token pass is where escaped
+// names, `begin_keywords and the configuration words get their meaning.
 int parseErrors(const std::string& src, bool sll) {
-    antlr4::ANTLRInputStream input(src);
-    SvLexer lexer(&input);
-    antlr4::CommonTokenStream tokens(&lexer);
-    SvParser parser(&tokens);
-    lexer.removeErrorListeners();
-    parser.removeErrorListeners();
-    parser.getInterpreter<antlr4::atn::ParserATNSimulator>()->setPredictionMode(
-        sll ? antlr4::atn::PredictionMode::SLL : antlr4::atn::PredictionMode::LL);
-    parser.source_text();
-    return static_cast<int>(parser.getNumberOfSyntaxErrors() + lexer.getNumberOfSyntaxErrors());
+    return static_cast<int>(
+        svfront::parseSource(src, {}, sll ? svfront::ParsePrediction::SLL
+                                          : svfront::ParsePrediction::LL)
+            .parseErrors.size());
 }
 
 // `name` as a module variable (declared and assigned), a port, a function
@@ -81,9 +75,11 @@ TEST_CASE("names the LRM defines without reserving them are identifiers",
     }
 }
 
-TEST_CASE("std is an identifier outside std::", "[compiler][parser][identifiers][!shouldfail]") {
+TEST_CASE("std is an identifier outside std::", "[compiler][parser][identifiers]") {
     // `std` names the built-in package (§26.7); it is not a keyword. The
-    // grammar's three ('std' '::')? randomize_call alternatives make it one.
+    // grammar's three ('std' '::')? randomize_call alternatives make it a
+    // token; parseSource retypes it to IDENTIFIER unless `:: randomize`
+    // follows.
     checkIdentifier("std");
 }
 
@@ -101,15 +97,15 @@ TEST_CASE("std::randomize still parses", "[compiler][parser][identifiers]") {
 }
 
 TEST_CASE("an escaped simple identifier is an identifier",
-          "[compiler][parser][identifiers][escaped][!shouldfail]") {
+          "[compiler][parser][identifiers][escaped]") {
     // §5.6.1: `\cpu3 ` is the identifier cpu3. The lexer's
-    // ESCAPED_IDENTIFIER is '\\' [^ \t\n\r] -- in ANTLR not a negated set
-    // but the set {^, space, tab, CR, LF} -- so no real escaped name lexes.
+    // ESCAPED_IDENTIFIER was '\\' [^ \t\n\r] -- in ANTLR not a negated set
+    // but the set {^, space, tab, CR, LF} -- so no real escaped name lexed.
     checkIdentifier("\\cpu3 ");
 }
 
 TEST_CASE("an escaped identifier may hold any printable characters",
-          "[compiler][parser][identifiers][escaped][!shouldfail]") {
+          "[compiler][parser][identifiers][escaped]") {
     // §5.6.1's own examples; the name ends at the first white space.
     for (const char* name : {"\\busa+index ", "\\-clock ", "\\***error-condition*** ",
                              "\\net1/\\net2 ", "\\{a,b} ", "\\a*(b+c) ", "\\bus[0] "}) {
@@ -119,7 +115,7 @@ TEST_CASE("an escaped identifier may hold any printable characters",
 }
 
 TEST_CASE("an escaped keyword is an identifier",
-          "[compiler][parser][identifiers][escaped][!shouldfail]") {
+          "[compiler][parser][identifiers][escaped]") {
     // §5.6.2: "A keyword preceded by an escape character is not interpreted
     // as a keyword." The standard way to use a reserved word as a name.
     for (const char* name : {"\\logic ", "\\module ", "\\soft ", "\\checker ", "\\config ",
@@ -130,7 +126,7 @@ TEST_CASE("an escaped keyword is an identifier",
 }
 
 TEST_CASE("an escaped identifier ends at white space, before what follows",
-          "[compiler][parser][identifiers][escaped][!shouldfail]") {
+          "[compiler][parser][identifiers][escaped]") {
     // The terminating white space may be a newline or tab, and the next
     // token may follow it directly.
     const std::string src =
@@ -157,7 +153,7 @@ TEST_CASE("reserved keywords are not identifiers", "[compiler][parser][identifie
 }
 
 TEST_CASE("the config and library-map words are names outside a config block",
-          "[compiler][parser][identifiers][config-words][!shouldfail]") {
+          "[compiler][parser][identifiers][config-words]") {
     // Annex B reserves them (Verilog-2001's configurations, §33), but they
     // mean something only in a `config` block or a library map file, and
     // simulators accept them as names elsewhere -- `instance` was found as a

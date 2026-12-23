@@ -108,6 +108,7 @@ add_library(svfront STATIC
     src/compiler_directive_stripper.cpp
     src/sv_preprocessor.cpp
     src/sv_parse.cpp
+    src/keywords.cpp
     src/doc_comment.cpp
     src/file_utils.cpp
     src/path_names.cpp

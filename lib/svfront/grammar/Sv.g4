@@ -4029,6 +4029,10 @@ variable_identifier :
  ONE_LINE_COMMENT : '//' .*? '\n' -> channel (HIDDEN);
  BLOCK_COMMENT : '/*' .*? '*/' -> channel (HIDDEN);
  WHITE_SPACE : (' ' | '\t' | '\r'? '\n') -> channel (HIDDEN);
+ // `begin_keywords "<version>" / `end_keywords, which the preprocessor keeps
+ // (LRM 22.14): parseSource reads them off the hidden channel and retypes
+ // the keywords that version doesn't reserve (plan.md §6.77 S4).
+ KEYWORDS_DIRECTIVE : '`' ('begin_keywords' | 'end_keywords') ~[\r\n]* -> channel (HIDDEN);
  UNBASED_UNSIZED_LITERAL : ['] ('0'|'1'|Z_OR_X) ;
  //EDGE_LIST : '[' EDGE_DESCRIPTOR (',' EDGE_DESCRIPTOR)* ']' ;
  EDGE_LIST : 'edge' WS '[' EDGE_DESCRIPTOR (',' EDGE_DESCRIPTOR)* ']' ;
@@ -4085,5 +4089,7 @@ variable_identifier :
  fragment OCTAL_DIGIT  : X_DIGIT|Z_DIGIT|[0-7] ;
  fragment BINARY_DIGIT : X_DIGIT|Z_DIGIT|[0-1] ;
  fragment SIMPLE_IDENTIFIER : [a-zA-Z_] [a-zA-Z0-9_$]* ;
- fragment ESCAPED_IDENTIFIER : '\\' [^ \t\n\r] ;
+ // LRM 5.6.1: a backslash, then any printable characters up to white space
+ // (plan.md §6.77 S1).
+ fragment ESCAPED_IDENTIFIER : '\\' ~[ \t\n\r\f\u000B]+ ;
  fragment NON_ZERO_DECIMAL_DIGIT :       [1-9] ;

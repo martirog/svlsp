@@ -4,14 +4,24 @@
 #include "lsp/sv_keywords.h"
 #include "lsp/symbol_utils.h"
 #include <lsp/error.h>
+#include <svfront/keywords.h>
+#include <algorithm>
 #include <cctype>
 
 namespace {
 // IEEE 1800 "simple identifier": [a-zA-Z_][a-zA-Z0-9_$]* -- `$` is legal
 // mid-identifier (rare in practice) but never as the first character.
+// A name a rename may write: a simple identifier that is not a keyword, or
+// an escaped one (`\` and printable characters, LRM 5.6.1), which also
+// spells a keyword as a name (`\logic`).
 bool isValidSvIdentifier(const std::string& name)
 {
     if (name.empty()) return false;
+    if (name[0] == '\\')
+        return name.size() > 1 && std::all_of(name.begin() + 1, name.end(), [](char c) {
+                   return std::isgraph(static_cast<unsigned char>(c));
+               });
+    if (svfront::isKeyword(name)) return false;
     unsigned char first = static_cast<unsigned char>(name[0]);
     if (!std::isalpha(first) && first != '_') return false;
     for (char c : name) {
@@ -38,8 +48,15 @@ lsp::TextDocument_RenameResult RenameProvider::getRename(
 {
     if (!isValidSvIdentifier(params.newName)) {
         throw lsp::RequestError(lsp::MessageError::InvalidParams,
-            "'" + params.newName + "' is not a valid SystemVerilog identifier");
+            "'" + params.newName + "' is not a valid SystemVerilog identifier" +
+            (svfront::isKeyword(params.newName)
+                 ? std::string(": it is a keyword (write \\") + params.newName + " to use it as a name)"
+                 : std::string()));
     }
+    // `\cpu3` is cpu3: the escape is kept only where it's needed.
+    const std::string_view plainNew = svfront::plainEscapedName(params.newName);
+    const std::string newName = plainNew.empty() ? params.newName : std::string(plainNew);
+    const bool escapedNew = newName[0] == '\\';
 
     std::string word, libraryDecl;
     bool exact = true;
@@ -68,8 +85,26 @@ lsp::TextDocument_RenameResult RenameProvider::getRename(
     for (const auto& occ : *occurrences) {
         if (!occ.exact) continue;
         lsp::TextEdit edit;
-        edit.range   = makeRange(occ.line + 1, occ.character, static_cast<int>(word.size()));
-        edit.newText = params.newName;
+        int character = occ.character, length = static_cast<int>(word.size());
+        std::string text = newName;
+        if (escapedNew) {
+            // An escaped name ends at white space: the `\` of a written
+            // `\cpu3` goes with the old name, and a space keeps what follows
+            // (`;`, `,`, `)`) out of the new one.
+            const std::optional<std::string> file =
+                occ.path == params.textDocument.uri.path() ? std::optional(docText)
+                                                           : textForPath(occ.path);
+            if (file) {
+                if (auto at = offsetForPosition(*file, occ.line, occ.character)) {
+                    if (*at > 0 && (*file)[*at - 1] == '\\') { --character; ++length; }
+                    const size_t after = *at + word.size();
+                    if (after < file->size() && !std::isspace(static_cast<unsigned char>((*file)[after])))
+                        text += ' ';
+                }
+            }
+        }
+        edit.range   = makeRange(occ.line + 1, character, length);
+        edit.newText = text;
         changes[clientUri(occ.path)].push_back(std::move(edit));
     }
 

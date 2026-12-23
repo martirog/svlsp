@@ -21,6 +21,37 @@ TEST_CASE("object-like macro expands", "[compiler][preprocessor]") {
     REQUIRE(out == "\nwire [8-1:0] bus;\n");
 }
 
+// An escaped identifier (LRM 5.6.1) runs to white space; the preprocessor
+// passes it through whole, in a body and in an argument (plan.md §6.77 S1).
+TEST_CASE("an escaped identifier in a macro body is kept whole", "[compiler][preprocessor][escaped]") {
+    SvPreprocessor pp;
+    auto [out, errs, macros_, map_, sites_, dirs_, prot_] =
+        pp.process("`define SIG \\bus[0] \nwire `SIG ;\n", "f.sv");
+    REQUIRE(errs.empty());
+    // The body keeps the space that ends the name; the source's follows.
+    CHECK(out == "\nwire \\bus[0]  ;\n");
+}
+
+TEST_CASE("an escaped identifier as a macro argument is kept whole",
+          "[compiler][preprocessor][escaped]") {
+    SvPreprocessor pp;
+    auto [out, errs, macros_, map_, sites_, dirs_, prot_] =
+        pp.process("`define DECL(n) wire n;\n`DECL(\\a+b )\n`DECL(\\x,y )\n", "f.sv");
+    REQUIRE(errs.empty());
+    // A `,` inside the escaped name doesn't split the arguments.
+    CHECK(out == "\nwire \\a+b ;\nwire \\x,y ;\n");
+}
+
+TEST_CASE("`begin_keywords and `end_keywords are kept for the parse",
+          "[compiler][preprocessor][begin-keywords]") {
+    // parseSource reads them off the hidden channel (plan.md §6.77 S4).
+    SvPreprocessor pp;
+    auto [out, errs, macros_, map_, sites_, dirs_, prot_] =
+        pp.process("`begin_keywords \"1800-2005\"\nwire soft;\n`end_keywords\n", "f.sv");
+    REQUIRE(errs.empty());
+    CHECK(out == "`begin_keywords \"1800-2005\"\nwire soft;\n`end_keywords\n");
+}
+
 TEST_CASE("macro defined with no body expands to empty", "[compiler][preprocessor]") {
     SvPreprocessor pp;
     auto [out, errs, macros_, map_, sites_, dirs_, prot_] = pp.process("`define SIM\n`ifdef SIM\nwire a;\n`endif\n", "f.sv");

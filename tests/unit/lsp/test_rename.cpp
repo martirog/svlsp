@@ -187,6 +187,67 @@ TEST_CASE("RenameProvider: leaves a same-named signal in another module untouche
     CHECK(editPositions(result, 6) == std::set<Edit>{{"/m.sv", 5, 8}, {"/m.sv", 6, 9}});
 }
 
+// Escaped identifiers (LRM 5.6.1, plan.md §6.77 S2): `\\cpu3 ` is cpu3.
+TEST_CASE("RenameProvider: `\\cpu3` and cpu3 are one name", "[rename][escaped]")
+{
+    RealCompileFixture f;
+    f.add("/e.sv",
+          "module rn_e;\n"
+          "  logic \\cpu3 ;\n"
+          "  assign cpu3 = 1'b0;\n"
+          "  wire w = \\cpu3 ;\n"
+          "endmodule\n");
+    // From the plain use and from the escaped declaration: the same three
+    // edits, each over `cpu3` (the `\\` stays, and `\\cpu4` is cpu4).
+    for (auto [line, col] : {std::pair{2u, 9u}, std::pair{1u, 9u}}) {
+        INFO(line << ":" << col);
+        auto result = RenameProvider::getRename(makeParams("/e.sv", line, col, "cpu4"), f.sdb,
+                                                f.files.at("/e.sv"), textMapLookup(f.files));
+        CHECK(editPositions(result, 4) ==
+              std::set<Edit>{{"/e.sv", 1, 9}, {"/e.sv", 2, 9}, {"/e.sv", 3, 12}});
+    }
+}
+
+TEST_CASE("RenameProvider: to an escaped name writes it with the space that ends it",
+          "[rename][escaped]")
+{
+    RealCompileFixture f;
+    f.add("/e2.sv",
+          "module rn_e2;\n"
+          "  logic rn_s;\n"
+          "  assign \\rn_s = 1'b0;\n"
+          "endmodule\n");
+    auto result = RenameProvider::getRename(makeParams("/e2.sv", 1, 8, "\\rn+s"), f.sdb,
+                                            f.files.at("/e2.sv"), textMapLookup(f.files));
+    REQUIRE_FALSE(result.isNull());
+    std::set<std::tuple<unsigned, unsigned, unsigned, std::string>> edits;
+    for (const auto& [uri, es] : *result.value().changes)
+        for (const auto& te : es)
+            edits.insert({te.range.start.line, te.range.start.character,
+                          te.range.end.character - te.range.start.character, te.newText});
+    // `rn_s;` -> `\\rn+s ;`; `\\rn_s =` -> `\\rn+s =` (the old `\\` replaced, the
+    // space already there).
+    CHECK(edits == std::set<std::tuple<unsigned, unsigned, unsigned, std::string>>{
+                       {1, 8, 4, "\\rn+s "}, {2, 9, 5, "\\rn+s"}});
+}
+
+TEST_CASE("RenameProvider: a keyword is refused, with the escape that would allow it",
+          "[rename][escaped]")
+{
+    RealCompileFixture f;
+    f.add("/e3.sv", "module rn_e3;\n  logic rn_k;\nendmodule\n");
+    try {
+        RenameProvider::getRename(makeParams("/e3.sv", 1, 8, "logic"), f.sdb,
+                                  f.files.at("/e3.sv"), textMapLookup(f.files));
+        FAIL("no error");
+    } catch (const lsp::RequestError& e) {
+        CHECK(std::string(e.what()).find("write \\logic") != std::string::npos);
+    }
+    auto result = RenameProvider::getRename(makeParams("/e3.sv", 1, 8, "\\logic"), f.sdb,
+                                            f.files.at("/e3.sv"), textMapLookup(f.files));
+    CHECK_FALSE(result.isNull());
+}
+
 TEST_CASE("RenameProvider: renames a virtual method with its overrides and calls, not an "
           "unrelated class's same-named method",
           "[rename][scoped]")

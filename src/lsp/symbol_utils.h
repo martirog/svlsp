@@ -21,6 +21,12 @@ lsp::CompletionItemKind completionKindFor(const SymbolRow& row);
 // Returns "" when the position is out of range or not on an identifier character.
 std::string wordAtPosition(const std::string& text, unsigned line, unsigned character);
 
+// The escaped identifier (LRM 5.6.1: `\` up to white space) at `offset`, as
+// [begin, end) from its backslash, when it is a name only the escape can
+// spell (`\a+b`, `\bus[0]`, `\logic`). nullopt elsewhere -- `\cpu3` is the
+// name cpu3, which an ordinary identifier scan finds (plan.md §6.77 S2).
+std::optional<std::pair<size_t, size_t>> escapedSpanAt(const std::string& text, size_t offset);
+
 // The identifier characters immediately before (line, character) -- the
 // part of the word under the cursor that has been typed, which is what
 // completion filters by (an LSP client replaces only that part).

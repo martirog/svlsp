@@ -3419,12 +3419,11 @@ TEST_CASE("bind directives: target, instance list, instance path, and the bound 
 // and the terminating white space are not part of the name: `\cpu3 ` is
 // cpu3, so it is recorded -- and found by references, hover, completion --
 // as cpu3. A name only an escape can spell (`\a+b `) keeps its escape, the
-// way a user writes it. [!shouldfail]: known gap (escaped identifiers don't
-// lex); when a case starts passing, drop the tag.
+// way a user writes it.
 // ---------------------------------------------------------------------------
 
 TEST_CASE("an escaped simple identifier is recorded under its plain name",
-          "[compiler][listener][escaped][!shouldfail]") {
+          "[compiler][listener][escaped]") {
     auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource(
         "module m;\n"
         "  logic \\cpu3 ;\n"
@@ -3435,7 +3434,7 @@ TEST_CASE("an escaped simple identifier is recorded under its plain name",
 }
 
 TEST_CASE("an escaped keyword is recorded as a name",
-          "[compiler][listener][escaped][!shouldfail]") {
+          "[compiler][listener][escaped]") {
     auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource(
         "module \\module (input logic \\input );\n"
         "  logic \\logic ;\n"
@@ -3447,7 +3446,7 @@ TEST_CASE("an escaped keyword is recorded as a name",
 }
 
 TEST_CASE("an escaped name only an escape can spell keeps its escape",
-          "[compiler][listener][escaped][!shouldfail]") {
+          "[compiler][listener][escaped]") {
     auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource(
         "module m;\n"
         "  wire \\bus[0] ;\n"
@@ -3458,7 +3457,7 @@ TEST_CASE("an escaped name only an escape can spell keeps its escape",
     CHECK(findRecord(recs, ParseRecordKind::Signal, "\\a+b") != nullptr);
 }
 
-TEST_CASE("a variable named std is recorded", "[compiler][listener][identifiers][!shouldfail]") {
+TEST_CASE("a variable named std is recorded", "[compiler][listener][identifiers]") {
     auto [recs, errs, imps, insts, calls, incScopes, typeRefs, binds] = walkSource(
         "module m;\n"
         "  int std;\n"

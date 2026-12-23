@@ -134,6 +134,10 @@ StripResult CompilerDirectiveStripper::strip(const std::string& source,
                 vcsEnvelope = false;
             }
             directives.push_back(*rec);
+            // `begin_keywords / `end_keywords stay for the preprocessor and
+            // the parse (plan.md §6.77 S4); the others' lines are blanked.
+            if (rec->kind == DirectiveKind::BeginKeywords || rec->kind == DirectiveKind::EndKeywords)
+                result += line;
             result += '\n';
         } else {
             result += line;

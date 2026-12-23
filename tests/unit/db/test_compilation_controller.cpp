@@ -1752,9 +1752,9 @@ TEST_CASE("the return check is stored and returned under its own source (§6.73 
 // `begin_keywords / `end_keywords (IEEE 1800-2017 §22.14, plan.md §6.77):
 // inside a region, only the named version's reserved words are keywords, so
 // a word a later standard reserved is a name there -- how older code that
-// uses `soft` or `checker` as names keeps compiling. [!shouldfail]: known
-// gap -- the directive is stripped and the parse always uses 1800-2017's
-// keywords. When a case starts passing, drop the tag.
+// uses `soft` or `checker` as names keeps compiling. The preprocessor keeps
+// the directive; parseSource retypes the keywords that version doesn't
+// reserve.
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -1766,7 +1766,7 @@ bool hasSymbol(SymbolDatabase& sdb, const std::string& path, const std::string& 
 } // namespace
 
 TEST_CASE("`begin_keywords \"1800-2005\" makes a later keyword a name",
-          "[db][ctrl][begin-keywords][!shouldfail]") {
+          "[db][ctrl][begin-keywords]") {
     Fixture f;
     auto errs = f.ctrl.compile("/a.sv",
                                "`begin_keywords \"1800-2005\"\n"
@@ -1784,7 +1784,7 @@ TEST_CASE("`begin_keywords \"1800-2005\" makes a later keyword a name",
 }
 
 TEST_CASE("`begin_keywords \"1364-2001\" makes SystemVerilog keywords names",
-          "[db][ctrl][begin-keywords][!shouldfail]") {
+          "[db][ctrl][begin-keywords]") {
     Fixture f;
     auto errs = f.ctrl.compile("/a.sv",
                                "`begin_keywords \"1364-2001\"\n"
@@ -1813,4 +1813,52 @@ TEST_CASE("`end_keywords restores the keywords", "[db][ctrl][begin-keywords]") {
                                "endmodule\n");
     REQUIRE(!errs.empty());
     CHECK(errs[0].line == 6);
+}
+
+TEST_CASE("`begin_keywords regions nest: `end_keywords returns to the outer one",
+          "[db][ctrl][begin-keywords]") {
+    Fixture f;
+    auto errs = f.ctrl.compile("/a.sv",
+                               "`begin_keywords \"1800-2005\"\n"
+                               "`begin_keywords \"1364-2001\"\n"
+                               "module m1; reg logic; endmodule\n"   // 1364-2001: a name
+                               "`end_keywords\n"
+                               "module m2; int soft; endmodule\n"    // 1800-2005: a name
+                               "module m3; logic l; endmodule\n"     // 1800-2005: a keyword
+                               "`end_keywords\n");
+    CHECK(errs.empty());
+    for (const char* name : {"logic", "soft", "l"}) {
+        INFO(name);
+        CHECK(hasSymbol(f.sdb, "/a.sv", name));
+    }
+}
+
+TEST_CASE("`begin_keywords in an included file applies to its text",
+          "[db][ctrl][begin-keywords]") {
+    Fixture f;
+    const std::string inc = "/tmp/svlsp_test_ctrl_begin_keywords_inc.sv";
+    {
+        std::ofstream ofs(inc);
+        ofs << "`begin_keywords \"1800-2005\"\n"
+               "module old_m; int soft; endmodule\n"
+               "`end_keywords\n";
+    }
+    auto errs = f.ctrl.compile("/main.sv", "`include \"" + inc + "\"\nmodule main_m; endmodule\n");
+    CHECK(errs.empty());
+    CHECK(hasSymbol(f.sdb, inc, "soft"));
+    CHECK(hasSymbol(f.sdb, "/main.sv", "main_m"));
+}
+
+TEST_CASE("`begin_keywords in an inactive `ifdef branch has no effect",
+          "[db][ctrl][begin-keywords]") {
+    Fixture f;
+    auto errs = f.ctrl.compile("/a.sv",
+                               "`ifdef NOT_DEFINED\n"
+                               "`begin_keywords \"1800-2005\"\n"
+                               "`endif\n"
+                               "module m;\n"
+                               "  int soft;\n"
+                               "endmodule\n");
+    REQUIRE(!errs.empty());
+    CHECK(errs[0].line == 5);
 }

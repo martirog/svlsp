@@ -568,6 +568,27 @@ TEST_CASE("Hover: a prototype without a return type shows as logic, marked impli
     CHECK(hover.rfind("**Function** `logic pt_f1(int x)` (implicit return type", 0) == 0);
 }
 
+TEST_CASE("Hover: on a name only an escape can spell (plan.md §6.77 S2)", "[hover][escaped]")
+{
+    // `\\a+b` runs to white space (LRM 5.6.1): hovering on its `+` or `b`
+    // is hovering on the whole name.
+    Fixture f;
+    CompilationController ctrl{f.sdb};
+    const std::string text = "module esc_m;\n"
+                             "  logic \\a+b ;\n"
+                             "  assign \\a+b = 1'b0;\n"
+                             "endmodule\n";
+    ctrl.compile("/esc.sv", text);
+    for (unsigned col : {9u, 10u, 11u}) {
+        INFO(col);
+        auto r = HoverProvider::getHover(makeParams("/esc.sv", 2, col), f.sdb, text);
+        REQUIRE_FALSE(r.isNull());
+        const std::string hover = std::get<lsp::MarkupContent>(r->contents).value;
+        INFO(hover);
+        CHECK(hover.find("\\a+b") != std::string::npos);
+    }
+}
+
 TEST_CASE("Hover: an implicit return type shows as logic, marked implicit (plan.md §6.73)",
           "[hover][return_type]")
 {

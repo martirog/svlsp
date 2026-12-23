@@ -4,6 +4,7 @@
 #include <svfront/file_utils.h>
 #include <svfront/compiler_directive_stripper.h>
 #include <svfront/doc_comment.h>
+#include <svfront/keywords.h>
 #include <algorithm>
 #include <cassert>
 #include <cctype>
@@ -108,6 +109,8 @@ struct Ctx {
     MacroMap macros{};
     std::vector<CondEntry> condStack{};
     std::vector<PreprocessorError> errors{};
+    // Open `begin_keywords regions (IEEE 1800-2017 22.14), across includes.
+    int keywordDepth = 0;
     // Messages from macro expansion and `define parsing, which don't know
     // the line; processSource gives them its position (pendingAt).
     std::vector<std::string> pending{};
@@ -234,6 +237,17 @@ static void skipSpaces(const std::string& src, size_t& i) {
     while (i < src.size() && (src[i] == ' ' || src[i] == '\t')) ++i;
 }
 
+// An argument, trimmed -- but one that ends in an escaped identifier keeps
+// a space after it, which ends the name (LRM 5.6.1): `M(\a+b )` into
+// `wire n;` gives `wire \a+b ;`, not the name `\a+b;`.
+static std::string trimmedArg(const std::string& cur) {
+    std::string arg(trimSV(cur));
+    const size_t lastSpace = arg.find_last_of(" \t");
+    if (arg.find('\\', lastSpace == std::string::npos ? 0 : lastSpace) != std::string::npos)
+        arg += ' ';
+    return arg;
+}
+
 // Parse function-like invocation args (src[i] must equal '(' on entry).
 // Returns trimmed arg strings; i is left after the closing ')'.
 static std::vector<std::string> parseInvokeArgs(const std::string& src, size_t& i) {
@@ -251,15 +265,23 @@ static std::vector<std::string> parseInvokeArgs(const std::string& src, size_t& 
             if (c == '"') inString = false;
             continue;
         }
+        if (c == '\\') {
+            // An escaped identifier: its `,` `(` `)` are part of the name,
+            // up to the white space that ends it.
+            cur += c;
+            while (i < src.size() && !std::isspace(static_cast<unsigned char>(src[i])))
+                cur += src[i++];
+            continue;
+        }
         if      (c == '"') { inString = true; cur += c; }
         else if (c == '(' || c == '{' || c == '[') { ++depth; cur += c; }
         else if (c == ')' || c == '}' || c == ']') { if (--depth > 0) cur += c; }
-        else if (c == ',' && depth == 1) { args.push_back(std::string(trimSV(cur))); cur.clear(); }
+        else if (c == ',' && depth == 1) { args.push_back(trimmedArg(cur)); cur.clear(); }
         else    cur += c;
     }
     // Only push the last segment if the arg list was non-empty (avoid phantom empty arg
     // for zero-param macros like `FOO())
-    std::string last = std::string(trimSV(cur));
+    std::string last = trimmedArg(cur);
     if (!last.empty() || !args.empty()) args.push_back(last);
     return args;
 }
@@ -1099,6 +1121,23 @@ static void processSource(const std::string& source, const std::string& filepath
                                             std::move(opt->defaults), std::move(doc)});
                 ctx.lastDefine[ctx.macroRecords.back().name] = ctx.macroRecords.back();
             }
+        } else if (dir == "begin_keywords" || dir == "end_keywords") {
+            // Kept in the output (plan.md §6.77 S4): the lexer puts the line
+            // on the hidden channel and parseSource applies the version to
+            // the tokens after it, which here are in output order -- across
+            // includes, and only for an active branch.
+            if (dir == "begin_keywords") {
+                const std::string_view v = trimSV(stripLineComment(rest));
+                if (!parseKeywordVersion(v))
+                    directiveError("`begin_keywords: unknown version " + std::string(v) +
+                                   " (IEEE 1800-2017 22.14 lists \"1364-1995\" to \"1800-2017\")");
+                ++ctx.keywordDepth;
+            } else if (ctx.keywordDepth == 0) {
+                directiveError("`end_keywords without `begin_keywords");
+            } else {
+                --ctx.keywordDepth;
+            }
+            emitLine(line);
         } else if (dir == "undef") {
             ctx.macros.erase(std::string(trimSV(stripLineComment(rest))));
             emitBlank();

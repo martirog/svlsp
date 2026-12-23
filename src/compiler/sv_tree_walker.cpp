@@ -25,8 +25,14 @@
 static std::string packageScopeName(SvParser::Package_scopeContext* ps)
 {
     if (!ps) return "";
-    if (auto* pi = ps->package_identifier())
-        return pi->IDENTIFIER() ? pi->IDENTIFIER()->getText() : "";
+    if (auto* pi = ps->package_identifier()) {
+        if (!pi->IDENTIFIER()) return "";
+        // `std` is the built-in package (LRM 26.7): `std::mailbox` is the
+        // built-in mailbox, recorded as `mailbox` is (plan.md §6.77 S3 --
+        // before, `std` was a token and `std::T` a syntax error).
+        const std::string name = pi->IDENTIFIER()->getText();
+        return name == "std" ? "" : name;
+    }
     return "$unit";
 }
 

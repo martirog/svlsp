@@ -1534,6 +1534,13 @@ std::optional<ResolvedSymbol> Resolver::resolveAt(size_t offset, int depth)
     size_t start = offset, end = offset;
     while (start > 0 && isIdChar(m_text[start - 1])) --start;
     while (end < m_text.size() && isIdChar(m_text[end])) ++end;
+    // `\a+b`: the whole name (plan.md §6.77 S2). Only on its `\`, or on a
+    // word with something other than white space before it, can the cursor
+    // be in one; this runs on every lookup (many off any word), so the
+    // common case skips the scan (it cost references 4% on UVM).
+    if ((start == end && offset < m_text.size() && m_text[offset] == '\\') ||
+        (start < end && start > 0 && !std::isspace(static_cast<unsigned char>(m_text[start - 1]))))
+        if (auto esc = escapedSpanAt(m_text, offset)) std::tie(start, end) = *esc;
     if (start == end) return std::nullopt;
     const std::string word = m_text.substr(start, end - start);
     if (std::isdigit(static_cast<unsigned char>(word[0]))) return std::nullopt;

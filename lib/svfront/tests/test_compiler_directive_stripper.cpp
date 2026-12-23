@@ -61,10 +61,11 @@ TEST_CASE("resetall stripped", "[compiler][stripper]") {
     CHECK(dirs[0].value.empty());
 }
 
-TEST_CASE("begin_keywords and end_keywords stripped", "[compiler][stripper]") {
+TEST_CASE("begin_keywords and end_keywords recorded and kept", "[compiler][stripper]") {
+    // Kept for the preprocessor and the parse (plan.md §6.77 S4).
     std::string src = "`begin_keywords \"1800-2017\"\nmodule m; endmodule\n`end_keywords\n";
     auto [out, dirs, prot_] = CompilerDirectiveStripper::strip(src, "f.sv");
-    REQUIRE(out == "\nmodule m; endmodule\n\n");
+    REQUIRE(out == src);
     REQUIRE(dirs.size() == 2);
     CHECK(dirs[0].kind == DirectiveKind::BeginKeywords);
     CHECK(dirs[0].value == "\"1800-2017\"");

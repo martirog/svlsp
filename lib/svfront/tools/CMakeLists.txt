@@ -43,5 +43,6 @@ add_executable(pp_dump pp_dump.cpp
     "${SVFRONT_ROOT}/src/doc_comment.cpp"
     "${SVFRONT_ROOT}/src/file_utils.cpp"
     "${SVFRONT_ROOT}/src/content_hash.cpp"
-    "${SVFRONT_ROOT}/src/path_names.cpp")
+    "${SVFRONT_ROOT}/src/path_names.cpp"
+    "${SVFRONT_ROOT}/src/keywords.cpp")
 target_include_directories(pp_dump PRIVATE "${SVFRONT_ROOT}/include")

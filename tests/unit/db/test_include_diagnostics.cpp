@@ -284,6 +284,37 @@ TEST_CASE("preprocess diagnostics: an undefined macro is an Error over its line"
     CHECK(f.rows("p.sv", "preprocess").empty());
 }
 
+TEST_CASE("preprocess diagnostics: an unknown `begin_keywords version is an Error on its line",
+          "[db][include-diags][preprocess-diags][begin-keywords]")
+{
+    // LRM 22.14 lists the versions; the region then keeps the default
+    // keywords (plan.md §6.77 S4).
+    ID f("pp-begin-keywords");
+    f.write("p.sv", "module id_bk0; endmodule\n"
+                    "`begin_keywords \"1800-1999\"\n"
+                    "module id_bk; logic l; endmodule\n"
+                    "`end_keywords\n");
+    f.compile("p.sv");
+    const auto rows = f.rows("p.sv", "preprocess");
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0].message.find("unknown version \"1800-1999\"") != std::string::npos);
+    CHECK(rows[0].severity == 1);
+    CHECK(rows[0].line == 2);
+    CHECK(f.rows("p.sv", "compile").empty());
+}
+
+TEST_CASE("preprocess diagnostics: `end_keywords without `begin_keywords is an Error",
+          "[db][include-diags][preprocess-diags][begin-keywords]")
+{
+    ID f("pp-end-keywords");
+    f.write("p.sv", "module id_ek; endmodule\n`end_keywords\n");
+    f.compile("p.sv");
+    const auto rows = f.rows("p.sv", "preprocess");
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0].message == "`end_keywords without `begin_keywords");
+    CHECK(rows[0].line == 2);
+}
+
 TEST_CASE("preprocess diagnostics: none outside a project",
           "[db][include-diags][preprocess-diags]")
 {

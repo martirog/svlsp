@@ -37,6 +37,7 @@ svfront_generate_parser(sv_parser GRAMMAR "${SV_GRAMMAR}")
 add_executable(walk_dump walk_dump.cpp
     "${SVFRONT_ROOT}/src/sv_parse.cpp"
     "${SVFRONT_ROOT}/src/doc_comment.cpp"
+    "${SVFRONT_ROOT}/src/keywords.cpp"
     "${SVLSP_ROOT}/src/compiler/sv_tree_walker.cpp")
 target_include_directories(walk_dump PRIVATE
     "${SVLSP_ROOT}/src" "${SVFRONT_ROOT}/include" "${SVFRONT_ROOT}/tools")
