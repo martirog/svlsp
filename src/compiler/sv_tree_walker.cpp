@@ -930,9 +930,21 @@ public:
         auto* fid = ctx->function_identifier();
         if (!fid) return;
         std::string retType;
-        if (auto* dtv = ctx->data_type_or_void()) {
+        auto* fdt = ctx->function_data_type_or_implicit();
+        if (auto* dtv = fdt ? fdt->data_type_or_void() : nullptr) {
             retType = returnTypeText(dtv);
             recordTypeRef(dtv->data_type());
+        } else if (fdt) {
+            // Implicit, as a function body may be (13.4): stored like one
+            // ("" or its packed dimensions), shown as logic. The LRM's
+            // prototype wants the type (A.2.6): a Warning on the name
+            // (plan.md §6.78 S4, D3).
+            retType = fdt->getText();
+            const std::string name = fid->getText();
+            walkerCheckError(fid->getStart(), name.size(),
+                             "a function prototype should have a return type: logic is "
+                             "assumed; add void or a type before '" + name + "' (LRM A.2.6)",
+                             "prototype-type", 2);
         }
         pushId(ParseRecordKind::Function, fid->IDENTIFIER(), ctx, currentScope(), retType);
     }
@@ -2383,13 +2395,14 @@ private:
     }
     // An Error of the walker's check `code` (coverage, return).
     void walkerCheckError(antlr4::Token* tok, size_t len, std::string message,
-                          const char* code) {
+                          const char* code, int severity = 1) {
         const int compiledLine = static_cast<int>(tok->getLine());
         auto [file, line] = svfront::translateLine(compiledLine, m_sourceMap);
         const int col = svfront::translateColumn(compiledLine,
                                         static_cast<int>(tok->getCharPositionInLine()),
                                         m_sourceMap);
-        svfront::ParseError e{line, col, std::move(message), file, 1, col + static_cast<int>(len)};
+        svfront::ParseError e{line, col, std::move(message), file, severity,
+                              col + static_cast<int>(len)};
         e.code = code;
         m_coverageErrors.push_back(std::move(e));
     }

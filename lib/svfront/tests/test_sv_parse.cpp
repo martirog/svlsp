@@ -83,10 +83,9 @@ TEST_CASE("parseSource: assigning over a held parse frees the old one first", "[
 // lines after it are correct and must not show errors. Every case has its
 // error on line 3 and correct code after it.
 //
-// [!shouldfail]: known gap. ANTLR's single-token deletion repairs
-// `x = y + ;` by deleting the `;` ("extraneous input ';'"); the expression
-// then runs on into the next line, which gets a second, false error. When a
-// case starts passing, Catch reports it as a failure -- drop the tag.
+// ANTLR's single-token deletion repaired `x = y + ;` by deleting the `;`
+// ("extraneous input ';'"); the expression then ran on into the next line,
+// which got a second, false error. SvErrorStrategy never deletes a `;`.
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -140,12 +139,12 @@ void checkOnlyOnItsLine(const ErrorCase& c) {
 } // namespace
 
 TEST_CASE("parseSource: an expression missing its operand before ';' is reported on its own line only",
-          "[compiler][parse][error-lines][!shouldfail]") {
+          "[compiler][parse][error-lines]") {
     for (const auto& c : kMissingOperand) checkOnlyOnItsLine(c);
 }
 
 TEST_CASE("parseSource: an expression missing its operand before ';' gives one error",
-          "[compiler][parse][error-lines][!shouldfail]") {
+          "[compiler][parse][error-lines]") {
     for (const auto& c : kMissingOperand) {
         INFO(c.what);
         CHECK(parseSource(c.source, {}, ParsePrediction::TwoStage).parseErrors.size() == 1);
@@ -158,9 +157,9 @@ TEST_CASE("parseSource: other errors before ';' stay on their own line",
 }
 
 TEST_CASE("parseSource: the error for a missing operand says what is missing, not every token",
-          "[compiler][parse][error-lines][!shouldfail]") {
-    // Today: "extraneous input ';' expecting {'(', 'type', '{', ...}" -- a
-    // few hundred token names. Wanted: the line's real problem, short.
+          "[compiler][parse][error-lines]") {
+    // Was: "extraneous input ';' expecting {'(', 'type', '{', ...}" -- a
+    // few hundred token names. Now: "expected an expression before ';'".
     for (const auto& c : kMissingOperand) {
         INFO(c.what);
         auto parsed = parseSource(c.source, {}, ParsePrediction::TwoStage);

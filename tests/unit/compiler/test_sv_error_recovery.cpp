@@ -19,7 +19,7 @@ TEST_CASE("a parse error carries the offending token's line, column and message"
     const auto& e = result.parseErrors[0];
     CHECK(e.line == 1);
     CHECK(e.column == 11);  // 0-based: the `{`
-    CHECK(e.message.find("module bad {") != std::string::npos);
+    CHECK(e.message == "syntax error at '{'");  // plan.md §6.78 S2
 }
 
 TEST_CASE("parse error line number is 1-based and correct", "[compiler][error-recovery]") {
@@ -68,13 +68,13 @@ TEST_CASE("records extracted from valid header despite body error", "[compiler][
 
 // ---------------------------------------------------------------------------
 // An error stays on its line (plan.md §6.78): the correct declarations after
-// a broken one are still recorded. [!shouldfail]: known gap -- ANTLR deletes
-// the `;` after `1 +`, so `logic b;` is swallowed into the expression and
-// its record is lost. When a case starts passing, drop the tag.
+// a broken one are still recorded. ANTLR's recovery deleted the `;` after
+// `1 +`, so `logic b;` was swallowed into the expression and its record
+// lost; SvErrorStrategy never deletes a `;`.
 // ---------------------------------------------------------------------------
 
 TEST_CASE("the declaration after a missing-operand line is still recorded",
-          "[compiler][error-recovery][error-lines][!shouldfail]") {
+          "[compiler][error-recovery][error-lines]") {
     auto result = SvTreeWalker::walk("module m;\n"
                                      "  logic a;\n"
                                      "  logic d = 1 +;\n"
@@ -92,7 +92,7 @@ TEST_CASE("the declaration after a missing-operand line is still recorded",
 }
 
 TEST_CASE("the class member after a missing-operand line is still recorded",
-          "[compiler][error-recovery][error-lines][!shouldfail]") {
+          "[compiler][error-recovery][error-lines]") {
     auto result = SvTreeWalker::walk("class k;\n"
                                      "  int a;\n"
                                      "  int d = 1 *;\n"
@@ -112,17 +112,17 @@ TEST_CASE("the class member after a missing-operand line is still recorded",
 // ---------------------------------------------------------------------------
 // A function prototype without a return type (plan.md §6.78 S4). A function
 // with a body may leave the type out (§13.4: implicit `logic`), but a
-// prototype may not (A.2.6 function_prototype: data_type_or_void). The error
+// prototype should not (A.2.6 function_prototype: data_type_or_void). Any error
 // must be on the prototype's line, and the prototype and the lines after it
-// recorded as written. [!shouldfail]: known gap --
+// recorded as written. The grammar takes the type as implicit there too and
+// the walker warns (D3). Before:
 // - `pure virtual function f();` is also the start of a function *with a
-//   body* (method_qualifier allows `pure virtual`), so the parser reads the
-//   next lines as that body: `int b;` becomes a local of f and the error
-//   lands on the next `function` line;
-// - `extern`, interface class and DPI prototypes report "missing
-//   IDENTIFIER at '('" on the right line but record a function named
+//   body* (method_qualifier allows `pure virtual`), so the parser read the
+//   next lines as that body: `int b;` became a local of f and the error
+//   landed on the next `function` line;
+// - `extern`, interface class and DPI prototypes reported "missing
+//   IDENTIFIER at '('" on the right line but recorded a function named
 //   "<missing IDENTIFIER>".
-// When a case starts passing, drop the tag.
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -151,7 +151,7 @@ void checkPrototypeWithoutType(const std::string& src, const std::string& scope)
 } // namespace
 
 TEST_CASE("a pure virtual prototype without a return type keeps its error on its line",
-          "[compiler][error-recovery][error-lines][prototype][!shouldfail]") {
+          "[compiler][error-recovery][error-lines][prototype]") {
     checkPrototypeWithoutType("virtual class k;\n"
                               "  int a;\n"
                               "  pure virtual function name_func();\n"
@@ -162,7 +162,7 @@ TEST_CASE("a pure virtual prototype without a return type keeps its error on its
 }
 
 TEST_CASE("an extern prototype without a return type is recorded under its name",
-          "[compiler][error-recovery][error-lines][prototype][!shouldfail]") {
+          "[compiler][error-recovery][error-lines][prototype]") {
     checkPrototypeWithoutType("class k;\n"
                               "  int a;\n"
                               "  extern function name_func(int x);\n"
@@ -172,7 +172,7 @@ TEST_CASE("an extern prototype without a return type is recorded under its name"
 }
 
 TEST_CASE("a DPI import without a return type is recorded under its name",
-          "[compiler][error-recovery][error-lines][prototype][!shouldfail]") {
+          "[compiler][error-recovery][error-lines][prototype]") {
     checkPrototypeWithoutType("module m;\n"
                               "  logic a;\n"
                               "  import \"DPI-C\" function name_func();\n"

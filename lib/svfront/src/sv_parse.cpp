@@ -157,6 +157,103 @@ void retypeTokens(antlr4::CommonTokenStream& tokens)
     tokens.seek(0);
 }
 
+// The LL stage's recovery (plan.md §6.78 S1): ANTLR's, except that a `;`
+// is never deleted to repair the input. It ends the statement or
+// declaration the error is in; deleting it (`x = y + ;` -> "extraneous
+// input ';'") ran the expression on into the next, correct line, which got
+// an error of its own and lost its declaration.
+//
+// Its messages say what is wrong (§6.78 S2). ANTLR lists every token that
+// could have come next -- a few hundred where an expression or a name may
+// start. A short list stays as ANTLR words it ("missing ')' at ';'"); a long
+// one is named by what it starts: an expression, a type or a name.
+class SvErrorStrategy : public antlr4::DefaultErrorStrategy {
+protected:
+    antlr4::Token* singleTokenDeletion(antlr4::Parser* recognizer) override {
+        if (recognizer->getCurrentToken()->getText() == ";") return nullptr;
+        return DefaultErrorStrategy::singleTokenDeletion(recognizer);
+    }
+
+    void reportNoViableAlternative(antlr4::Parser* recognizer,
+                                   const antlr4::NoViableAltException& e) override {
+        // ANTLR's "no viable alternative at input 'module bad {'" quotes the
+        // whole decision's input; the error's column already points at the
+        // token where no alternative fits.
+        recognizer->notifyErrorListeners(e.getOffendingToken(),
+                                         "syntax error at " + quoted(e.getOffendingToken()),
+                                         std::make_exception_ptr(e));
+    }
+
+    void reportInputMismatch(antlr4::Parser* recognizer,
+                             const antlr4::InputMismatchException& e) override {
+        const auto expected = e.getExpectedTokens();
+        const std::string what = category(expected);
+        const std::string msg = what.empty()
+                                    ? "mismatched input " + quoted(e.getOffendingToken()) +
+                                          " expecting " + expected.toString(vocabulary(recognizer))
+                                    : "expected " + what + " before " + quoted(e.getOffendingToken());
+        recognizer->notifyErrorListeners(e.getOffendingToken(), msg, std::make_exception_ptr(e));
+    }
+
+    void reportUnwantedToken(antlr4::Parser* recognizer) override {
+        if (inErrorRecoveryMode(recognizer)) return;
+        beginErrorCondition(recognizer);
+        antlr4::Token* t = recognizer->getCurrentToken();
+        const auto expected = getExpectedTokens(recognizer);
+        const std::string what = category(expected);
+        const std::string msg = what.empty()
+                                    ? "extraneous input " + quoted(t) + " expecting " +
+                                          expected.toString(vocabulary(recognizer))
+                                    : "unexpected " + quoted(t) + ": expected " + what;
+        recognizer->notifyErrorListeners(t, msg, nullptr);
+    }
+
+    void reportMissingToken(antlr4::Parser* recognizer) override {
+        if (inErrorRecoveryMode(recognizer)) return;
+        beginErrorCondition(recognizer);
+        antlr4::Token* t = recognizer->getCurrentToken();
+        const auto expected = getExpectedTokens(recognizer);
+        const std::string what = category(expected);
+        const std::string msg = "missing " +
+                                (what.empty() ? expected.toString(vocabulary(recognizer)) : what) +
+                                " at " + quoted(t);
+        recognizer->notifyErrorListeners(t, msg, nullptr);
+    }
+
+private:
+    static const antlr4::dfa::Vocabulary& vocabulary(antlr4::Parser* recognizer) {
+        return recognizer->getVocabulary();
+    }
+
+    static std::string quoted(antlr4::Token* t) {
+        if (!t || t->getType() == antlr4::Token::EOF) return "end of file";
+        return "'" + t->getText() + "'";
+    }
+
+    // What a long expected set starts; "" for a short one, which ANTLR's
+    // list says best.
+    static std::string category(const antlr4::misc::IntervalSet& expected) {
+        if (expected.size() <= 8) return "";
+        static const size_t logicType = [] {
+            antlr4::ANTLRInputStream empty("");
+            SvLexer lexer(&empty);
+            const auto& vocab = lexer.getVocabulary();
+            for (size_t type = 1; type <= vocab.getMaxTokenType(); ++type)
+                if (vocab.getLiteralName(type) == "'logic'") return type;
+            return size_t{0};
+        }();
+        const bool name = expected.contains(static_cast<size_t>(SvLexer::IDENTIFIER));
+        // Only an expression starts with a literal; a cast (`logic'(x)`) puts
+        // the type keywords in its set too, so this goes first.
+        if (expected.contains(static_cast<size_t>(SvLexer::DECIMAL_NUMBER)) ||
+            expected.contains(static_cast<size_t>(SvLexer::STRING_LITERAL)))
+            return "an expression";
+        if (name && logicType && expected.contains(logicType)) return "a type or a name";
+        if (name) return "a name";
+        return "";
+    }
+};
+
 } // namespace
 
 ParsedSource::ParsedSource() = default;
@@ -220,10 +317,10 @@ ParsedSource parseSource(const std::string& source,
             tree = parser.source_text();
         } catch (const antlr4::ParseCancellationException&) {
             parser.reset();
-            parser.setErrorHandler(std::make_shared<antlr4::DefaultErrorStrategy>());
         }
     }
     if (!tree) {
+        parser.setErrorHandler(std::make_shared<SvErrorStrategy>());
         simulator->setPredictionMode(prediction == ParsePrediction::SLL
                                          ? antlr4::atn::PredictionMode::SLL
                                          : antlr4::atn::PredictionMode::LL);

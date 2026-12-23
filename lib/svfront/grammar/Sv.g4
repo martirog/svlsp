@@ -1182,8 +1182,11 @@ function_body_declaration :
     | function_data_type_or_implicit (interface_identifier '.' | class_scope)? function_identifier '(' tf_port_list ')' ';' block_item_declaration* function_statement_or_null* 'endfunction' (':' function_identifier)?
 ;
 
+// The return type may be implicit, as in a function_body_declaration: the
+// LRM's function_prototype wants data_type_or_void (A.2.6), so the walker
+// warns (`prototype-type`, plan.md §6.78 S4) and takes it as logic (13.4).
 function_prototype :
-      'function' data_type_or_void function_identifier ('(' tf_port_list ')')?
+      'function' function_data_type_or_implicit function_identifier ('(' tf_port_list ')')?
 ;
 
 dpi_import_export :

@@ -14324,8 +14324,8 @@ language-version switch, and goes through the same token rewrite.
 
 ### 6.78 A Syntax Error Stays on Its Line, and Says What Is Wrong
 
-**Status:** planned 2026-12-22, not started. Tests are in (tagged
-`[!shouldfail]` until fixed): the `[error-lines]` cases at the end of
+**Status:** S1, S2 and S4 done 2026-12-22 (outcome at the end of this
+section); S3 not needed (the sweep). Tests: the `[error-lines]` cases at the end of
 `lib/svfront/tests/test_sv_parse.cpp` and of
 `tests/unit/compiler/test_sv_error_recovery.cpp`. The guard case "other
 errors before ';' stay on their own line" passes today and must keep
@@ -14461,6 +14461,35 @@ the rest.
 
 **Order:** S4 first (the case found in a real design), then S1, S2, and S3
 only if S1's sweep shows a remaining cascade.
+
+#### Outcome (2026-12-22)
+
+- **S4.** `function_prototype : 'function' function_data_type_or_implicit
+  function_identifier ...`. The walker records the implicit type as
+  `logic` and reports the Warning "a function prototype should have a
+  return type: logic is assumed; add void or a type before 'f' (LRM
+  A.2.6)", source `prototype-type` (`walkerCheckError` takes a severity
+  now).
+- **S1.** `SvErrorStrategy` (`lib/svfront/src/sv_parse.cpp`): the LL stage,
+  and `ParsePrediction::LL`/`SLL`, use it; the SLL first stage keeps
+  `BailErrorStrategy`.
+- **S2.** The same class rewords ANTLR's four reports. A set of 8 or fewer
+  tokens keeps ANTLR's text. A longer one is named by what it starts: "an
+  expression" (it holds a number or string literal), "a type or a name"
+  (IDENTIFIER and `logic`), "a name" (IDENTIFIER). So `x = y + ;` is
+  "expected an expression before ';'", and "no viable alternative at
+  input 'module bad {'" is "syntax error at '{'". D2: the wording is for
+  the user to judge from these examples.
+- **The sweep (S1, D1).** 250 statements of the preprocessed UVM broken as
+  `... = expr + ;` (10 parses of 25 breaks each, at least 40 lines apart):
+  errors on lines that weren't broken, ANTLR's recovery 65 (49 of them on
+  the line after the break), `SvErrorStrategy` 2. Neither of the 2 is a
+  cascade onto later lines: one is reported two lines *before* its break
+  (`system_map = item_map.get_root_map() + ;`, the first statement in an
+  `else begin` block, reported at the `else`), the other on the next code
+  line after a prototype the sweep broke as `f(... = "") + ;`. So S3 is not
+  needed, and D1 (other closers) has no case to fix: none of the 250
+  needed one.
 
 ---
 

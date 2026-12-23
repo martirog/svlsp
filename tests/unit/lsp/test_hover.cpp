@@ -546,16 +546,15 @@ TEST_CASE("HoverProvider: a function with non-ANSI argument declarations shows t
 }
 
 TEST_CASE("Hover: a prototype without a return type shows as logic, marked implicit (plan.md §6.78 S4)",
-          "[hover][return_type][prototype][!shouldfail]")
+          "[hover][return_type][prototype]")
 {
     // D3 (2026-12-22): like a function with a body (§13.4), a prototype
     // without a type is taken as implicit `logic` (with a Warning).
-    // [!shouldfail]: known gap; drop the tag when it passes.
     Fixture f;
     CompilationController ctrl{f.sdb};
-    // `extern`, not `pure virtual`: today `pure virtual function f(...);`
-    // misparses as the start of a function with a body, which already
-    // hovers as implicit logic -- the right answer for the wrong reason.
+    // `extern`: before the fix it recorded a function "<missing
+    // IDENTIFIER>" (a `pure virtual` one misparsed as a function with a
+    // body, which hovered right for the wrong reason).
     const std::string text = "class pt_k;\n"
                              "  extern function pt_f1(int x);\n"
                              "  function void use_it(); pt_f1(1); endfunction\n"

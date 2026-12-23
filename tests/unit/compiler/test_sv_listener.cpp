@@ -3471,12 +3471,10 @@ TEST_CASE("a variable named std is recorded", "[compiler][listener][identifiers]
 // return type. The LRM requires one there (A.2.6 function_prototype:
 // data_type_or_void), but like a function with a body (§13.4) it is taken
 // as implicit `logic`, with a Warning on the prototype -- not a syntax error.
-// [!shouldfail]: known gap (today a syntax error, and `pure virtual` lands
-// on a later line). When a case starts passing, drop the tag.
 // ---------------------------------------------------------------------------
 
 TEST_CASE("the prototype-type check: a prototype without a return type is a warning",
-          "[compiler][listener][prototype][!shouldfail]") {
+          "[compiler][listener][prototype]") {
     auto w = walkSource(
         "virtual class k;\n"
         "  pure virtual function f1();\n"                          // 2
