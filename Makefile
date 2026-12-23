@@ -68,6 +68,7 @@ test: test-unit test-integration
 
 test-unit: build
 	./build/debug/unit_tests
+	./build/debug/lib/svfront/svfront_tests
 
 test-integration:
 	bash tools/emacs-test-daemon.sh

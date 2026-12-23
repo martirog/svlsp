@@ -1317,7 +1317,8 @@ tools/build.sh --check                        # prerequisites only (CMake, git, 
 
 build/debug/unit_tests                        # unit tests (svlsp)
 build/debug/lib/svfront/svfront_tests         # svfront's unit tests (also in ctest)
-build/debug/unit_tests "[compiler][parser]"   # subset by tag
+build/debug/unit_tests "[compiler][listener]" # subset by tag (svlsp)
+build/debug/lib/svfront/svfront_tests "[compiler][parser]"  # subset by tag (svfront)
 
 DISPLAY=:99 make test-integration             # Emacs functional suite (needs Xvfb :99)
 bash tools/emacs-test-daemon.sh tests/integration/test_12_signature_help.sh
