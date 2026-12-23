@@ -50,6 +50,8 @@ LanguageServer::LanguageServer(lsp::io::Stream& io, std::ostream* logStream,
     , m_messageHandler{m_connection}
     , m_diagnostics{m_messageHandler}
     , m_requestLog{requestLog}
+    , m_viewRefreshDebouncer{[this](const std::string&) { requestViewRefresh(); },
+                             std::chrono::milliseconds{200}}
     , m_queue{[this](const CompileQueue::Job& job) { runJob(job); }}
     , m_debouncer{[this](const std::string& uriStr) {
           const lsp::DocumentUri uri{lsp::Uri::parse(uriStr)};
@@ -57,8 +59,6 @@ LanguageServer::LanguageServer(lsp::io::Stream& io, std::ostream* logStream,
       }}
     , m_refreshDebouncer{[this](const std::string&) { refreshAll(false); },
                          std::chrono::milliseconds{500}}
-    , m_viewRefreshDebouncer{[this](const std::string&) { requestViewRefresh(); },
-                             std::chrono::milliseconds{200}}
 {
     m_db.initSchema();
     m_compiler.setCalleeResolver(resolveCallees);

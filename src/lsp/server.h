@@ -319,6 +319,15 @@ private:
     std::map<std::string, std::string> m_progressEndedEarly; // token -> end message
     int m_nextProgressToken{0};
 
+    // Coalesces the commits after which what another open document shows
+    // (semantic tokens, inlay hints, code lenses) may be stale into one
+    // set of workspace/*/refresh requests (plan.md §6.76 S4). Jobs on
+    // m_queue's thread schedule it, so it is declared before m_queue and
+    // outlives the queue's thread; its callback uses only m_state and
+    // m_messageHandler, declared above.
+    ChangeDebouncer m_viewRefreshDebouncer;
+    void requestViewRefresh();
+
     // Every compile runs here (plan.md §6.34 S4): didOpen, debounced
     // didChange, didSave and its includers (plan.md §6.4), and a project's
     // load, unit by unit. Declared after everything a job uses, so it is
@@ -336,12 +345,6 @@ private:
     // plan.md §6.34 S6) into one refresh of every loaded project, once they
     // stop for 500 ms. Declared after m_queue, which it pushes into.
     ChangeDebouncer m_refreshDebouncer;
-
-    // Coalesces the commits after which what another open document shows
-    // (semantic tokens, inlay hints, code lenses) may be stale into one
-    // set of workspace/*/refresh requests (plan.md §6.76 S4).
-    ChangeDebouncer m_viewRefreshDebouncer;
-    void requestViewRefresh();
 
     void registerHandlers();
 
