@@ -10589,7 +10589,8 @@ SCENARIO=uvm`) on the commit this lands on.
 (see "Re-read 2026-12-19" below; S0 added); **S0-S2 done 2026-12-19**
 (see "S0-S2 outcome" below); **S3 done 2026-12-20** (see "S3
 outcome"), **S4 done 2026-12-21** (see "S4 outcome"), S5-S7 not
-started. Decisions
+started; reviewed for S5/S6 2026-12-23 (see "Review before S5"; R1-R4
+come first). Decisions
 taken 2026-12-19: D1 walker stays in svlsp, D2 `svfront`, D3 keep
 history, D4 S0-S2 now and S3-S6 later (§6.39's rewrites then go into
 svfront), D6 svfront owns the antlr4 version; S0 keeps the SQLite fix.
@@ -11002,6 +11003,127 @@ repo.**
   also runs those per-case entries beside the `unit` entry, and they
   collide on shared fixtures -- run ctest serially, or the binaries.
 
+**Review before S5 (2026-12-23, at bd2cda8).** A read of the split as it
+stands -- svfront's CMake and scripts, svlsp's side, the S5/S6 steps --
+for what breaks or gets hard once svfront is its own repo. Nothing is
+broken today. R1-R2 before S5, R3-R4 before S6, the rest when convenient.
+The review of S3-S4 before it found three bugs, fixed: b0bdd4d
+(`make test-unit` ran no svfront case), and two from §6.76 in the same
+range, 136d681 (rename across families) and bd2cda8 (the view-refresh
+debouncer at shutdown).
+
+*Breaks S5:*
+- **R1 -- the filter collides.** S5 keeps the old paths
+  `tools/grammar_profile.sh` and `tools/sv_tests_compare.sh`, then
+  `--path-rename lib/svfront/:`. Since S4 (86d8add) both paths are svlsp's
+  wrappers, and `lib/svfront/tools/grammar_profile.sh` renames onto
+  `tools/grammar_profile.sh`: in every commit from 86d8add on, two files
+  get one path (filter-repo is expected to stop with a path-collision
+  error; not run -- it isn't installed here). S4's outcome says "keep
+  those two old paths only up to the S4 commit", which `--path` can't
+  express. Fix: a `--commit-callback` (or `--filename-callback` keyed on
+  the commit) that drops the two root `tools/*.sh` paths from 86d8add on,
+  tried on a scratch clone first; install `git filter-repo`.
+- **R1b -- a history the filter misses.**
+  `lib/svfront/tests/test_doc_comments.cpp` doesn't follow across S3
+  (git sees a new file: S3 split the old file), so its history at
+  `tests/unit/compiler/test_doc_comments.cpp` is lost unless that path
+  is kept too. The full list of old paths of the files in `lib/svfront`
+  (`git log --follow --name-only` per file), 29 paths: `cmake/{ANTLR4Tool.cmake,cxx20_probe.cpp}`,
+  `grammar/Sv.g4`, `src/compiler/{compiler_directive_stripper,content_hash,
+  doc_comment,file_utils,path_names,sv_parse,sv_preprocessor}.{h,cpp}`,
+  `src/compiler/source_map.h`, `tests/unit/compiler/test_{compiler_directive_stripper,
+  content_hash,path_names,sv_parse,sv_parser,sv_preprocessor}.cpp`,
+  `tools/grammar_profile/{pp_dump.cpp,profile_main.cpp,slice.h}`,
+  `tools/grammar_profile.sh`, `tools/sv_tests_compare.sh`; plus
+  `examples/` (now `tests/examples/`) and the `test_doc_comments.cpp`
+  above.
+- **R2 -- a home path in the published scripts.** `lib/svfront/tools/
+  grammar_profile.sh:50` and `sv_tests_compare.sh:31` default the UVM
+  corpus to `/home/martin/src/verilator_test/uvm-core/src`; through the
+  history it goes into the new repo. Fix: no default -- a clear error
+  when `SVFRONT_UVM_CORPUS_DIR` (or `SVLSP_UVM_CORPUS_DIR`) is unset;
+  svlsp's `tools/svfront-tools-env.sh` may set svlsp's default. Decide
+  with D5 whether the old commits that carry it matter.
+- **R2b -- comments that point into svlsp.** svfront has 147
+  `plan.md` references and 33 more bare `§` ones, which the new repo
+  can't resolve; some comments speak of svlsp, not the library
+  (`content_hash.h` "the content hash svlsp stores", `source_map.h`,
+  `sv_parse.h`). Fix before S5: reword the svlsp-specific ones; the
+  README says once that § numbers are svlsp's `plan.md`.
+
+*S6 is more than one line:*
+- **R3 -- `lib/svfront` hardcoded in 7 places**, not the one line S6 and
+  `tools/svfront-tools-env.sh` claim: `CMakeLists.txt:93`,
+  `Makefile:71` (`build/debug/lib/svfront/svfront_tests`; the build path
+  moves too), `tools/emacs-test-daemon.sh:16`, `tools/find-cxx20.sh:18`,
+  `tools/svfront-tools-env.sh:12`, `tools/walk_dump/CMakeLists.txt:24`,
+  `tools/walk_dump.sh` (help text); plus `handoff.md` (16 mentions) and
+  the leftover `grammar/.gitkeep`. Fix: one `SVFRONT_DIR` in the top
+  CMakeLists (the build path from `svfront_BINARY_DIR`) and one in the
+  shell env file, used everywhere; then S6 is one line in each.
+- **R4 -- the version can't tell svfront states apart.** Tried on a
+  scratch repo: `git describe --always --dirty` gives `-dirty` for any
+  submodule change (a worktree edit, a new submodule commit, an
+  untracked file in it), so S6's "check that" holds -- but every such
+  state is the same `<hash>-dirty`, and `checkDbVersion`
+  (`server.cpp:466`) compares strings: after the first svfront edit, the
+  next ones re-walk no DB. True for uncommitted svlsp edits today; after
+  S6 a changed submodule is the normal state while working. Fix: append
+  svfront's `git -C <svfront> describe --always --dirty` to
+  `SVLSP_GIT_VERSION` (S6 plans it only for `--version`), or better a
+  hash of `Sv.g4` and the preprocessor sources, so every edit changes the
+  string.
+
+*Drifts once there are two repos:*
+- **R5 -- `walk_dump` reads svfront's private layout.**
+  `tools/walk_dump/CMakeLists.txt` names `src/sv_parse.cpp`,
+  `src/doc_comment.cpp`, `src/keywords.cpp` and includes `slice.h` from
+  svfront's `tools/`. An svfront commit that adds a source those need (as
+  §6.77's `keywords.cpp` did) or changes `slice.h` breaks it, and no
+  svfront check builds `walk_dump`. Inside svfront, `tools/CMakeLists.txt`
+  repeats the library's source list by hand the same way. Fix: an svfront
+  function, e.g. `svfront_add_core(<target> PARSER <parser target>)`, that
+  builds the core sources against a given parser; the library, its tools
+  and `walk_dump` use it, so the list lives in one place (S4's "either",
+  taken the other way).
+- **R6 -- svlsp's tests read svfront's test data.** 11 svlsp test files
+  (`test_sv_listener` and the Emacs scripts) read
+  `${svfront_SOURCE_DIR}/tests/examples` and check exact positions. An
+  svfront edit to an example breaks svlsp at the next bump. Fix: svlsp
+  keeps its own copy of the examples it checks.
+- **R7 -- the ANTLR jar has no hash.** `cmake/ANTLR4Tool.cmake` downloads
+  `antlr-4.13.2-complete.jar` unchecked (the SQLite amalgamation has a
+  `URL_HASH` since c462a5e). Fix: `EXPECTED_HASH SHA256=...`.
+- **R8 -- a parent project can swap svfront's ANTLR silently.** An
+  existing `antlr4_static` target is taken without a version check;
+  `list(APPEND CMAKE_MODULE_PATH ...)` + `include(ANTLR4Tool)` picks a
+  parent's same-named module first; the runtime's options are set in the
+  parent's cache with `FORCE`. Fix: include svfront's modules by full
+  path; check the runtime's version when the target already exists.
+- **R9 -- the tools reuse a runtime of any version.**
+  `svfront_use_antlr_runtime` takes the runtime in `SVFRONT_BUILD_DIR`
+  (default svlsp's `build/release`) unchecked: after a D6 version bump,
+  until that build is redone, the tools mix new generated code with the
+  old runtime. Fix: compare the reused tree's `antlr4_runtime` version
+  (its `_deps/antlr4_runtime-subbuild` stamp or `VERSION` file) with
+  `ANTLR4_TOOL_VERSION`, else fetch.
+
+*Minor:*
+- svfront's tests use fixed `/tmp/svlsp_test_*` names: two checkouts
+  testing at once collide (`unit_tests` shares none of them). Use a
+  per-run temp directory.
+- S5 waits on D5 (the license); the README and API page are not written.
+- `SvLexer` / `SvParser` stay global (ANTLR's names): they clash with any
+  other project's grammar named `Sv`. A line in the README.
+
+*Checked and fine:* no svfront file includes svlsp code or reaches
+outside `lib/svfront`; svlsp uses only svfront's public headers (the
+walker and two unit tests include the generated `SvParser.h`, as D1
+means); the options work both top-level and inside svlsp (CMP0077 NEW at
+3.24); `path_names`' state is under a mutex; `sv_tests_compare.sh`'s
+`git show HEAD:./grammar/Sv.g4` is the same in both layouts.
+
 **S5 -- the repo.**
 - From a fresh clone: `git filter-repo` keeping `lib/svfront/` and the
   old paths of every moved file (`src/compiler/<moved>`,
@@ -11018,6 +11140,8 @@ repo.**
   is created by the user; nothing is pushed without asking.
 - Check: a fresh clone of the new repo builds and passes `ctest` alone,
   Debug and Release, with `tools/find-cxx20.sh`'s compilers.
+- First: R1/R1b (the filter's callback and keep-list), R2/R2b ("Review
+  before S5").
 
 **S6 -- svlsp takes it as a submodule.**
 - `git rm -r lib/svfront`; `git submodule add <url>
@@ -11038,6 +11162,8 @@ repo.**
 - Check: fresh `git clone --recursive` of svlsp, `tools/build.sh
   debug` and `release`, unit + Emacs suites, UVM corpus once,
   `make perf-check`.
+- First: R3 (one `SVFRONT_DIR`) and R4 (svfront in the version string)
+  ("Review before S5").
 
 **S7 -- the two-repo workflow, written down.**
 - Appendix B gets "a change that touches svfront": edit in
